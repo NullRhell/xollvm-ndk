@@ -1,0 +1,30 @@
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+static uint32_t g_scalar = 7u;
+static uint32_t g_arr[4] = {{1u, 2u, 3u, 4u}};
+static const char g_msg[] = "indgv-msg";
+static __thread uint32_t g_tls = 3u;
+
+__attribute__((noinline, annotate("{annotation}")))
+uint32_t obf_target(uint32_t x, uint32_t y) {{
+    g_scalar += x;
+    uint32_t r = g_arr[y & 3u];
+    r += g_scalar;
+    r += (uint32_t)(unsigned char)g_msg[x & 7u];
+    r += g_tls;
+    if ((r & 1u) == 0u)
+        g_scalar ^= y;
+    return r + g_scalar;
+}}
+
+int main(int argc, char** argv) {{
+    uint32_t x = (argc > 1) ? (uint32_t)strtoul(argv[1], 0, 0) : 123u;
+    uint32_t y = (argc > 2) ? (uint32_t)strtoul(argv[2], 0, 0) : 456u;
+    uint32_t acc = 0u;
+    for (uint32_t i = 0; i < 4u; ++i)
+        acc += obf_target(x + i, y ^ i);
+    printf("R=%u\n", acc);
+    return 0;
+}}

@@ -1,0 +1,34 @@
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+static __attribute__((noinline)) uint32_t callee_a(uint32_t x) {{
+    return (x * 3u) + 1u;
+}}
+
+static __attribute__((noinline)) uint32_t callee_b(uint32_t x) {{
+    return x ^ 0x5A5A5A5Au;
+}}
+
+/* Non-vararg libc symbol: its address is GOT-relative in a shared object. */
+extern int atoi(const char*);
+
+__attribute__((noinline, annotate("{annotation}")))
+uint32_t obf_target(uint32_t x, uint32_t y) {{
+    uint32_t r = callee_a(x) + callee_b(y);
+    r += (uint32_t)atoi("3");
+    if (r & 1u)
+        r = callee_a(r);
+    else
+        r = callee_b(r);
+    /* vararg — icall must leave this direct. */
+    printf("icall %u\n", r);
+    return r;
+}}
+
+int main(int argc, char** argv) {{
+    uint32_t x = (argc > 1) ? (uint32_t)strtoul(argv[1], 0, 0) : 123u;
+    uint32_t y = (argc > 2) ? (uint32_t)strtoul(argv[2], 0, 0) : 456u;
+    printf("R=%u\n", obf_target(x, y));
+    return 0;
+}}

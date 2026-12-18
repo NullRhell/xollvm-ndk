@@ -1,0 +1,43 @@
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+static uint32_t g_scalar = 11u;
+static uint32_t g_arr[4] = {{4u, 3u, 2u, 1u}};
+static __thread uint32_t g_tls = 9u;
+
+static __attribute__((noinline)) uint32_t callee_a(uint32_t x) {{
+    return (x * 5u) + 1u;
+}}
+
+static __attribute__((noinline)) uint32_t callee_b(uint32_t x) {{
+    return x ^ 0x12345678u;
+}}
+
+extern int atoi(const char*);
+
+__attribute__((noinline, annotate("{annotation}")))
+uint32_t obf_target(uint32_t x, uint32_t y) {{
+    uint32_t a = callee_a(x);
+    uint32_t b = callee_b(y);
+    uint32_t c = (a > b) ? (a - b) : (a + b);
+    g_scalar += c;
+    uint32_t r = g_arr[(x ^ y) & 3u] + g_scalar + g_tls;
+    r += (uint32_t)atoi("4");
+    for (uint32_t i = 0; i < (x & 3u); ++i) {{
+        if ((r ^ i) & 1u)
+            r = callee_a(r);
+        else
+            r ^= b;
+    }}
+    /* String literal for strenc, vararg call left direct by icall. */
+    puts("{secret}");
+    return r + (uint32_t)(unsigned char)("{secret}"[0]);
+}}
+
+int main(int argc, char** argv) {{
+    uint32_t x = (argc > 1) ? (uint32_t)strtoul(argv[1], 0, 0) : 123u;
+    uint32_t y = (argc > 2) ? (uint32_t)strtoul(argv[2], 0, 0) : 456u;
+    printf("R=%u\n", obf_target(x, y));
+    return 0;
+}}

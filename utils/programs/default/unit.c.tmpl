@@ -1,0 +1,58 @@
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+static uint32_t g_scalar = 7u;
+static uint32_t g_arr[4] = {{1u, 2u, 3u, 4u}};
+static __thread uint32_t g_tls = 3u;
+
+static __attribute__((noinline)) uint32_t callee_a(uint32_t x) {{
+    return (x * 3u) + 1u;
+}}
+
+/* Opted out entirely, even when -obf-default is set. */
+__attribute__((noinline, annotate("noobf")))
+uint32_t skipped_target(uint32_t x) {{
+    uint32_t r = x ^ 0x11u;
+    if (r & 1u)
+        r = callee_a(r);
+    else
+        r += 5u;
+    r += g_scalar;
+    return r;
+}}
+
+/* Name is matched by -obf-exclude=skip_me. No source annotation. */
+__attribute__((noinline))
+uint32_t skip_me_worker(uint32_t x) {{
+    uint32_t r = x ^ 0x22u;
+    if (r & 1u)
+        r += 3u;
+    else
+        r = callee_a(r);
+    r += g_arr[0];
+    return r;
+}}
+
+__attribute__((noinline, annotate("{annotation}")))
+uint32_t obf_target(uint32_t x, uint32_t y) {{
+    uint32_t r = callee_a(x);
+    g_scalar += (x ^ y);
+    r += g_arr[y & 3u];
+    r += g_tls;
+    if ((r & 1u) == 0u)
+        r += y;
+    else
+        r ^= x;
+    r += skipped_target(x);
+    r += skip_me_worker(y);
+    puts("{secret}");
+    return r + (uint32_t)(unsigned char)("{secret}"[0]);
+}}
+
+int main(int argc, char** argv) {{
+    uint32_t x = (argc > 1) ? (uint32_t)strtoul(argv[1], 0, 0) : 123u;
+    uint32_t y = (argc > 2) ? (uint32_t)strtoul(argv[2], 0, 0) : 456u;
+    printf("R=%u\n", obf_target(x, y));
+    return 0;
+}}
