@@ -1,0 +1,65 @@
+name: Publicar release v2 (NDK r30 LLVM 21)
+
+# Uso único: baixa os pacotes da release (enviados ao Drive como staging),
+# confere os SHA-256, adiciona as imagens PNG da documentação ao repositório
+# e publica a release v2.0-ndk-r30-llvm21 com os 3 assets.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Baixar arquivos do staging
+        run: |
+          set -euo pipefail
+          mkdir -p dl
+          dl() { curl -fsSL --retry 3 -o "dl/$2" "https://drive.usercontent.google.com/download?id=$1&export=download&confirm=t"; }
+          dl 1_mXxS6Bo8q_HQrwqIJINZZ5Ta9ZoHo-z pngs.tar.gz
+          dl 1hQNWduk_1q2-HrNUyvvAlQUQr3KkrxqM xollvm-r30-windows-bin-update.7z
+          dl 17lMWwGNAYFNV5O3SuppyrybIKVb6Cs2Y SHA256SUMS.txt
+          dl 1LFYKSRcEmIFHkmcOWy4qlO9E39M6itw2 full.7z.part00
+          dl 1exUg-OjfvtkP3pMLIg5QPTzmSOLydhJU full.7z.part01
+          dl 1X6-3oo5MZZLsQOi_2c1Gs64yE22ugEec full.7z.part02
+          dl 1MJ4hfKDOJMXVCdn49m_dREUC7p9jn4wK full.7z.part03
+          cat dl/full.7z.part00 dl/full.7z.part01 dl/full.7z.part02 dl/full.7z.part03 > dl/xollvm-ndk-r30-llvm21-windows-full.7z
+          ls -l dl
+          echo "d60f8f5e8ffe704989d2302e903432645e4f13b63803bd5a99c9b95a56802951  dl/pngs.tar.gz" | sha256sum -c -
+          (cd dl && sha256sum -c SHA256SUMS.txt)
+          7z t dl/xollvm-ndk-r30-llvm21-windows-full.7z | tail -n 1
+          7z t dl/xollvm-r30-windows-bin-update.7z | tail -n 1
+
+      - name: Adicionar imagens PNG da documentação
+        run: |
+          set -euo pipefail
+          tar -xzf dl/pngs.tar.gz
+          git config user.name "Yan"
+          git config user.email "75229470+YanRhell@users.noreply.github.com"
+          git add docs/img/*.png
+          if git diff --cached --quiet; then echo "nada a commitar"; else
+            git commit -m "docs: adiciona imagens PNG da documentação"
+            git push origin HEAD:main
+          fi
+
+      - name: Publicar release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG=v2.0-ndk-r30-llvm21
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" dl/xollvm-ndk-r30-llvm21-windows-full.7z dl/xollvm-r30-windows-bin-update.7z dl/SHA256SUMS.txt --clobber --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create "$TAG" dl/xollvm-ndk-r30-llvm21-windows-full.7z dl/xollvm-r30-windows-bin-update.7z dl/SHA256SUMS.txt \
+              --repo "$GITHUB_REPOSITORY" --target main \
+              --title "v2.0 — xOLLVM NDK r30 (LLVM 21.1.8, Windows)" \
+              --notes-file .github/RELEASE_NOTES_v2.md
+          fi
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json tagName,assets,isDraft,url
