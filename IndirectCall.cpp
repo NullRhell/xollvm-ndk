@@ -1,0 +1,185 @@
+#include "llvm/Transforms/Obfuscator/IndirectCall.h"
+
+#include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/SmallVector.h"
+#include "llvm/ADT/Statistic.h"
+#include "llvm/IR/Constants.h"
+#include "llvm/IR/IRBuilder.h"
+#include "llvm/IR/Instructions.h"
+#include "llvm/Support/raw_ostream.h"
+#include "llvm/Transforms/Obfuscator/EncryptedPtrTable.h"
+#include "llvm/Transforms/Obfuscator/FunctionObfContextAnalysis.h"
+#include "llvm/Transforms/Obfuscator/ObfuscationConfig.h"
+#include "llvm/Transforms/Obfuscator/ObfuscationOptions.h"
+#include "llvm/Transforms/Obfuscator/PassCtx.h"
+#include "llvm/Transforms/Obfuscator/Utils.h"
+
+#include <cctype>
+#include <string>
+
+using namespace llvm;
+
+#define DEBUG_TYPE "icall"
+
+STATISTIC(ICallConverted, "Number of direct calls converted to indirect calls");
+
+namespace {
+
+	static std::string symSuffix(const Function& F) {
+		std::string N = F.getName().str();
+		if (N.empty()) {
+			unsigned Idx = 0;
+			for (const Function& G : *F.getParent()) {
+				if (&G == &F)
+					break;
+				++Idx;
+			}
+			N = "anon." + std::to_string(Idx);
+		}
+		for (char& C : N) {
+			unsigned char U = static_cast<unsigned char>(C);
+			if (!(std::isalnum(U) || C == '_' || C == '.'))
+				C = '_';
+		}
+		return N;
+	}
+
+	static bool nameBlocked(StringRef Name) {
+		return Name.starts_with("llvm.") || Name.starts_with("__obf_") ||
+		       Name.starts_with("__strenc") || Name.starts_with("__decrypt") ||
+		       Name.starts_with("__vcall") || Name.starts_with("__vm_") ||
+		       Name.starts_with(".obf.") || Name.starts_with(".strenc");
+	}
+
+	// Direct call or invoke with a known, non-intrinsic callee. musttail is
+	// skipped (indirect musttail is not reliable on AArch64). vararg is skipped:
+	// the call type would have to forward the fixed args and the ellipsis, and
+	// several targets reject an indirect vararg prototype. invoke is handled —
+	// setCalledOperand keeps the normal and unwind edges, bundles, and conv.
+	static bool isEligibleCall(CallBase* CB) {
+		if (!CB || isa<CallBrInst>(CB))
+			return false;
+		if (!isa<CallInst>(CB) && !isa<InvokeInst>(CB))
+			return false;
+		if (CB->isInlineAsm())
+			return false;
+		if (CB->isMustTailCall())
+			return false;
+		Function* Callee = CB->getCalledFunction();
+		if (!Callee)
+			return false;
+		if (Callee->isIntrinsic() || nameBlocked(Callee->getName()))
+			return false;
+		if (llvm::obf::isObfGenerated(*Callee))
+			return false;
+		if (Callee->isVarArg() || CB->getFunctionType()->isVarArg())
+			return false;
+		// EH pads can contain ordinary calls after the pad instruction; those
+		// are fine. A call that *is* the pad cannot happen. Refuse token-typed
+		// callees just in case.
+		if (CB->getType()->isTokenTy())
+			return false;
+		return true;
+	}
+
+} // namespace
+
+PreservedAnalyses IndirectCallPass::run(Function& F, FunctionAnalysisManager& AM) {
+	if (F.isDeclaration() || llvm::obf::isObfGenerated(F))
+		return PreservedAnalyses::all();
+
+	llvm::obf::FuncPassCtx Ctx(F, AM, "icall");
+	auto PC = Ctx.OC.getPassConfig("icall");
+	if (!PC || !PC->enabled)
+		return PreservedAnalyses::all();
+
+	IndirectSiteConfig Cfg = IndirectSiteConfig::fromPassConfig(*PC, "icall");
+	if (!Cfg.validate("icall")) {
+		llvm::obf::recordObfPassSkip(*AM.getResult<FunctionObfContextAnalysis>(F),
+			"icall", "invalid_config");
+		return PreservedAnalyses::all();
+	}
+	if (!Cfg.enable || Cfg.prob <= 0)
+		return PreservedAnalyses::all();
+
+	llvm::obf::Rng SelectRng = Ctx.R.fork("select");
+
+	SmallVector<CallBase*, 32> Sites;
+	for (BasicBlock& BB : F) {
+		for (Instruction& I : BB) {
+			auto* CB = dyn_cast<CallBase>(&I);
+			if (!isEligibleCall(CB))
+				continue;
+			if (SelectRng.range(100) >= (uint32_t)Cfg.prob)
+				continue;
+			Sites.push_back(CB);
+			if (Cfg.maxSites && Sites.size() >= Cfg.maxSites)
+				break;
+		}
+		if (Cfg.maxSites && Sites.size() >= Cfg.maxSites)
+			break;
+	}
+	if (Sites.empty()) {
+		if (ObfVerbose)
+			errs() << "[icall] " << F.getName() << ": no eligible calls\n";
+		return PreservedAnalyses::all();
+	}
+
+	DenseMap<Function*, unsigned> SlotOf;
+	SmallVector<Constant*, 32> Ptrs;
+	auto slotOf = [&](Function* Callee) -> unsigned {
+		auto It = SlotOf.find(Callee);
+		if (It != SlotOf.end())
+			return It->second;
+		unsigned Idx = (unsigned)Ptrs.size();
+		Ptrs.push_back(Callee);
+		SlotOf[Callee] = Idx;
+		return Idx;
+	};
+	for (CallBase* CB : Sites)
+		slotOf(CB->getCalledFunction());
+
+	std::string Name = "icall." + symSuffix(F);
+	uint64_t Key = Ctx.R.fork("key").u64();
+	llvm::obf::EncryptedPtrTable Table;
+	if (Cfg.moduleScope) {
+		uint64_t ModKey = llvm::obf::mix64(Ctx.MasterSeed ^ llvm::obf::fnv1a64("icall.module"));
+		Table = llvm::obf::EncryptedPtrTable::buildModuleTable(
+			*F.getParent(), "icall", ModKey, Ptrs);
+		if (Table.empty()) {
+			if (ObfVerbose)
+				errs() << "[icall] " << F.getName()
+				       << ": module table full, using a per-function table\n";
+			Table = llvm::obf::EncryptedPtrTable::buildFunctionTable(
+				*F.getParent(), Name, Key, Ptrs);
+		}
+	} else {
+		Table = llvm::obf::EncryptedPtrTable::buildFunctionTable(
+			*F.getParent(), Name, Key, Ptrs);
+	}
+	if (Table.empty())
+		return PreservedAnalyses::all();
+
+	// Fill the table before any rewritten call. arm() inserts at entry, which
+	// dominates every call and invoke in the function.
+	Table.arm(F);
+
+	unsigned Converted = 0;
+	for (CallBase* CB : Sites) {
+		Function* Callee = CB->getCalledFunction();
+		if (!Callee)
+			continue;
+		IRBuilder<> B(CB);
+		Value* Ptr = Table.decrypt(B, slotOf(Callee), "icall");
+		CB->setCalledOperand(Ptr);
+		++Converted;
+		++ICallConverted;
+	}
+
+	if (ObfVerbose)
+		errs() << "[icall] " << F.getName() << ": indirect " << Converted
+		       << " call(s), " << Ptrs.size() << " callee(s), scope="
+		       << (Cfg.moduleScope ? "module" : "function") << "\n";
+
+	return Converted ? PreservedAnalyses::none() : PreservedAnalyses::all();
+}

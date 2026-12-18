@@ -1,0 +1,171 @@
+name: Build LLVM 21 Windows NDK (GNU default triple)
+
+# Windows-only rebuild of the xollvm LLVM 21.1.8 toolchain for the Android NDK r30.
+# Mirrors the windows-2022 "toolchain" job of build.yml, with ONE change:
+#   -DLLVM_DEFAULT_TARGET_TRIPLE=x86_64-w64-windows-gnu
+# so clang++.exe --version reports the same default target as the stock NDK r30
+# Windows clang (the previous build reported x86_64-pc-windows-msvc, which made
+# Android Studio probe the compiler with clang-cl flags: /TP, /clang:...).
+# LLVM_HOST_TRIPLE is left untouched (MSVC host build).
+on:
+  workflow_dispatch:
+
+jobs:
+  toolchain-windows:
+    name: toolchain / llvm21 / windows (gnu default triple)
+    runs-on: windows-2022
+    timeout-minutes: 360
+    env:
+      SCCACHE_IDLE_TIMEOUT: 0
+      SCCACHE_DIR: ${{ github.workspace }}/sccache
+      SCCACHE_CACHE_SIZE: 5G
+      LLVM_MAJOR: '21'
+      LLVM_REF: 'llvmorg-21.1.8'
+    steps:
+      - name: Checkout xollvm
+        uses: actions/checkout@v4
+        with:
+          path: xollvm
+          fetch-depth: 1
+
+      - name: Fetch stock LLVM (llvmorg-21.1.8)
+        run: git clone --depth 1 --branch "$LLVM_REF" https://github.com/llvm/llvm-project llvm-src
+        shell: bash
+
+      # ---------- Windows prep ----------
+      - name: Setup MSVC (Windows)
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Setup sccache (Windows)
+        uses: mozilla-actions/sccache-action@v0.0.6
+
+      - name: Install Ninja + external clang (Windows)
+        run: |
+          choco install ninja -y
+          choco install llvm -y   # external clang.exe for the AES stub
+        shell: pwsh
+
+      - name: Restore sccache (Windows)
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ github.workspace }}/sccache
+          key: sccache-windows-release-llvm21-${{ github.sha }}
+          restore-keys: sccache-windows-release-llvm21-
+
+      # ---------- Configure (Windows) ----------
+      - name: Configure (Windows)
+        shell: cmd
+        run: |
+          mkdir build
+          cd build
+          cmake -G Ninja ^
+            -DCMAKE_BUILD_TYPE=Release ^
+            -DLLVM_ENABLE_PROJECTS="llvm;clang" ^
+            -DLLVM_ENABLE_RTTI=ON ^
+            -DLLVM_ENABLE_EH=ON ^
+            -DLLVM_TARGETS_TO_BUILD="X86;AArch64;ARM;RISCV" ^
+            -DLLVM_INCLUDE_TESTS=OFF ^
+            -DLLVM_BUILD_TESTS=OFF ^
+            -DLLVM_INCLUDE_BENCHMARKS=OFF ^
+            -DLLVM_BUILD_BENCHMARKS=OFF ^
+            -DLLVM_INCLUDE_EXAMPLES=OFF ^
+            -DCLANG_INCLUDE_TESTS=OFF ^
+            -DCLANG_ENABLE_STATIC_ANALYZER=OFF ^
+            -DCLANG_ENABLE_ARCMT=OFF ^
+            -DLLVM_DISTRIBUTION_COMPONENTS="clang;clang-resource-headers;opt" ^
+            -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreadedDLL ^
+            -DLLVM_ENABLE_ASSERTIONS=OFF ^
+            -DCMAKE_EXPORT_COMPILE_COMMANDS=ON ^
+            -DCMAKE_C_COMPILER_LAUNCHER=sccache ^
+            -DCMAKE_CXX_COMPILER_LAUNCHER=sccache ^
+            -DLLVM_PARALLEL_LINK_JOBS=1 ^
+            -DLLVM_EXTERNAL_PROJECTS=Obfuscator ^
+            -DLLVM_EXTERNAL_OBFUSCATOR_SOURCE_DIR=%GITHUB_WORKSPACE%\xollvm ^
+            -DLLVM_OBFUSCATOR_LINK_INTO_TOOLS=ON ^
+            -DLLVM_DEFAULT_TARGET_TRIPLE=x86_64-w64-windows-gnu ^
+            -DCMAKE_INSTALL_PREFIX=%GITHUB_WORKSPACE%\install ^
+            ..\llvm-src\llvm
+
+      # ---------- Build ----------
+      - name: Build
+        shell: bash
+        run: cmake --build build --parallel --target install-distribution
+
+      # ---------- Verify default target triple (Android Studio / NDK check) ----------
+      - name: Verify default target triple
+        shell: pwsh
+        run: |
+          $bin = "$env:GITHUB_WORKSPACE\install\bin"
+          Get-ChildItem $bin | Select-Object Name, Length | Format-Table -AutoSize
+          foreach ($exe in 'clang.exe','clang++.exe') {
+            Write-Host "=== $exe --version ==="
+            $out = & "$bin\$exe" --version 2>&1
+            $out | ForEach-Object { Write-Host $_ }
+            if (-not ($out -match 'Target:\s*x86_64-w64-windows-gnu')) {
+              throw "$exe default target is not x86_64-w64-windows-gnu"
+            }
+          }
+          Write-Host "=== clang++.exe --driver-mode=cl --version (host, informational) ==="
+          & "$bin\clang++.exe" --driver-mode=cl --version
+          Write-Host "=== host triple recorded by CMake ==="
+          Select-String -Path build\CMakeCache.txt -Pattern 'LLVM_(HOST|DEFAULT_TARGET)_TRIPLE' | ForEach-Object { Write-Host $_.Line }
+          Write-Host "=== clang++.exe --target=aarch64-none-linux-android24 -dM -E -x c++ NUL ==="
+          & "$bin\clang++.exe" --target=aarch64-none-linux-android24 -dM -E -x c++ NUL | Select-String '_MSC_VER|__ANDROID__|__aarch64__'
+          $md5 = (Get-FileHash "$bin\clang.exe" -Algorithm MD5).Hash
+          Write-Host "clang.exe MD5: $md5"
+
+      - name: Save sccache (Windows)
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ github.workspace }}/sccache
+          key: sccache-windows-release-llvm21-${{ github.sha }}
+
+      - name: sccache stats (Windows)
+        shell: pwsh
+        run: sccache --show-stats
+
+      # ---------- Smoke test: obfuscation runs from the built toolchain ----------
+      - name: Smoke test
+        shell: bash
+        run: |
+          BIN=install/bin
+          CLANG=$BIN/clang.exe
+          OPT=$BIN/opt.exe
+          cat > ann.c <<'EOF'
+          #define OBF(spec) __attribute__((annotate("obf: " spec)))
+          OBF("mba, bcf, split")
+          int secret(int x){ int a=x*3+7; for(int i=0;i<x;i++) a+=(i^a); return a; }
+          EOF
+          "$CLANG" -O0 -emit-llvm -S ann.c -o ann.ll
+          "$OPT" -passes=obfuscation ann.ll -S -o ann_obf.ll
+          before=$(awk '/define .*@secret\(/,/^}/' ann.ll | wc -l)
+          after=$(awk '/define .*@secret\(/,/^}/' ann_obf.ll | wc -l)
+          echo "secret: $before -> $after"
+          [ "$after" -gt "$before" ] || { echo "obfuscation did not transform"; exit 1; }
+          "$OPT" -passes=verify ann_obf.ll -disable-output
+          "$CLANG" -O2 -mllvm -enable-obfuscation -emit-llvm -S ann.c -o ann_ep.ll
+          ep=$(awk '/define .*@secret\(/,/^}/' ann_ep.ll | wc -l)
+          echo "secret (EP): $before -> $ep"
+          [ "$ep" -gt "$before" ] || { echo "EP hook did not obfuscate"; exit 1; }
+          "$OPT" -passes=verify ann_ep.ll -disable-output
+          cat > plain.c <<'EOF'
+          int plain(int x){ return x + 1; }
+          EOF
+          "$CLANG" -O2 -mllvm -enable-obfuscation -emit-llvm -S plain.c -o plain_ep.ll
+          "$OPT" -passes=verify plain_ep.ll -disable-output
+
+      # ---------- Package ----------
+      - name: Package (Windows)
+        shell: pwsh
+        run: 7z a -t7z -m0=lzma2 -mx=3 -mmt=on xollvm-windows-llvm21-ndk-gnu-triple-Release.7z .\install\*
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: xollvm-windows-llvm21-ndk-gnu-triple
+          path: xollvm-windows-llvm21-ndk-gnu-triple-Release.7z
+          retention-days: 14
+          if-no-files-found: error
