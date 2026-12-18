@@ -1,0 +1,49 @@
+# Indirect passes (`indbr`, `icall`, `indgv`)
+
+These three passes hide direct edges behind an encrypted pointer table. They
+share one implementation (`EncryptedPtrTable`) and the same annotation keys
+(`prob`, `maxSites`, `level`, `scope`).
+
+## PIC / Android arm64
+
+The on-disk table is a private `[N x i64] zeroinitializer` (BSS). It is marked
+externally initialized so LLVM does not treat those zeros as the runtime
+value. A private `noinline` + `optnone` function, called at function entry,
+materializes each pointer with `ptrtoint` and stores
+
+```text
+enc = (ptrtoint(target) - ptrtoint(table)) xor key
+```
+
+with a volatile store. Use sites volatile-load, xor the key, add the table
+base, and `inttoptr`.
+
+`ptrtoint` of a local symbol lowers to a PC-relative `ADRP`+`ADD`. An external
+symbol lowers through the GOT. Neither is a dynamic text relocation, and the
+table itself has no relocations, so `ld.lld` does not emit `DT_TEXTREL` for an
+ELF64 `-fPIC` shared object. The offset is computed after load, so it stays
+valid under ASLR for both local and external symbols.
+
+`scope=module` uses one 4096-slot table per pass. Past that, the function gets
+its own table. The module key is a private constant `i64`, not a pointer.
+
+## What each pass rewrites
+
+| Pass | Rewrites | Leaves alone |
+|---|---|---|
+| `indbr` | `br` / conditional `br` | `switch`, `indirectbr`, branches in or into EH pads, `invoke` unwind edges |
+| `icall` | direct `call` and `invoke` to a known function | intrinsics, inline asm, `musttail`, vararg, `llvm.*`, `__obf_*` / `__strenc*` / `__vm_*` |
+| `indgv` | instruction uses of a global (PHI uses are materialized in the predecessor) | TLS, `llvm.*`, metadata sections, `strenc` buffers, non-zero address spaces, inline asm, EH pads |
+
+`indbr` splits critical edges before the terminator becomes an `indirectbr`,
+and every `blockaddress` it emits is listed as a destination of an `indirectbr`
+in that function.
+
+## Pipeline
+
+- `indbr` after `bcf` / `split` / `flattening`, before `adec`. Conflicts with `vm`.
+- `icall` after `flattening` and `vm` (same reason as `vcall`), before `vcall`.
+- `indgv` after the CFG passes and before `vm`.
+
+`-obf-default="indbr,icall,indgv,strenc"` enables them for a whole translation
+unit. See [USER.md](USER.md).
