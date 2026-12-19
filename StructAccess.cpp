@@ -85,7 +85,7 @@ PreservedAnalyses StructAccessPass::run(Function &F,
     const StructLayout *Layout = DL.getStructLayout(ST);
     uint64_t ByteOffset = Layout->getElementOffset(Field);
 
-    IntegerType *IndexTy = DL.getIndexType(GEP->getType());
+    IntegerType *IndexTy = DL.getIndexType(F.getContext(), GEP->getPointerAddressSpace());
     if (!IndexTy)
       continue;
     unsigned IndexBits = IndexTy->getBitWidth();
