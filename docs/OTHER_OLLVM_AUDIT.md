@@ -19,7 +19,7 @@ A integração será seletiva. O Archaic já possui um conjunto grande de passes
 | Opaque constants | `constenc` existe. | Manter e comparar políticas de seleção/exclusão. |
 | Indirect branch / indirect call | `indbr` / `icall` existem; `vcall` também existe. | Manter implementações Archaic e seus controles de escopo. |
 | Basic-block split | `split` existe. | Manter; expandir cobertura de EH/PHI e testes de casos-limite. |
-| Basic-block duplicate | Não há pass independente equivalente confirmado. BCF pode duplicar/introduzir blocos em cenários específicos, mas não é a mesma política. | Candidato de adição, com seleção por função, probabilidade, limite de blocos e proteção contra duplicação de blocos com efeitos não reproduzíveis. |
+| Basic-block duplicate | `bbdup` foi adicionado com seleção por predecessor, clone de bloco puro e atualização explícita dos PHIs sucessores. | Escopo inicial restrito a blocos sem PHIs próprios, sem self-loop, com branch direto, operações inteiras puras e loads inteiros simples; não é um port integral do Polaris. |
 | Function outline | `fpart` particiona loops elegíveis, mas não equivale a outlining genérico de regiões. | Candidato de adição separado; exigir análise de dependências, dominância, PHI, EH, variadic, ABI e custo de chamadas. |
 | Struct access obfuscation | `structaccess` foi implementado para GEPs diretos `{0, field}` constantes, `inbounds`, address space 0. | Primeira versão usa offsets do `DataLayout` sem alterar layout/ABI; GEPs dinâmicos/aninhados e address spaces especiais são ignorados. |
 | Variable access obfuscation | `indgv` trata referências a globais, mas não é equivalente a variável local/field access. | Candidato de adição com escopo restrito; excluir volatile, atomic, TLS, addrspace especial, escape/aliasing desconhecido e objetos ABI. |
@@ -51,7 +51,7 @@ A integração será seletiva. O Archaic já possui um conjunto grande de passes
 
 ### Adicionar em camadas
 
-1. **IR / baixo risco:** `shuffle` implementado; basic-block duplication controlada continua pendente.
+1. **IR / baixo risco:** `shuffle` e a primeira versão restrita de `bbdup` foram implementados; a validação runtime/LLVM ainda está pendente.
 2. **IR / médio risco:** `structaccess` e a primeira versão de `aliasaccess` foram implementados em escopo restrito; opaque variable access continua pendente.
 3. **IR / médio-alto risco:** Function outlining genérico, separado de `fpart`.
 4. **MBA:** estratégia Linear MBA opcional dentro de `mba`, não um pass concorrente.
@@ -70,7 +70,7 @@ Todo recurso novo deve:
 
 ## Plano de implementação recomendado
 
-**Lote 1:** auditoria de compatibilidade dos passes atuais; melhorar métricas e relatórios; implementar basic-block duplication com seleção de blocos seguros.  
+**Lote 1:** auditoria de compatibilidade dos passes atuais; melhorar métricas e relatórios; `bbdup` recebeu uma primeira implementação conservadora, ainda pendente de validação runtime/LLVM.  
 **Lote 2:** Alias Access e struct access têm primeiras versões conservadoras; opaque variable access continua pendente.  
 **Lote 3:** function outlining genérico e Linear MBA como estratégia selecionável de `mba`.  
 **Lote 4:** MIR AArch64 em projeto isolado, sem misturar com o pipeline IR até completar testes de backend.
@@ -91,4 +91,4 @@ Todo recurso novo deve:
 
 ## Limitações desta etapa
 
-Esta matriz foi baseada nos recursos e interfaces documentados dos projetos e na inspeção da estrutura atual do Archaic. Os passes `shuffle`, `structaccess` e `aliasaccess` foram adicionados desde a auditoria inicial; os demais itens classificados como candidatos ainda não estão implementados. A adição do pass não equivale a compatibilidade de build validada. Nenhuma GitHub Action, CI ou build foi executada.
+Esta matriz foi baseada nos recursos e interfaces documentados dos projetos e na inspeção da estrutura atual do Archaic. Os passes `shuffle`, `structaccess`, `aliasaccess` e `bbdup` foram adicionados desde a auditoria inicial; os demais itens classificados como candidatos ainda não estão implementados. A adição do pass não equivale a compatibilidade de build validada. Nenhuma GitHub Action, CI ou build foi executada.
