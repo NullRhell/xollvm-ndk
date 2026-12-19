@@ -137,8 +137,10 @@ PreservedAnalyses ShuffleOperationsPass::run(Function &F,
   }
 
   if (Swaps == 0) {
-    llvm::obf::recordObfPassSkip(
-        FOC, "shuffle", HadCandidate ? "probability_rejected" : "no_independent_pairs");
+    // A probability miss is normal selection behavior, not an eligibility
+    // failure; do not turn it into a strict -obf-no-skips error.
+    if (!HadCandidate)
+      llvm::obf::recordObfPassSkip(FOC, "shuffle", "no_independent_pairs");
     return PreservedAnalyses::all();
   }
 
