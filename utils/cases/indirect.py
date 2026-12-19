@@ -49,6 +49,13 @@ def register(reg: Registry, **_opts) -> None:
             src_override=globs(ann_gv), gates=["indgv_transformed"],
             category="pass")
 
+    ann_gv_atomic = ann_specs([pass_spec("indgv", {"prob": 100})])
+    reg.add(name="rt_indgv_atomic_volatile", passes=["indgv"],
+            ann_override=ann_gv_atomic,
+            src_override=programs.render(
+                "indirect.globals_atomic_volatile", annotation=ann_gv_atomic),
+            gates=["indgv_atomic_volatile"], category="pass")
+
     # CFG passes first, then the indirect passes, plus strenc. vm is omitted:
     # it conflicts with both flattening and indbr.
     ann_combo = ann_specs([
