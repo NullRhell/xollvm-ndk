@@ -11,6 +11,7 @@ Este índice organiza os guias por tarefa. Identificadores de passes, flags e AP
 - [Function Partitioning](FUNCTION_PARTITIONING.md) — extração individual de loops.
 - [Shuffle Operations](SHUFFLE_OPERATIONS.md) — reordenação local e segura de operações independentes.
 - [Struct Access](STRUCT_ACCESS.md) — acesso a campos por offsets calculados via DataLayout.
+- [Alias Access](ALIAS_ACCESS.md) — indireção por slots de ponteiro para variáveis locais elegíveis.
 - [Binary Watermarking](BINARY_WATERMARKING.md) — inserir e verificar marca no binário final.
 
 ## Referência dos mecanismos
