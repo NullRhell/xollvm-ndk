@@ -8,6 +8,7 @@
 #include "llvm/Transforms/Obfuscator/Flattening.h"
 #include "llvm/Transforms/Obfuscator/SplitBasicBlock.h"
 #include "llvm/Transforms/Obfuscator/FunctionPartitioning.h"
+#include "llvm/Transforms/Obfuscator/FunctionOutline.h"
 #include "llvm/Transforms/Obfuscator/Substitution.h"
 #include "llvm/Transforms/Obfuscator/ShuffleOperations.h"
 #include "llvm/Transforms/Obfuscator/StructAccess.h"
@@ -123,7 +124,7 @@ ObfuscationPipeline::getOrderingRules() {
 	// fw adds per-call-site forwarding chains. Run after function partitioning
 	// and CFG flattening, before VM/call-indirection passes consume call sites.
 	rules["fw"] = PassOrderingRules{
-		{"fpart", "flattening"},
+		{"fpart", "foutline", "flattening"},
 		{"vm", "icall", "vcall", "shield", "adec"},
 		{}
 	};
@@ -135,12 +136,21 @@ ObfuscationPipeline::getOrderingRules() {
 		{}
 	};
 
+	// foutline extracts bounded, non-entry basic blocks after loop partitioning
+	// but before CFG flattening and call/branch indirection.
+	rules["foutline"] = PassOrderingRules{
+		{"bbdup", "fpart"},
+		{"fw", "bcf", "flattening", "vcall", "icall", "indbr", "indgv",
+		 "vm", "shield", "adec"},
+		{}
+	};
+
 	// fpart extracts a natural loop while the original loop structure exists.
 	// It runs after local arithmetic/CFG preparation and before passes that
 	// replace the structured CFG with dispatchers or indirect branches.
 	rules["fpart"] = PassOrderingRules{
 		{"mba", "substitution", "split", "sdiff", "bbdup"},
-		{"bcf", "flattening", "vcall", "icall", "indbr", "indgv", "vm", "shield", "adec"},
+		{"foutline", "bcf", "flattening", "vcall", "icall", "indbr", "indgv", "vm", "shield", "adec"},
 		{}
 	};
 
@@ -519,6 +529,9 @@ void ObfuscationPipeline::buildPipeline(FunctionPassManager& FPM,
 		else if (passName == "fpart") {
 			add(FunctionPartitioningPass(), passName, false);
 		}
+		else if (passName == "foutline") {
+			add(FunctionOutlinePass(), passName, false);
+		}
 		else if (passName == "sdiff")
 		{
 			add(SemanticDiffusionPass(), passName, false);
@@ -637,6 +650,11 @@ std::vector<ObfPassEntry> ObfuscationPipeline::getPassEntries(
 		else if (passName == "fpart") {
 			E.Run = [](Function& F, FunctionAnalysisManager& AM) {
 				return FunctionPartitioningPass().run(F, AM);
+				};
+		}
+		else if (passName == "foutline") {
+			E.Run = [](Function& F, FunctionAnalysisManager& AM) {
+				return FunctionOutlinePass().run(F, AM);
 				};
 		}
 		else if (passName == "sdiff") {
