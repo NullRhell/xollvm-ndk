@@ -229,12 +229,18 @@ ObfuscationAnnotationAnalysis::run(Module& M, ModuleAnalysisManager& MAM) {
 			if (Naked)
 				continue;
 			Cfg = AllConfig;
-		} else if (!DefaultConfig.passes.empty() && !excludedByName(F) && !Naked) {
+		} else if (!DefaultConfig.passes.empty() && !excludedByName(F) &&
+		           includedByName(F) && !Naked) {
 			Cfg = mergeOver(DefaultConfig, AnnotationParser::parseAnnotations(&F));
 		} else {
-			if (!DefaultConfig.passes.empty() && excludedByName(F) && ObfVerbose)
-				errs() << "[obf] " << F.getName()
-				       << ": -obf-exclude suppressed -obf-default\n";
+			if (!DefaultConfig.passes.empty() && ObfVerbose) {
+				if (excludedByName(F))
+					errs() << "[obf] " << F.getName()
+					       << ": -obf-exclude suppressed -obf-default\n";
+				else if (!includedByName(F))
+					errs() << "[obf] " << F.getName()
+					       << ": not selected by -obf-include\n";
+			}
 			Cfg = AnnotationParser::parseAnnotations(&F);
 		}
 		if (!Cfg.passes.empty())
