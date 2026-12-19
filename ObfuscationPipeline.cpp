@@ -92,7 +92,7 @@ ObfuscationPipeline::getOrderingRules() {
 	// AliasAccess introduces local pointer-slot loads. Run after struct field
 	// rewriting and local instruction shuffling, before CFG-heavy passes.
 	rules["aliasaccess"] = PassOrderingRules{
-		{"mba", "substitution", "shuffle", "structaccess"},
+		{"constenc", "mba", "substitution", "shuffle", "structaccess"},
 		{"split", "bcf", "flattening"},
 		{}
 	};
