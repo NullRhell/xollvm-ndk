@@ -2,6 +2,7 @@
 #include "llvm/Transforms/Obfuscator/ObfuscationOptions.h"
 
 #include "llvm/ADT/Triple.h"
+#include "llvm/ADT/StringRef.h"
 #include "llvm/IR/Constants.h"
 #include "llvm/IR/Function.h"
 #include "llvm/IR/GlobalVariable.h"
