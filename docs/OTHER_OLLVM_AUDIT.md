@@ -12,12 +12,12 @@ A integração será seletiva. O Archaic já possui um conjunto grande de passes
 
 | Recurso documentado no O-MVLL | Situação no Archaic | Decisão |
 |---|---|---|
-| String encoding: global/local/stack/replace | `strenc` existe, com cifras e formatos próprios. | Manter o pass Archaic. Comparar estratégias de armazenamento/decodificação; não substituir sem benchmark. |
+| String encoding: global/local/stack/replace | `strenc` usa ChaCha20 tableless por padrão, AES-128-CTR e XOR legado; gera chave por módulo, mascara a chave ChaCha no binário e usa buffers locais ou ctor para strings persistentes. A seleção agora reconhece diretivas printf reais em vez de pular qualquer string com `%`. | Manter ChaCha20 como padrão. Não há ganho comprovado em trocar por outra cifra sem mudar o modelo de chave; a chave e o decryptor continuam no binário. Avaliar separadamente key derivation externa e redução de exposição em runtime. |
 | Control-flow flattening | `flattening` existe. | Manter; comparar robustez e compatibilidade EH/PHI antes de qualquer troca. |
 | Break control flow / opaque predicates | `bcf` existe. | Manter; adicionar somente variantes com prova de equivalência e limites de crescimento. |
 | Arithmetic obfuscation | `mba` e `substitution` existem. | Melhorar seleção de padrões/rodadas; não criar alias redundante. |
 | Opaque constants | `constenc` existe. | Manter e comparar políticas de seleção/exclusão. |
-| Indirect branch / indirect call | `indbr` / `icall` existem; `vcall` também existe. | Manter implementações Archaic e seus controles de escopo. |
+| Indirect branch / indirect call | `indbr` / `icall` existem; `vcall` também existe. `icall` oferece resolver por função ou tabela de ponteiros codificados; `adec.callTrampoline` adiciona slot volátil local. | Manter. Não há evidência de que um terceiro pass de indirect call supere esses modos. Comparar resolver vs table por binário e benchmark, sem mascarar imports Android. |
 | Basic-block split | `split` existe. | Manter; expandir cobertura de EH/PHI e testes de casos-limite. |
 | Basic-block duplicate | `bbdup` foi adicionado com seleção por predecessor, clone de bloco puro e atualização explícita dos PHIs sucessores. | Escopo inicial restrito a blocos sem PHIs próprios, sem self-loop, com branch direto, operações inteiras puras e loads inteiros simples; não é um port integral do Polaris. |
 | Function outline | `fpart` particiona loops elegíveis, mas não equivale a outlining genérico de regiões. | Candidato de adição separado; exigir análise de dependências, dominância, PHI, EH, variadic, ABI e custo de chamadas. |
@@ -40,6 +40,28 @@ A integração será seletiva. O Archaic já possui um conjunto grande de passes
 | Function Splitting (MIR) | Não existe. `fpart` atua no IR e não é equivalente. | Projeto separado no backend; não simular com IR pass. |
 | Junk Instruction Insertion (MIR) | Não existe. | Não adicionar instruções com efeitos colaterais artificiais que possam alterar estado arquitetural, flags, memória ou exceções. Só considerar sequências semanticamente neutras e verificadas. |
 | Instruction Substitution (MIR) | `substitution` atua no IR; não equivale a MIR substitution. | Possível extensão futura de backend, com tabelas por subtarget e validação MC/MI. |
+
+
+## Revisão adicional: strings, indirect calls e anti-decompiler
+
+### String encryption
+- `cipher=chacha` já é o padrão: ChaCha20 tableless evita as tabelas AES no binário; AES-128-CTR permanece disponível e XOR é apenas legado.
+- A chave ChaCha é mascarada no global e reconstruída em runtime por função; isso aumenta o custo de recuperação estática, mas não é um segredo externo. Um analista que controle o processo pode observar a chave ou o texto no ponto de uso.
+- O nonce de ChaCha20 é derivado de índice e conteúdo e inclui o índice no campo de 96 bits; dentro do limite do índice de módulo, os valores por string são distintos. Não há justificativa técnica atual para substituir por XChaCha20 apenas por nome/maior nonce.
+- A seleção de formato foi refinada: `skipfmt=1` preserva diretivas printf reconhecidas, mas strings comuns com percentuais agora podem ser cifradas. `encfmt=1` continua sendo opt-in e é aplicado ao módulo inteiro.
+- Criptografia de strings não substitui segredo externo: a chave de descriptografia acompanha o executável e o plaintext precisa existir em memória quando consumido.
+
+### Indirect call
+- `icall(mode=resolver)` obscurece o call site com um resolver e IDs, mas os destinos continuam presentes como referências de função no switch.
+- `icall(mode=table)` codifica os ponteiros na tabela e os decodifica no call site; isso altera o padrão estático, mas não elimina os destinos nem impede análise dinâmica.
+- `adec.callTrampoline` usa slot volátil na stack e é menos expressivo; não é uma melhoria clara sobre `icall`.
+- `vcall` acrescenta dispatch e decoys, mas tem maior custo. Não foi criado um novo modo redundante; medir resolver/table/vcall no mesmo fixture é a próxima etapa.
+
+### Anti-decompiler AArch64
+- O ADec já tem backend AArch64 com gadgets de dados de 4 bytes saltados por branch, além de opaque decoys, indirect branch, call trampoline e alias confusion.
+- Como AArch64 usa instruções de tamanho fixo, não há sobreposição de instruções como em x86; os gadgets confundem recuperação de CFG/dados, mas não impedem desassemblagem.
+- Gadgets usam inline assembly com side effects para evitar remoção pelo otimizador. Manter opt-in e validar com assembler, linker, BTI/PAC e unwind em builds AArch64 reais.
+- Não portar junk bytes arbitrários nem instruções privilegiadas/indefinidas: podem causar falha de build ou execução.
 
 ## O que deve ser mantido e o que deve mudar
 
