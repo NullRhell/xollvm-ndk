@@ -327,6 +327,7 @@ namespace {
             Acc.useAES = false;
             Acc.keySplit = false;
             Acc.useChaCha = false;
+            Acc.skipFormat = true;
 
             for (auto& It : Ann.PerFunction) {
                 auto PC = It.second.getPassConfig("strenc");
@@ -340,6 +341,9 @@ namespace {
                 if (Local.useAES)    Acc.useAES = true;
                 if (Local.keySplit)  Acc.keySplit = true;
                 if (Local.useChaCha) Acc.useChaCha = true;
+                // Any function opting into format strings (skipfmt=0 / encfmt=1)
+                // enables them module-wide.
+                if (!Local.skipFormat) Acc.skipFormat = false;
             }
 
             // ── NEW: collect strenc_stub config ──────────────────────────────────────
@@ -453,7 +457,8 @@ namespace {
         static bool isAddressTakenAsInteger(Constant* C);
 
         /// True if GV should be encrypted (is a non-empty, eligible string).
-        static bool shouldEncrypt(GlobalVariable& GV, int minLength);
+        static bool shouldEncrypt(GlobalVariable& GV, int minLength,
+                                  bool skipFormat = true);
 
         /// Create a private constant global for the ciphertext bytes.
         static GlobalVariable* createCiphertextGlobal(Module& M,
@@ -897,7 +902,8 @@ namespace {
         return Clone;
     }
 
-    bool StrEncImpl::shouldEncrypt(GlobalVariable& GV, int minLength) {
+    bool StrEncImpl::shouldEncrypt(GlobalVariable& GV, int minLength,
+                                   bool skipFormat) {
         if (!GV.hasInitializer() || !GV.isConstant()) return false;
         // Explicit sections can hold linker/toolchain metadata, not runtime strings.
         // In particular, Emscripten extracts em_asm/em_js source at link time and
@@ -927,8 +933,8 @@ namespace {
         StringRef S = CDA->getAsCString();
         if ((int)S.size() < minLength) return false;
 
-        // Skip printf-style format strings
-        if (S.contains('%')) return false;
+        // Skip printf-style format strings (unless skipfmt=0 / encfmt=1)
+        if (skipFormat && S.contains('%')) return false;
 
         // Skip strings whose address is ever captured as an integer: the
         // encrypted form replaces every use inside a function with a
@@ -1186,7 +1192,7 @@ namespace {
         // Snapshot first: privatizeIfNeeded() adds/erases globals.
         SmallVector<GlobalVariable*, 32> Raw;
         for (GlobalVariable& GV : M.globals())
-            if (shouldEncrypt(GV, Ctx.Cfg.minLength)) Raw.push_back(&GV);
+            if (shouldEncrypt(GV, Ctx.Cfg.minLength, Ctx.Cfg.skipFormat)) Raw.push_back(&GV);
         for (GlobalVariable* RG : Raw) {
             auto* GV = privatizeIfNeeded(RG);
             if (!GV) continue;
@@ -1373,7 +1379,7 @@ namespace {
         // Snapshot first: privatizeIfNeeded() adds/erases globals.
         SmallVector<GlobalVariable*, 32> Raw;
         for (GlobalVariable& GV : M.globals())
-            if (shouldEncrypt(GV, Ctx.Cfg.minLength)) Raw.push_back(&GV);
+            if (shouldEncrypt(GV, Ctx.Cfg.minLength, Ctx.Cfg.skipFormat)) Raw.push_back(&GV);
         for (GlobalVariable* RG : Raw) {
             auto* GV = privatizeIfNeeded(RG);
             if (!GV) continue;
@@ -1857,7 +1863,7 @@ namespace {
         std::vector<std::tuple<GlobalVariable*, uint8_t, std::string>> ToEnc;
         SmallVector<GlobalVariable*, 32> Raw;
         for (GlobalVariable& GV : M.globals())
-            if (shouldEncrypt(GV, Ctx.Cfg.minLength)) Raw.push_back(&GV);
+            if (shouldEncrypt(GV, Ctx.Cfg.minLength, Ctx.Cfg.skipFormat)) Raw.push_back(&GV);
         for (GlobalVariable* GV : Raw) {
             GV = privatizeIfNeeded(GV);
             if (!GV) continue;
@@ -1951,6 +1957,7 @@ PreservedAnalyses StringEncryptionPass::run(Module& M,
             << " aes=" << Ctx.Cfg.useAES
             << " keysplit=" << Ctx.Cfg.keySplit
             << " chacha=" << Ctx.Cfg.useChaCha
+            << " skipfmt=" << Ctx.Cfg.skipFormat
             << "\n";
     }
 

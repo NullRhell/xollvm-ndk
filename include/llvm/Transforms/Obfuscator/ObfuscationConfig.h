@@ -190,6 +190,11 @@ namespace llvm {
 		bool useChaCha = true;       // true → ChaCha20 (tableless, default). Takes
 		                             // precedence over useAES in dispatch. Opt out
 		                             // with cipher=aes; cipher=xor for the fallback.
+		bool skipFormat = true;      // true  → skip printf-style strings containing '%'
+		                             //         (default, legacy behavior).
+		                             // false → encrypt format strings too.
+		                             //         Set with skipfmt=0 / skipformat=0 or
+		                             //         encfmt=1 / encryptformat=1.
 		// Passes to apply to the linked stub functions.
 		// Populated from a sibling strenc_stub(...) annotation token.
 		ObfuscationConfig stubPasses;

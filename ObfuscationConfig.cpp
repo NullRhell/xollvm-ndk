@@ -11,6 +11,7 @@
 #include <regex>
 #include <stdexcept>
 #include <cctype>
+#include <initializer_list>
 
 using namespace llvm;
 
@@ -856,6 +857,26 @@ StringEncryptionConfig::fromPassConfig(const PassConfig& pc) {
 			else if (v == "aes") { cfg.useChaCha = false; cfg.useAES = true;  }
 			else if (v == "xor") { cfg.useChaCha = false; cfg.useAES = false; }
 		}
+
+		// skipfmt / skipformat = 0|1  (default: 1) — skip strings containing '%'.
+		// encfmt / encryptformat is the inverse alias: encfmt=1 → skipFormat=false.
+		auto boolParam = [&](std::initializer_list<const char*> keys,
+		                     bool& out, bool invert) {
+			for (const char* key : keys) {
+				auto it = pc.params.find(key);
+				if (it == pc.params.end()) continue;
+				bool v = false;
+				if (!parseBoolLoose(it->second, v)) {
+					errs() << "[strenc] invalid " << key << "=" << it->second
+						<< " (expected 0/1, true/false, on/off, yes/no); ignored\n";
+					return;
+				}
+				out = invert ? !v : v;
+				return;
+			}
+		};
+		boolParam({"skipfmt", "skipformat"}, cfg.skipFormat, false);
+		boolParam({"encfmt", "encryptformat"}, cfg.skipFormat, true);
 	}
 	catch (const std::exception& e) {
 		errs() << "[strenc] error parsing params: " << e.what() << "\n";

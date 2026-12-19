@@ -163,6 +163,25 @@ São **16 passes**. Os parâmetros entre parênteses são opcionais.
 
 Os passes indiretos aceitam `prob`, `maxSites`, `level` (0–3) e `scope=function|module`. Detalhes em [`docs/INDIRECT.md`](docs/INDIRECT.md).
 
+### Parâmetros do `strenc`
+
+| Parâmetro | Padrão | Valores | O que faz |
+|---|---|---|---|
+| `minlen` / `minlength` / `min` | 4 | 1–100 | Tamanho mínimo da string para ser criptografada (**não use `0`**: o valor é rejeitado e o `strenc` é desativado no arquivo). |
+| `cipher` | `chacha` | `chacha`, `aes`, `xor` | Cifra usada. |
+| `aes` | — | 0/1 | Atalho: `aes=1` seleciona AES, `aes=0` seleciona o XOR legado. `cipher=` tem prioridade. |
+| `keysplit` | 1 | 0/1 | Divide o key schedule do AES entre segmento de dados e de código. |
+| `skipfmt` / `skipformat` | 1 | 0/1, true/false, on/off, yes/no | Por padrão, strings que contêm `%` (strings de formato estilo `printf`, como `"[%s:%d] ..."`, `"%s/%s"`) **não** são criptografadas. Com `skipfmt=0` elas também são criptografadas. |
+| `encfmt` / `encryptformat` | 0 | 0/1, true/false, on/off, yes/no | Apelido inverso de `skipfmt`: `encfmt=1` equivale a `skipfmt=0`. |
+
+Exemplo (criptografa também as strings de formato):
+
+```cmake
+"SHELL:-mllvm -obf-default=strenc(minlen=1,cipher=chacha,skipfmt=0),indbr(level=2),icall(level=2),indgv(level=2)"
+```
+
+Como o `strenc` é global no arquivo, basta uma função usar `strenc(skipfmt=0)` (ou `strenc(encfmt=1)`) para as strings com `%` serem criptografadas no arquivo inteiro.
+
 > **Conflitos:** `vm` não pode ser combinado com `flattening` nem com `indbr` na mesma função. Use um ou outro.
 
 ---
