@@ -190,3 +190,21 @@ def indirect_combo_markers(obf_ir: str) -> Optional[str]:
         if line and "zeroinitializer" not in line:
             return f"{marker} table is not a zeroinitializer: {line.strip()}"
     return None
+
+
+@register("icall_external_skip", needs="ir")
+def icall_external_skip(obf_ir: str) -> Optional[str]:
+    """Internal calls use the resolver; external and vararg calls stay direct."""
+    body = _body(obf_ir)
+    if not body:
+        return "obf_target body missing"
+    for callee in ("callee_a", "callee_b"):
+        if re.search(rf"call\\b[^\\n]*@{callee}\\b", body):
+            return f"internal @{callee} call was not transformed"
+    if not re.search(r"call\\b[^\\n]*@atoi\\b", body):
+        return "external @atoi call should remain direct with external=skip"
+    if not re.search(r"call\\b[^\\n]*@printf\\b", body):
+        return "vararg @printf should remain direct"
+    if not re.search(r"call\\b[^\\n]*@__obf_icall_resolver_", body):
+        return "internal calls do not use the per-function runtime resolver"
+    return None
