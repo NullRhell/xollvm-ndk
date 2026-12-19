@@ -1,0 +1,12 @@
+#include <stdio.h>
+
+__attribute__((noinline, annotate("{annotation}")))
+int obf_target(void) {{
+    const char *literal_percent = "100% complete";
+    const char *format_string = "%s";
+    return printf(format_string, literal_percent) < 0;
+}}
+
+int main(void) {{
+    return obf_target();
+}}
