@@ -27,8 +27,15 @@ namespace {
 
 static bool isPureDuplicableInstruction(const Instruction &I) {
   if (I.isTerminator() || I.isEHPad() || isa<PHINode>(I) ||
-      isa<DbgInfoIntrinsic>(I) || I.mayReadOrWriteMemory() ||
-      I.mayHaveSideEffects())
+      isa<DbgInfoIntrinsic>(I) || I.mayHaveSideEffects())
+    return false;
+
+  // Ordinary non-volatile, non-atomic integer loads are safe here: the clone
+  // replaces one predecessor edge rather than speculating an extra execution.
+  if (const auto *LI = dyn_cast<LoadInst>(&I))
+    return LI->isSimple() && LI->getType()->isIntegerTy(); 
+
+  if (I.mayReadOrWriteMemory())
     return false;
 
   if (const auto *BO = dyn_cast<BinaryOperator>(&I))
