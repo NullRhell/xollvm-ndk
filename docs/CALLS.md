@@ -8,6 +8,8 @@ Este documento separa transformações de chamadas de recursos que apenas parece
 |---|---|---|---|
 | `fw` | Por função e por call site | Cria uma cadeia de wrappers privados entre o chamador e o destino. | Cada camada é uma chamada real; aumenta tamanho e latência. |
 | `icall` | Resolver e cache por função; tabela legada pode ser por função ou módulo | Converte chamadas diretas elegíveis em chamadas indiretas via resolver runtime com IDs; `mode=table` mantém a tabela codificada. | Cache atômico opcional; imports externos permanecem visíveis. |
+
+**Escolha entre modos:** `mode=resolver` mantém o despacho em um resolver privado por função; com `cache=1`, a resolução é guardada após o primeiro uso, mas cada call site ainda chama o resolver e faz um load atômico. `mode=table` decodifica o ponteiro na tabela em cada call site e evita essa chamada auxiliar, mas executa load volátil e operações de ponteiro a cada chamada. Nenhum dos modos remove a referência ao símbolo de destino do binário. O `callTrampoline` do `adec` é uma alternativa menor, baseada em slot volátil na stack, mas não oferece uma proteção superior comprovada ao `icall`; não foi criado um terceiro pass redundante.
 | `vcall` | Seleção por função; tabelas podem ser compartilhadas em modo experimental | Usa despacho por tabela virtual, variação de índice e entradas decoy. | Mais pesado que `icall`; testar especialmente com LTO e ABI C++. |
 | `indbr` | Por função; tabela pode ser por função ou módulo | Converte branches elegíveis em `indirectbr`. | Altera o CFG; não é um indirect call. |
 | `indgv` | Por função; tabela pode ser por função ou módulo | Indireciona referências elegíveis a globais. | Não altera a chamada de função; TLS e usos especiais permanecem diretos. |
