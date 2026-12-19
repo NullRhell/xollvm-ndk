@@ -2028,8 +2028,10 @@ PreservedAnalyses StringEncryptionPass::run(Module& M,
         StringRef S = CDA->getAsCString();
         if ((int)S.size() < minLength) return false;
 
-        // Skip printf-style format strings (unless skipfmt=0 / encfmt=1)
-        if (skipFormat && S.contains('%')) return false;
+        // Skip actual printf-style format directives by default. A literal
+        // percent sign in ordinary text (for example "100% complete") is
+        // still eligible; encfmt=1 opts into encrypting format strings too.
+        if (skipFormat && containsPrintfFormatSpecifier(S)) return false;
 
         // Skip strings whose address is ever captured as an integer: the
         // encrypted form replaces every use inside a function with a
