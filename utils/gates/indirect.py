@@ -135,7 +135,7 @@ def indirect_combo_markers(obf_ir: str) -> Optional[str]:
     missing = []
     if ".obf.indbr." not in obf_ir and "indirectbr" not in obf_ir:
         missing.append("indbr")
-    if ".obf.icall." not in obf_ir:
+    if ".obf.icall." not in obf_ir and "__obf_icall_resolver_" not in obf_ir:
         missing.append("icall")
     if ".obf.indgv." not in obf_ir:
         missing.append("indgv")
