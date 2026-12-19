@@ -61,7 +61,7 @@ jobs:
           import re
           ir = Path("selector-smoke.obf.ll").read_text()
           def body(name):
-              match = re.search(r"define\\b[^@]*@" + re.escape(name) + r"\\([^)]*\\)[^{]*\\{(.*?)^\\}", ir, re.M | re.S)
+              match = re.search(r"define\b[^@]*@" + re.escape(name) + r"\([^)]*\)[^{]*\{(.*?)^\}", ir, re.M | re.S)
               if not match:
                   raise SystemExit(f"função ausente: {name}")
               return match.group(1)
