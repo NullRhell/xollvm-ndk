@@ -1,6 +1,12 @@
 #include "llvm/Transforms/Obfuscator/ShuffleOperations.h"
 
 #include "llvm/ADT/Statistic.h"
+#include "llvm/ADT/SmallVector.h"
+#include "llvm/IR/IntrinsicInst.h"
+#include <algorithm>
+#include <cctype>
+#include <stdexcept>
+#include <string>
 #include "llvm/IR/Function.h"
 #include "llvm/IR/Instructions.h"
 #include "llvm/Transforms/Obfuscator/FunctionObfContextAnalysis.h"
@@ -97,7 +103,7 @@ PreservedAnalyses ShuffleOperationsPass::run(Function &F,
     return PreservedAnalyses::all();
 
   llvm::obf::FuncPassCtx PassCtx(F, AM, "shuffle");
-  const auto *PC = PassCtx.OC.getPassConfig("shuffle");
+  auto PC = PassCtx.OC.getPassConfig("shuffle");
   if (!PC)
     return PreservedAnalyses::all();
 
@@ -108,8 +114,7 @@ PreservedAnalyses ShuffleOperationsPass::run(Function &F,
 
   auto &FOC = *AM.getResult<FunctionObfContextAnalysis>(F);
   if (F.hasFnAttribute(Attribute::Naked) || F.hasFnAttribute(Attribute::ReturnsTwice) ||
-      F.hasFnAttribute(Attribute::PresplitCoroutine) || F.hasFnAttribute(Attribute::Interrupt) ||
-      F.hasFnAttribute(Attribute::Naked) || FOC.HasEHPad || FOC.HasCallBr ||
+      F.hasFnAttribute("presplitcoroutine") || F.hasFnAttribute("interrupt") || FOC.HasEHPad || FOC.HasCallBr ||
       FOC.HasMustTail) {
     llvm::obf::recordObfPassSkip(FOC, "shuffle", "unsupported_function_shape");
     return PreservedAnalyses::all();
