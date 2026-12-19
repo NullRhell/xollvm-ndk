@@ -33,7 +33,7 @@ bool llvm::addArchaicWatermark(Module &M) {
 
   if (GlobalVariable *Existing = M.getGlobalVariable(DataName, true)) {
     auto *Data = dyn_cast_or_null<ConstantDataArray>(Existing->getInitializer());
-    if (Data && Data->isString() && Data->getAsString() == ObfWatermark)
+    if (Data && Data->isString() && Data->getAsCString() == ObfWatermark)
       return false;
     report_fatal_error("module already contains a different Archaic watermark",
                        /*gen_crash_diag=*/false);
