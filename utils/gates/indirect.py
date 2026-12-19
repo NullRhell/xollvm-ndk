@@ -98,6 +98,29 @@ def indgv_transformed(obf_ir: str) -> Optional[str]:
     return None
 
 
+
+@register("indgv_atomic_volatile", needs="ir")
+def indgv_atomic_volatile(obf_ir: str) -> Optional[str]:
+    """Atomic and volatile accesses must keep their memory semantics."""
+    body = _body(obf_ir)
+    if not body:
+        return "obf_target body missing"
+    if "@g_volatile" in body:
+        return "direct @g_volatile reference survived in obf_target"
+    if "@g_atomic" in body:
+        return "direct @g_atomic reference survived in obf_target"
+    if "@g_tls" not in body:
+        return "thread-local @g_tls was rewritten; TLS must remain direct"
+    if "atomicrmw" not in body:
+        return "atomic read-modify-write operation is missing"
+    if "volatile" not in body:
+        return "volatile memory access marker is missing"
+    if ".obf.indgv." not in obf_ir:
+        return "missing encrypted indgv address table"
+    if ".guard" not in obf_ir or "cmpxchg" not in obf_ir:
+        return "indgv table is missing its atomic initialization guard"
+    return None
+
 @register("indirect_combo_markers", needs="ir")
 def indirect_combo_markers(obf_ir: str) -> Optional[str]:
     """Combo with mba/bcf/flattening/strenc still emits all three tables
