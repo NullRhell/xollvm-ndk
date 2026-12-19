@@ -8,6 +8,9 @@ name: Build LLVM 21 Windows NDK (GNU default triple)
 # Android Studio probe the compiler with clang-cl flags: /TP, /clang:...).
 # LLVM_HOST_TRIPLE is left untouched (MSVC host build).
 on:
+  push:
+    branches:
+      - Archaic
   workflow_dispatch:
 
 jobs:
