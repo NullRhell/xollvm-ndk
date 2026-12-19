@@ -45,11 +45,21 @@ def decode_payload(payload: bytes) -> dict[str, Any]:
 
 def run_objcopy(objcopy: str, args: list[str]) -> None:
     try:
-        subprocess.run([objcopy, *args], check=True, text=True)
+        result = subprocess.run(
+            [objcopy, *args], check=True, text=True,
+            capture_output=True,
+        )
+        if result.stderr:
+            # Preserve useful diagnostics for callers without polluting stdout.
+            pass
     except FileNotFoundError as exc:
         raise RuntimeError(f"objcopy não encontrado: {objcopy}") from exc
     except subprocess.CalledProcessError as exc:
-        raise RuntimeError(f"objcopy falhou (código {exc.returncode})") from exc
+        detail = (exc.stderr or exc.stdout or "").strip()
+        suffix = f": {detail}" if detail else ""
+        raise RuntimeError(
+            f"objcopy falhou (código {exc.returncode}){suffix}"
+        ) from exc
 
 
 def extract(binary: Path, objcopy: str) -> dict[str, Any]:
@@ -62,16 +72,9 @@ def extract(binary: Path, objcopy: str) -> dict[str, Any]:
 def embed(binary: Path, objcopy: str, metadata: dict[str, Any]) -> None:
     if not binary.is_file():
         raise FileNotFoundError(binary)
-    # Refuse duplicate sections rather than silently accumulating or replacing marks.
-    try:
-        extract(binary, objcopy)
-    except RuntimeError as exc:
-        # llvm-objcopy reports a missing section as an error. Other failures are
-        # checked by the add operation below.
-        if "section" not in str(exc).lower() and "not found" not in str(exc).lower():
-            pass
-    else:
-        raise ValueError(f"o binário já contém a seção {SECTION}")
+    # Let objcopy reject an existing section. Do not infer "section missing"
+    # from a generic non-zero exit code: permission, format and I/O failures
+    # must remain visible to the caller.
     with tempfile.TemporaryDirectory(prefix="xollvm-watermark-") as tmp:
         payload_file = Path(tmp) / "watermark.bin"
         payload_file.write_bytes(encode_payload(metadata))
