@@ -9,7 +9,10 @@ Este guia descreve os caminhos de compilação existentes neste repositório. A 
 | Testar passes com opt no Linux | Plugin Obfuscator.so compilado contra LLVM 21.1.8 |
 | Usar Clang integrado ao Android NDK r30 no Windows | Workflow Windows com extensão estática |
 | Compilar/testar IR no telefone Android | Plugin nativo do Termux, com LLVM compatível |
-| Criar toolchain para outra plataforma | Exige build dedicada e validação própria |
+| Toolchain completo LLVM 21.1.8 | Workflow multiplataforma: Windows x64, Linux x86_64 e macOS ARM64 |
+| Toolchain Android NDK r30 no Windows | Workflow Windows dedicado com triple GNU para compatibilidade com Android Studio |
+| Plugin para Linux/macOS | Artefatos separados gerados pelo workflow multiplataforma |
+| Criar toolchain para outra plataforma/ABI | Exige build dedicada e validação própria |
 
 ## 2. Pré-requisitos do plugin LLVM 21.1.8
 
