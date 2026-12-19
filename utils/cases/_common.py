@@ -28,7 +28,6 @@ PASSES: List[str] = [
     "substitution",
     "shuffle",
     "aliasaccess",
-    "bbdup",
     "fw",
     "vcall",
     "indbr",
