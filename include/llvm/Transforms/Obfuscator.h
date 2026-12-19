@@ -11,6 +11,7 @@
 #include "llvm/Support/raw_ostream.h"
 
 #include "llvm/Transforms/Obfuscator/AntiOptimizationShield.h"
+#include "llvm/Transforms/Obfuscator/BinaryWatermark.h"
 #include "llvm/Transforms/Obfuscator/EHUtils.h"
 #include "llvm/Transforms/Obfuscator/FunctionMerging.h"
 #include "llvm/Transforms/Obfuscator/FunctionObfContextAnalysis.h"
