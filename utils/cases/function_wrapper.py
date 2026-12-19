@@ -1,5 +1,23 @@
 """FunctionWrapper regression cases."""
 
+    combined = ann_specs([
+        pass_spec("fw", {"prob": 100, "depth": 1, "external": "skip"}),
+        pass_spec("icall", {"prob": 100, "cache": 1}),
+    ])
+    reg.add(
+        name="rt_fw_icall_composed",
+        passes=["fw", "icall"],
+        ann_override=combined,
+        src_override=programs.render(
+            "fw.multi",
+            annotation=combined,
+            annotation_secondary=combined,
+        ),
+        gates=["fw_icall_composed"],
+        category="pass",
+    )
+
+
 from __future__ import annotations
 
 import programs
