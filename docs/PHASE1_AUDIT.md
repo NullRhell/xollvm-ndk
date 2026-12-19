@@ -66,9 +66,10 @@ O protocolo usa leitura acquire, compare-exchange para adquirir a inicializaçã
 
 - Run #21: build do plugin LLVM 21.1.8 e smoke test do allow-list exato -obf-include concluídos com sucesso.
 - Run #22: workflow validate-harness.yml concluído como success no commit ea5643777f4c99a18a75b2994768dd95aa18586d.
-- O run #22 antecede o novo fpart; portanto, não comprova a compilação nem a correção do Function Partitioning.
+- [Run #23](https://github.com/YanRhell/xollvm-ndk/actions/runs/50506889390): build do plugin LLVM 21.1.8, smoke test do -obf-include e validações Python concluídos com sucesso no commit a9eb888b6d73dda0029d25c0c19d0687737489b0.
+- [Run #24](https://github.com/YanRhell/xollvm-ndk/actions/runs/50507129258): build LLVM 21.1.8 e smoke test do Function Partitioning por função concluídos com sucesso. O passo específico “Smoke test do Function Partitioning por função” aparece como success no job build-llvm21.
 
-O workflow da branch Archaic agora contém um smoke test que exige a criação do helper .fpart e confirma a chamada a partir da função original. O resultado precisa ser consultado antes de marcar esse pass como validado.
+O run #24 é a evidência de compilação e teste estrutural do fpart. Ele ainda não substitui testes diferenciais de runtime, sanitizers, testes Android/NDK ou benchmarks.
 
 ## Pendências de auditoria
 
