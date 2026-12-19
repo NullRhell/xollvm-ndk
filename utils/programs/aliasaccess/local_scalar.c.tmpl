@@ -1,0 +1,19 @@
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+__attribute__((noinline, annotate("{annotation}")))
+uint32_t obf_target(uint32_t input, uint32_t key) {
+    uint32_t local_value = input ^ key;
+    local_value += 0x13579BDFu;
+    local_value ^= (input << 3) | (input >> 29);
+    return local_value + key;
+}
+
+int main(int argc, char **argv) {
+    uint32_t input = argc > 1 ? (uint32_t)strtoul(argv[1], 0, 0) : 0x12345678u;
+    uint32_t key = argc > 2 ? (uint32_t)strtoul(argv[2], 0, 0) : 0xA5A5A5A5u;
+    uint32_t result = obf_target(input, key);
+    printf("R=%u\n", result);
+    return (int)(result & 0xFFu);
+}
