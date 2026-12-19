@@ -3,6 +3,8 @@
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/Twine.h"
 #include "llvm/IR/Attributes.h"
+#include "llvm/IR/Function.h"
+#include "llvm/IR/Module.h"
 #include "llvm/IR/IRBuilder.h"
 #include "llvm/IR/Instructions.h"
 #include "llvm/Support/raw_ostream.h"
@@ -12,6 +14,7 @@
 #include "llvm/Transforms/Obfuscator/PassCtx.h"
 #include "llvm/Transforms/Obfuscator/Utils.h"
 
+#include <cstdint>
 #include <string>
 
 using namespace llvm;
@@ -70,7 +73,7 @@ static AttributeList getWrapperABIAttributes(CallBase &CB) {
 }
 
 static Function *createForwarder(Function &Owner, CallBase &Call, Value *Target,
-                                 unsigned Site, unsigned Layer) {
+                                 unsigned Site, unsigned Layer, bool NoReturn) {
   Module &M = *Owner.getParent();
   LLVMContext &C = M.getContext();
   FunctionType *FT = Call.getFunctionType();
@@ -88,7 +91,6 @@ static Function *createForwarder(Function &Owner, CallBase &Call, Value *Target,
   Wrapper->addFnAttr(Attribute::OptimizeNone);
   llvm::obf::markObfGenerated(*Wrapper);
 
-  const bool NoReturn = Call.hasFnAttr(Attribute::NoReturn);
   if (NoReturn)
     Wrapper->addFnAttr(Attribute::NoReturn);
 
@@ -103,6 +105,8 @@ static Function *createForwarder(Function &Owner, CallBase &Call, Value *Target,
   CallInst *Forward = B.CreateCall(FT, Target, Args, "fw.forward");
   Forward->setCallingConv(Call.getCallingConv());
   Forward->setAttributes(Call.getAttributes());
+  if (NoReturn)
+    Forward->addFnAttr(Attribute::NoReturn);
   Forward->setDebugLoc(Call.getDebugLoc());
 
   if (NoReturn) {
@@ -170,8 +174,10 @@ PreservedAnalyses FunctionWrapperPass::run(Function &F,
 
     Value *Target = Callee;
     const unsigned Site = Wrapped;
+    const bool NoReturn = CB->hasFnAttr(Attribute::NoReturn) ||
+                          Callee->hasFnAttribute(Attribute::NoReturn);
     for (unsigned Layer = 0; Layer < Cfg.depth; ++Layer)
-      Target = createForwarder(F, *CB, Target, Site, Layer);
+      Target = createForwarder(F, *CB, Target, Site, Layer, NoReturn);
 
     CB->setCalledOperand(Target);
     ++Wrapped;
