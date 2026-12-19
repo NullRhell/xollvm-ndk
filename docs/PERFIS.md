@@ -1,111 +1,115 @@
 # Perfis de compilação e seleção inteligente
 
-Este guia descreve os perfis versionados em `profiles/compilation-profiles.json` e o seletor `utils/obf_profile.py`.
+Os perfis são definidos em profiles/compilation-profiles.json. O seletor utils/obf_profile.py lê métricas produzidas por opt -passes=obf-metrics e gera flags para aplicar uma política a funções selecionadas.
 
-## Componentes disponíveis no código
+## 1. Recursos usados pelos perfis
 
-| Objetivo | Implementação existente | Observação |
+| Objetivo | ID | O que faz |
 |---|---|---|
-| Proteção de constantes | `constenc` | Materializa constantes inteiras e float suportadas com valores equivalentes em runtime. |
-| Substituição de instruções | `substitution` | Reescreve operações aritméticas/lógicas elegíveis. |
-| Particionamento de CFG | `split` | Divide blocos básicos; não cria funções auxiliares. |
-| Diversificação da VM | `vm` | Já oferece variantes de handlers, ISA aleatória, pool de engines, engines metamórficas e engine por função. |
-| Seleção de funções | `-obf-include` + `obf_profile.py` | Novo allow-list de nomes de ligação exatos, calculado a partir de métricas do LLVM. |
+| Proteção de constantes | constenc | Ofusca materializações numéricas elegíveis. |
+| Substituição de instruções | substitution | Reescreve operações suportadas. |
+| VM diversificada | vm | Varia handlers, ISA e engines conforme a configuração. |
+| Divisão de CFG | split | Divide blocos básicos dentro da função. |
+| Function Partitioning | fpart | Usa CodeExtractor para extrair um loop natural para uma função auxiliar. |
+| Seleção individual | -obf-include | Limita obf-default a nomes de ligação exatos. |
 
-**Importante:** o pass `split` não é Function Partitioning no sentido de outlining. Dividir uma função em várias funções auxiliares exige mover blocos e valores entre funções, reconstruir PHIs/SSA, tratar recursão, exceções, variádicos, atributos, linkage e endereços de função. Esse pass não é anunciado como implementado nesta versão.
+**Não confunda:** split não cria funções. fpart cria uma função auxiliar e é aplicado separadamente a cada função configurada.
 
-## Perfis
+## 2. Perfis disponíveis
 
-| Perfil | Uso | Seleção máxima |
+| Perfil | Objetivo | Limite superior de seleção |
 |---|---|---:|
-| `fast` | Menor custo de build e runtime | 160 funções |
-| `balanced` | Ponto de partida recomendado | 100 funções |
-| `hardened` | Funções complexas e selecionadas | 64 funções |
-| `vm-diverse` | VM em um grupo pequeno de funções críticas | 24 funções |
+| fast | Menor custo de compilação e código | 160 funções |
+| balanced | Equilíbrio entre custo e cobertura; inclui fpart | 100 funções |
+| hardened | Mais transformações; inclui fpart | 64 funções |
+| vm-diverse | VM diversificada em um conjunto pequeno | 24 funções |
 
-Os limites são tetos de seleção, não metas. Uma função só entra se ultrapassar a pontuação mínima e passar pelos filtros do perfil.
+Os valores são tetos, não metas garantidas. Cada função ainda precisa passar pelos filtros e alcançar a pontuação mínima.
 
-## Fluxo de compilação
+## 3. Gerar métricas
 
-### 1. Gerar métricas do LLVM IR
+Gere LLVM IR para cada unidade de tradução que deseja analisar:
 
-Gere o IR da mesma unidade de tradução que será compilada:
-
-```bash
+~~~bash
 clang++ -O1 -emit-llvm -S src.cpp -o build/src.ll
 opt -passes=obf-metrics -disable-output build/src.ll > build/src.metrics.jsonl
-```
+~~~
 
-### 2. Gerar argumentos para Linux/macOS
+As métricas são específicas de cada arquivo/objeto. Em projetos com vários arquivos, repita o processo por unidade de tradução.
 
-```bash
+## 4. Gerar flags para Linux
+
+~~~bash
 python utils/obf_profile.py --profiles
 python utils/obf_profile.py --profile balanced --metrics build/src.metrics.jsonl
-```
+~~~
 
-A saída contém os argumentos `-mllvm` para a compilação com Clang. Em Bash:
+Para inspecionar a seleção como JSON:
 
-```bash
-PROFILE_FLAGS=$(python utils/obf_profile.py --profile balanced --metrics build/src.metrics.jsonl)
-eval "clang++ -O2 $PROFILE_FLAGS -c src.cpp -o build/src.o"
-```
+~~~bash
+python utils/obf_profile.py --profile hardened --metrics build/src.metrics.jsonl --format json
+~~~
 
-Revise a saída antes de executar comandos gerados em pipelines automatizados.
+A saída shell contém pares de flags -mllvm. Revise as funções selecionadas antes de usar em release.
 
-### 3. Gerar argumentos para Windows PowerShell
+## 5. PowerShell
 
-```powershell
-python utils/obf_profile.py --profile balanced --metrics build/src.metrics.jsonl --format powershell | Invoke-Expression
-clang++ -O2 @ObfProfileArgs -c src.cpp -o build/src.obj
-```
+~~~powershell
+python utils/obf_profile.py --profile balanced --metrics build/src.metrics.jsonl --format powershell
+~~~
 
-Para inspecionar a seleção sem executar o compilador:
+Use a saída para inspeção e cópia dos argumentos. Não execute automaticamente texto vindo de métricas sem revisar o comando.
 
-```powershell
-python utils/obf_profile.py --profile vm-diverse --metrics build/src.metrics.jsonl --format json
-```
+## 6. Como o seletor pontua as funções
 
-## Como a seleção funciona
-
-O seletor é determinístico. Ele lê JSON Lines do pass `obf-metrics` e calcula uma pontuação ponderada com:
-
-- quantidade de instruções;
-- blocos básicos;
+A pontuação determinística usa:
+- número de instruções e blocos básicos;
 - complexidade ciclomática aproximada;
-- branches;
+- branches e switches;
 - chamadas;
-- loads e stores;
-- switches.
+- loads e stores.
 
-Os valores são normalizados por limites definidos no arquivo de perfis. Depois, o seletor:
+Depois, o seletor exclui funções geradas, funções vazias, funções acima dos limites e, por padrão, funções que contêm invoke ou callbr. A seleção é ordenada por score e nome, com limite máximo por perfil.
 
-1. remove funções geradas pelo compilador e pelo xOLLVM;
-2. remove funções vazias, minúsculas ou acima dos limites do perfil;
-3. exclui funções com `invoke` e `callbr` por padrão, reduzindo o risco em regiões EH;
-4. aplica a pontuação mínima;
-5. ordena por pontuação decrescente e nome como desempate;
-6. limita a quantidade de funções;
-7. emite `-obf-include` com nomes de ligação exatos.
+O seletor mede complexidade estrutural. Ele não identifica funções que tratam dados sensíveis, endpoints críticos ou rotinas importantes para o negócio. Revise o resultado manualmente.
 
-O `-obf-include` afeta somente o `-obf-default`. Anotações explícitas `obf:` continuam sendo respeitadas; `noobf` e `obf: none` continuam sendo opt-out. `-obf-all` mantém sua semântica de substituição global e não é combinado com o seletor.
+## 7. Function Partitioning nos perfis
 
-## Personalização
+balanced e hardened incluem fpart. A configuração é anexada à política da função selecionada; limites e elegibilidade são avaliados separadamente para cada função.
 
-Edite `profiles/compilation-profiles.json` para ajustar:
+O passe atual extrai no máximo um loop natural por função. Exige preheader e latch e aplica minBlocks, maxBlocks, minInsts e maxInsts. Regiões de EH, varargs, alloca, musttail, callbr e indirectbr são rejeitadas. O helper criado recebe noinline.
 
-- `default_spec`: conjunto de passes e parâmetros;
-- `budget_multiplier` e `budget_max`: orçamento de crescimento do IR;
-- `max_function_insts` e `max_function_blocks`: limites de segurança;
-- `max_selected`: máximo de funções selecionadas;
-- `min_score`: pontuação mínima;
-- `weights` e `normalizers`: modelo de pontuação.
+Exemplo:
 
-Use sementes fixas (`-obf-seed`) em builds reproduzíveis. O seletor escolhe funções a partir das métricas da unidade de tradução; não mede sensibilidade de dados, exposição de API ou criticidade de negócio. Revise o relatório antes de usar em release.
+~~~cpp
+__attribute__((annotate(
+  "obf: constenc(prob=60),fpart(minBlocks=2,minInsts=8,maxBlocks=24,maxInsts=180)"
+)))
+int rotina_critica(int n) {
+    int result = 0;
+    for (int i = 0; i < n; ++i)
+        result += (i * 13) ^ (n - i);
+    return result;
+}
+~~~
 
-## Teste
+A transformação não é garantida: loops sem preheader/latch, fora dos limites ou com instruções rejeitadas permanecem na função original. A extração não substitui testes diferenciais de semântica e ABI.
 
-```bash
+## 8. Personalização
+
+Edite o JSON para ajustar:
+- default_spec: passes e parâmetros;
+- budget_multiplier e budget_max: orçamento de crescimento;
+- max_function_insts e max_function_blocks: limites de tamanho;
+- max_selected e min_score: cobertura e limiar;
+- weights e normalizers: pesos e escalas do score.
+
+Use sementes fixas para builds reproduzíveis e mantenha um arquivo de perfil versionado por configuração de release.
+
+## 9. Testar o seletor
+
+~~~bash
 python utils/obf_profile.py --self-test
-```
+~~~
 
-O workflow `.github/workflows/validate-harness.yml` executa esse teste. Ele valida a lógica do seletor Python, não a compilação do LLVM nem a semântica dos passes gerados.
+O teste Python verifica cálculo, ordenação, limites e filtros. A validação de fpart é executada pelo workflow LLVM 21.1.8; autotestes Python não demonstram que a transformação do LLVM IR está correta.
