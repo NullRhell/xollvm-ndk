@@ -10,7 +10,7 @@ namespace llvm::obf {
 
 	inline llvm::ArrayRef<llvm::StringRef> allCanonicalPassIds() {
 		static constexpr llvm::StringRef Ids[] = {
-			"flattening", "bcf", "split", "substitution", "mba", "vcall",
+			"flattening", "bcf", "split", "fpart", "substitution", "mba", "vcall",
 			"strenc", "aes_stub", "sdiff", "adec", "shield", "vm", "constenc",
 			"fmerge", "indbr", "icall", "indgv"
 		};
@@ -31,6 +31,9 @@ namespace llvm::obf {
 			return "bcf";
 		if (S == "split")
 			return "split";
+		if (S == "fpart" || S == "function-partitioning" ||
+		    S == "functionpartitioning" || S == "partition")
+			return "fpart";
 		if (S == "vcall")
 			return "vcall";
 		if (S == "strenc")

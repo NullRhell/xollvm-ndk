@@ -7,6 +7,7 @@
 #include "llvm/Transforms/Obfuscator/BogusControlFlow.h"
 #include "llvm/Transforms/Obfuscator/Flattening.h"
 #include "llvm/Transforms/Obfuscator/SplitBasicBlock.h"
+#include "llvm/Transforms/Obfuscator/FunctionPartitioning.h"
 #include "llvm/Transforms/Obfuscator/Substitution.h"
 #include "llvm/Transforms/Obfuscator/MBAObfuscation.h"
 #include "llvm/Transforms/Obfuscator/ConstantEncryption.h"
@@ -84,6 +85,15 @@ ObfuscationPipeline::getOrderingRules() {
 	rules["split"] = PassOrderingRules{
 		{"mba", "substitution"},
 		{"bcf", "flattening"},
+		{}
+	};
+
+	// fpart extracts a natural loop while the original loop structure exists.
+	// It runs after local arithmetic/CFG preparation and before passes that
+	// replace the structured CFG with dispatchers or indirect branches.
+	rules["fpart"] = PassOrderingRules{
+		{"mba", "substitution", "split", "sdiff"},
+		{"bcf", "flattening", "vcall", "icall", "indbr", "indgv", "vm", "shield", "adec"},
 		{}
 	};
 
@@ -253,9 +263,18 @@ std::vector<std::string> ObfuscationPipeline::topologicalSort(
 
 	if (out.size() != nodes.size()) {
 		std::set<std::string> seen(out.begin(), out.end());
-		for (const auto& n : nodes)
-			if (!seen.count(n))
-				out.push_back(n);
+		std::string CycleMembers;
+		for (const auto& n : nodes) {
+			if (seen.count(n))
+				continue;
+			if (!CycleMembers.empty())
+				CycleMembers += ", ";
+			CycleMembers += n;
+		}
+		report_fatal_error(
+			Twine("obfuscator: dependency cycle in pass ordering involving: ") +
+			CycleMembers,
+			/*gen_crash_diag=*/false);
 	}
 
 	return out;
@@ -435,6 +454,9 @@ void ObfuscationPipeline::buildPipeline(FunctionPassManager& FPM,
 		else if (passName == "split") {
 			add(SplitBasicBlockPass(), passName, false);
 		}
+		else if (passName == "fpart") {
+			add(FunctionPartitioningPass(), passName, false);
+		}
 		else if (passName == "sdiff")
 		{
 			add(SemanticDiffusionPass(), passName, false);
@@ -523,6 +545,11 @@ std::vector<ObfPassEntry> ObfuscationPipeline::getPassEntries(
 		else if (passName == "split") {
 			E.Run = [](Function& F, FunctionAnalysisManager& AM) {
 				return SplitBasicBlockPass().run(F, AM);
+				};
+		}
+		else if (passName == "fpart") {
+			E.Run = [](Function& F, FunctionAnalysisManager& AM) {
+				return FunctionPartitioningPass().run(F, AM);
 				};
 		}
 		else if (passName == "sdiff") {

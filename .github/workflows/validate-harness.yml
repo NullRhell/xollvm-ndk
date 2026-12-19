@@ -3,6 +3,7 @@ name: Validar harness de testes do xOLLVM
 on:
   push:
     branches:
+      - Archaic
       - feature/phase-1-core-stabilization
   pull_request:
     branches:

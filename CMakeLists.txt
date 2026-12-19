@@ -92,6 +92,7 @@ set(OBF_SOURCES
   Substitution.cpp
   BogusControlFlow.cpp
   SplitBasicBlock.cpp
+  FunctionPartitioning.cpp
   Flattening.cpp
   MBAUtils.cpp
   MBAObfuscation.cpp

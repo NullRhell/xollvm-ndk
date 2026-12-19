@@ -74,7 +74,7 @@ namespace {
 
 		if (!cfg.validate()) {
 			if (ObfVerbose) {
-				errs() << "BCF: Invalid configuration for function " << F.getName()
+				errs() << "split: Invalid configuration for function " << F.getName()
 					<< ", disabling pass\n";
 			}
 			cfg.enable = false;
@@ -305,7 +305,7 @@ PreservedAnalyses SplitBasicBlockPass::run(Function& F, FunctionAnalysisManager&
 
 	if (!((Ctx.Cfg.num > 1) && (Ctx.Cfg.num <= 10))) {
 		if (ObfVerbose)
-			errs() << "Split application basic block percentage -split_num=x must be 1 < x <= 10";
+			errs() << "split: num must satisfy 2 <= num <= 10";
 		llvm::obf::recordObfPassSkip(Ctx.FOC, "split", "invalid_num_param");
 		return PreservedAnalyses::all();
 	}

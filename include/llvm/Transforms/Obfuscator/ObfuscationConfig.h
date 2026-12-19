@@ -105,6 +105,19 @@ namespace llvm {
 		bool validate() const;
 	};
 
+	// Extracts one eligible natural loop into a helper function. These
+	// constraints are evaluated independently for every selected function.
+	struct FunctionPartitioningConfig {
+		bool enable = false;
+		unsigned minBlocks = 2;
+		unsigned maxBlocks = 32;
+		unsigned minInsts = 8;
+		unsigned maxInsts = 256;
+
+		static FunctionPartitioningConfig fromPassConfig(const PassConfig& pc);
+		bool validate() const;
+	};
+
 	struct SubstitutionConfig {
 		bool enable = false;
 		int loop = 1;

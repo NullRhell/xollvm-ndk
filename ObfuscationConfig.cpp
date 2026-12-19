@@ -513,6 +513,61 @@ bool SplitConfig::validate() const {
 
 
 // ============================================================================
+// Function partitioning (natural-loop outlining)
+// ============================================================================
+
+FunctionPartitioningConfig
+FunctionPartitioningConfig::fromPassConfig(const PassConfig& pc) {
+	FunctionPartitioningConfig cfg;
+	cfg.enable = pc.enabled;
+
+	std::unordered_map<std::string, std::string> P;
+	P.reserve(pc.params.size());
+	for (const auto& KV : pc.params)
+		P[toLowerCopy(KV.first)] = KV.second;
+
+	auto getU = [&](const char* Key, unsigned& Dst) {
+		auto It = P.find(Key);
+		if (It == P.end())
+			return;
+		size_t Consumed = 0;
+		unsigned long Value = std::stoul(It->second, &Consumed, 10);
+		if (Consumed != It->second.size() || Value > 100000UL)
+			throw std::out_of_range(std::string(Key) + " is not a valid bounded integer");
+		Dst = static_cast<unsigned>(Value);
+	};
+
+	try {
+		getU("minblocks", cfg.minBlocks);
+		getU("maxblocks", cfg.maxBlocks);
+		getU("mininsts", cfg.minInsts);
+		getU("maxinsts", cfg.maxInsts);
+	} catch (const std::exception& E) {
+		errs() << "fpart: invalid parameter: " << E.what()
+		       << "; disabling pass for this function\n";
+		cfg.enable = false;
+	}
+	return cfg;
+}
+
+bool FunctionPartitioningConfig::validate() const {
+	if (!enable)
+		return true;
+	if (minBlocks < 2 || maxBlocks < minBlocks || maxBlocks > 256) {
+		errs() << "fpart: block limits must satisfy 2 <= minBlocks <= "
+		          "maxBlocks <= 256\n";
+		return false;
+	}
+	if (minInsts == 0 || maxInsts < minInsts || maxInsts > 100000) {
+		errs() << "fpart: instruction limits must satisfy 1 <= minInsts <= "
+		          "maxInsts <= 100000\n";
+		return false;
+	}
+	return true;
+}
+
+
+// ============================================================================
 // Substitution
 // ============================================================================
 
