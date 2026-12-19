@@ -2,6 +2,7 @@
 
 #include "llvm/ADT/Statistic.h"
 #include "llvm/ADT/SmallVector.h"
+#include "llvm/ADT/Twine.h"
 #include "llvm/IR/BasicBlock.h"
 #include "llvm/IR/Constants.h"
 #include "llvm/IR/Function.h"
@@ -62,7 +63,8 @@ static bool collectLocalSlot(AllocaInst &AI, LocalSlot &Slot) {
 static Instruction *getAfterAllocasInsertionPoint(BasicBlock &Entry) {
   Instruction *InsertPt = Entry.getTerminator();
   for (Instruction &I : Entry) {
-    if (isa<AllocaInst>(I) || isa<DbgInfoIntrinsic>(I))
+    if (isa<PHINode>(I) || isa<AllocaInst>(I) ||
+        isa<DbgInfoIntrinsic>(I))
       continue;
     InsertPt = &I;
     break;
