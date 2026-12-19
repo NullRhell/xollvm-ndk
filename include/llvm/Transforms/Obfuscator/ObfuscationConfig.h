@@ -195,6 +195,9 @@ namespace llvm {
 		int prob = 40;
 		unsigned maxDepth = 3; // recursive MBA depth (1..10)
 		unsigned maxSites = 120; // per-function replacement budget
+		// Polaris-style linear MBA: rewrite only bitwise AND/OR/XOR using
+		// algebraic identities, without runtime-zero/noise-slot inflation.
+		bool linearOnly = false;
 		// --- Advanced MBA knobs (safe defaults) ---
 		// Linear MBA inflation: number of additive "terms" we add (each term is runtime-zero shaped).
 		unsigned linearTermsMin = 6;
