@@ -45,13 +45,10 @@ def decode_payload(payload: bytes) -> dict[str, Any]:
 
 def run_objcopy(objcopy: str, args: list[str]) -> None:
     try:
-        result = subprocess.run(
+        subprocess.run(
             [objcopy, *args], check=True, text=True,
             capture_output=True,
         )
-        if result.stderr:
-            # Preserve useful diagnostics for callers without polluting stdout.
-            pass
     except FileNotFoundError as exc:
         raise RuntimeError(f"objcopy não encontrado: {objcopy}") from exc
     except subprocess.CalledProcessError as exc:
@@ -100,6 +97,10 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "embed":
             if not args.id.strip():
                 raise ValueError("--id não pode ser vazio")
+            if len(args.id.encode("utf-8")) > 256:
+                raise ValueError("--id aceita no máximo 256 bytes UTF-8")
+            if len(args.project.encode("utf-8")) > 128 or len(args.version.encode("utf-8")) > 128:
+                raise ValueError("--project e --version aceitam no máximo 128 bytes UTF-8")
             metadata = {"format": "xollvm-watermark", "format_version": FORMAT_VERSION,
                         "project": args.project, "watermark_id": args.id, "project_version": args.version}
             embed(args.binary, args.objcopy, metadata)
