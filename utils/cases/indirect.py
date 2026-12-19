@@ -38,6 +38,11 @@ def register(reg: Registry, **_opts) -> None:
             ann_override=ann_fw, src_override=calls(ann_fw),
             gates=["fw_per_function_wrapped"], category="pass")
 
+    ann_fw_external_skip = ann_specs([pass_spec("fw", {"prob": 100, "depth": 2, "external": "skip"})])
+    reg.add(name="rt_fw_external_skip", passes=["fw"],
+            ann_override=ann_fw_external_skip, src_override=calls(ann_fw_external_skip),
+            gates=["fw_external_skip"], category="pass")
+
     ann_fw_icall = ann_specs([
         pass_spec("fw", {"prob": 100, "depth": 2}),
         pass_spec("icall", {"prob": 100, "mode": "resolver", "cache": 1}),
