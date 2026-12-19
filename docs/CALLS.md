@@ -11,6 +11,7 @@ Este documento separa transformações de chamadas de recursos que apenas parece
 | `vcall` | Seleção por função; tabelas podem ser compartilhadas em modo experimental | Usa despacho por tabela virtual, variação de índice e entradas decoy. | Mais pesado que `icall`; testar especialmente com LTO e ABI C++. |
 | `indbr` | Por função; tabela pode ser por função ou módulo | Converte branches elegíveis em `indirectbr`. | Altera o CFG; não é um indirect call. |
 | `indgv` | Por função; tabela pode ser por função ou módulo | Indireciona referências elegíveis a globais. | Não altera a chamada de função; TLS e usos especiais permanecem diretos. |
+| `adec(callTrampoline)` | Por função, dentro do orçamento do ADec | Converte `CallInst` elegíveis em chamadas via slot volátil local. | Técnica interna do ADec; não cobre `invoke`. |
 | `fpart` | Por função | Extrai uma região de loop para uma função auxiliar. | Muda fronteiras de função e ABI local; rejeita regiões não suportadas. |
 | `fmerge` | Global por módulo | Mescla funções elegíveis em super-funções. | É uma transformação de módulo e deve rodar antes dos passes por função. |
 
