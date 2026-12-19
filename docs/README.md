@@ -13,7 +13,7 @@ Este índice organiza os guias por tarefa. Identificadores de passes, flags e AP
 
 ## Referência dos mecanismos
 
-- [Passes indiretos](INDIRECT.md)
+- [Passes indiretos e Call Hiding](INDIRECT.md) — ocultação de chamadas com `callhiding`/`icall` e virtualização com `vcall`.
 - [Máquina virtual](VM.md)
 - [Mesclagem de funções](FMERGE.md)
 - [Ofuscação de programa inteiro](whole-program.md)
