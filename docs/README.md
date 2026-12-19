@@ -13,6 +13,7 @@ Este índice organiza os guias por tarefa. Identificadores de passes, flags e AP
 - [Struct Access](STRUCT_ACCESS.md) — acesso a campos por offsets calculados via DataLayout.
 - [Alias Access](ALIAS_ACCESS.md) — indireção por slots de ponteiro para variáveis locais elegíveis.
 - [Basic Block Duplication](BASIC_BLOCK_DUPLICATION.md) — duplicação conservadora de blocos puros com atualização de PHIs.
+- [Revisão de strings e chamadas](STRING_CALL_SECURITY_REVIEW.md) — comparação de cifras, indirect calls e ADec AArch64.
 - [Binary Watermarking](BINARY_WATERMARKING.md) — inserir e verificar marca no binário final.
 
 ## Referência dos mecanismos
