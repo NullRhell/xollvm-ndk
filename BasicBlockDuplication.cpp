@@ -216,7 +216,7 @@ PreservedAnalyses BasicBlockDuplicationPass::run(
         Preds.push_back(Pred);
       }
     }
-    if (Preds.size() < 2)
+    if (Preds.empty())
       continue;
 
     BasicBlock *ChosenPred = Preds[PredRng.range(
