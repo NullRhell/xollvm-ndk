@@ -581,6 +581,7 @@ namespace llvm {
 	class ObfuscationModulePass : public ObfPassInfoMixin<ObfuscationModulePass> {
 	public:
 		PreservedAnalyses run(Module& M, ModuleAnalysisManager& MAM) {
+			const bool WatermarkChanged = llvm::addBinaryWatermark(M);
 			// Prime the report sink early so function passes can append via proxy.
 			if (llvm::obf::isReportEnabled())
 				(void)MAM.getResult<ObfReportAnalysis>(M);
@@ -592,7 +593,8 @@ namespace llvm {
 					if (Error E = llvm::obf::maybeWriteObfReportJson(M, MAM))
 						errs() << "[obf] report: " << toString(std::move(E)) << "\n";
 				}
-				return PreservedAnalyses::all();
+				return WatermarkChanged ? PreservedAnalyses::none()
+				                       : PreservedAnalyses::all();
 			}
 
 			ModulePassManager MPM;
