@@ -1,0 +1,27 @@
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+static volatile uint32_t g_volatile = 17u;
+static uint32_t g_atomic = 29u;
+static __thread uint32_t g_tls = 5u;
+
+__attribute__((noinline, annotate("{annotation}")))
+uint32_t obf_target(uint32_t x) {{
+    uint32_t v = g_volatile;
+    g_volatile = v + x;
+
+    uint32_t old = __atomic_fetch_add(&g_atomic, x, __ATOMIC_SEQ_CST);
+    uint32_t tls = g_tls;
+
+    return (v ^ old) + tls + g_volatile;
+}}
+
+int main(int argc, char** argv) {{
+    uint32_t x = (argc > 1) ? (uint32_t)strtoul(argv[1], 0, 0) : 37u;
+    uint32_t acc = 0u;
+    for (uint32_t i = 0; i < 5u; ++i)
+        acc += obf_target(x + i);
+    printf("R=%u\\n", acc);
+    return 0;
+}}
