@@ -17,6 +17,7 @@ Consulte [`docs/CALLS.md`](docs/CALLS.md) para a arquitetura dos passes de chama
 | Embaralhar operações independentes | [Shuffle Operations](docs/SHUFFLE_OPERATIONS.md) |
 | Ofuscar acessos a campos de structs | [Struct Access](docs/STRUCT_ACCESS.md) |
 | Alias Access em variáveis locais | [Alias Access](docs/ALIAS_ACCESS.md) |
+| Duplicar blocos básicos elegíveis | [Basic Block Duplication](docs/BASIC_BLOCK_DUPLICATION.md) |
 | Marcar/verificar o binário final | [Binary Watermarking](docs/BINARY_WATERMARKING.md) |
 | Executar regressões | [Testes](docs/TESTS.md) |
 | Entender o código | [Índice técnico](docs/README.md) |
