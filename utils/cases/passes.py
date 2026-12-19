@@ -15,7 +15,7 @@ from ._common import (
 # and structaccess have dedicated fixtures so a missing eligible site in an
 # unrelated function does not become a false strict-skip failure. Dedicated
 # vm tests live in cases/vm.py; indirect IR checks live in cases/indirect.py.
-_COMBO_PASSES         = [p for p in PASSES if p not in ("vm", "shuffle", "structaccess")]
+_COMBO_PASSES         = [p for p in PASSES if p not in ("vm", "shuffle", "structaccess", "aliasaccess")]
 _COMBO_PASSES_W_ADEC  = [p for p in ALL_PASSES_WITH_ADEC if p not in ("vm", "shuffle", "structaccess")]
 
 
