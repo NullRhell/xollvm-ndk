@@ -84,11 +84,13 @@ namespace {
 
 	// Build a per-function runtime resolver. Each call site supplies a compact
 	// ID; the resolver selects the corresponding function address at runtime.
-	// No mutable initialization table is required, so there is no init race.
+	// Optional cache slots are initialized lazily with atomic acquire/release
+	// operations. Concurrent misses may store the same immutable target safely.
 	static Function* buildRuntimeResolver(Function& Owner,
-		ArrayRef<Function*> Callees, StringRef Name) {
+		ArrayRef<Function*> Callees, StringRef Name, bool UseCache) {
 		if (Callees.empty())
 			return nullptr;
+
 		Module& M = *Owner.getParent();
 		LLVMContext& C = M.getContext();
 		Type* I32 = Type::getInt32Ty(C);
@@ -103,18 +105,62 @@ namespace {
 
 		BasicBlock* Entry = BasicBlock::Create(C, "entry", Resolver);
 		BasicBlock* Invalid = BasicBlock::Create(C, "invalid", Resolver);
-		IRBuilder<> B(Entry);
+		BasicBlock* DispatchBlock = BasicBlock::Create(C, "dispatch", Resolver);
 		Argument* Id = Resolver->getArg(0);
 		Id->setName("callee.id");
-		SwitchInst* Dispatch = B.CreateSwitch(
-			Id, Invalid, static_cast<unsigned>(Callees.size()));
+
+		GlobalVariable* Cache = nullptr;
+		Value* CacheSlot = nullptr;
+		if (UseCache) {
+			ArrayType* CacheTy = ArrayType::get(PtrTy, Callees.size());
+			std::string CacheName = (Resolver->getName() + ".cache").str();
+			Cache = new GlobalVariable(
+				M, CacheTy, /*isConstant=*/false, GlobalValue::PrivateLinkage,
+				ConstantAggregateZero::get(CacheTy), CacheName);
+			Cache->setAlignment(M.getDataLayout().getPointerABIAlignment(0));
+
+			BasicBlock* CacheLookup = BasicBlock::Create(C, "cache.lookup", Resolver);
+			BasicBlock* CacheHit = BasicBlock::Create(C, "cache.hit", Resolver);
+			IRBuilder<> EntryBuilder(Entry);
+			Value* InRange = EntryBuilder.CreateICmpULT(
+				Id, ConstantInt::get(cast<IntegerType>(I32), Callees.size()),
+				"callee.id.valid");
+			EntryBuilder.CreateCondBr(InRange, CacheLookup, Invalid);
+
+			IRBuilder<> LookupBuilder(CacheLookup);
+			CacheSlot = LookupBuilder.CreateInBoundsGEP(
+				CacheTy, Cache,
+				{ConstantInt::get(I32, 0), Id}, "cache.slot");
+			LoadInst* Cached = LookupBuilder.CreateLoad(PtrTy, CacheSlot, "cache.value");
+			Cached->setAtomic(AtomicOrdering::Acquire);
+			Cached->setAlignment(M.getDataLayout().getPointerABIAlignment(0));
+			Value* IsCached = LookupBuilder.CreateICmpNE(
+				Cached, ConstantPointerNull::get(cast<PointerType>(PtrTy)),
+				"cache.hit.test");
+			LookupBuilder.CreateCondBr(IsCached, CacheHit, DispatchBlock);
+
+			IRBuilder<> HitBuilder(CacheHit);
+			HitBuilder.CreateRet(Cached);
+		} else {
+			IRBuilder<> EntryBuilder(Entry);
+			EntryBuilder.CreateBr(DispatchBlock);
+		}
+
 		IRBuilder<> InvalidBuilder(Invalid);
 		InvalidBuilder.CreateRet(ConstantPointerNull::get(cast<PointerType>(PtrTy)));
 
+		IRBuilder<> DispatchBuilder(DispatchBlock);
+		SwitchInst* Dispatch = DispatchBuilder.CreateSwitch(
+			Id, Invalid, static_cast<unsigned>(Callees.size()));
 		for (unsigned I = 0; I < Callees.size(); ++I) {
 			BasicBlock* Case = BasicBlock::Create(
 				C, "target." + std::to_string(I), Resolver);
 			IRBuilder<> CaseBuilder(Case);
+			if (UseCache) {
+				StoreInst* Publish = CaseBuilder.CreateStore(Callees[I], CacheSlot);
+				Publish->setAtomic(AtomicOrdering::Release);
+				Publish->setAlignment(M.getDataLayout().getPointerABIAlignment(0));
+			}
 			CaseBuilder.CreateRet(Callees[I]);
 			Dispatch->addCase(ConstantInt::get(cast<IntegerType>(I32), I), Case);
 		}
@@ -164,21 +210,6 @@ PreservedAnalyses IndirectCallPass::run(Function& F, FunctionAnalysisManager& AM
 		return PreservedAnalyses::all();
 	}
 
-	DenseMap<Function*, unsigned> SlotOf;
-	SmallVector<Constant*, 32> Ptrs;
-	auto slotOf = [&](Function* Callee) -> unsigned {
-		auto It = SlotOf.find(Callee);
-		if (It != SlotOf.end())
-			return It->second;
-		unsigned Idx = (unsigned)Ptrs.size();
-		Ptrs.push_back(Callee);
-		SlotOf[Callee] = Idx;
-		return Idx;
-	};
-	for (CallBase* CB : Sites)
-		slotOf(CB->getCalledFunction());
-
-
 	std::string Mode = "resolver";
 	if (PC->params.count("mode"))
 		Mode = PC->params.at("mode");
@@ -186,14 +217,31 @@ PreservedAnalyses IndirectCallPass::run(Function& F, FunctionAnalysisManager& AM
 		Ch = (char)std::tolower((unsigned char)Ch);
 	if (Mode == "resolver" && Cfg.moduleScope) {
 		errs() << "[icall] " << F.getName()
-		       << ": mode=resolver currently requires scope=function\\n";
+		       << ": mode=resolver currently requires scope=function\n";
 		return PreservedAnalyses::all();
 	}
 	if (Mode != "resolver" && Mode != "table") {
 		errs() << "[icall] " << F.getName()
 		       << ": invalid mode '" << Mode
-		       << "' (expected resolver or table)\\n";
+		       << "' (expected resolver or table)\n";
 		return PreservedAnalyses::all();
+	}
+
+	bool UseCache = true;
+	if (PC->params.count("cache")) {
+		std::string CacheValue = PC->params.at("cache");
+		for (char& Ch : CacheValue)
+			Ch = (char)std::tolower((unsigned char)Ch);
+		if (CacheValue == "0" || CacheValue == "false" || CacheValue == "off")
+			UseCache = false;
+		else if (CacheValue == "1" || CacheValue == "true" || CacheValue == "on")
+			UseCache = true;
+		else {
+			errs() << "[icall] " << F.getName()
+			       << ": invalid cache value '" << CacheValue
+			       << "' (expected 0/1, false/true, or off/on)\\n";
+			return PreservedAnalyses::all();
+		}
 	}
 
 	unsigned Converted = 0;
@@ -211,7 +259,7 @@ PreservedAnalyses IndirectCallPass::run(Function& F, FunctionAnalysisManager& AM
 		}
 		std::string ResolverName = "__obf_icall_resolver_" + symSuffix(F);
 		CalleeCount = static_cast<unsigned>(Callees.size());
-		Function* Resolver = buildRuntimeResolver(F, Callees, ResolverName);
+		Function* Resolver = buildRuntimeResolver(F, Callees, ResolverName, UseCache);
 		if (!Resolver)
 			return PreservedAnalyses::all();
 
@@ -253,7 +301,7 @@ PreservedAnalyses IndirectCallPass::run(Function& F, FunctionAnalysisManager& AM
 			if (Table.empty()) {
 				if (ObfVerbose)
 					errs() << "[icall] " << F.getName()
-					       << ": module table full, using a per-function table\\n";
+					       << ": module table full, using a per-function table\n";
 				Table = llvm::obf::EncryptedPtrTable::buildFunctionTable(
 					*F.getParent(), Name, Key, Ptrs);
 			}
@@ -279,7 +327,7 @@ PreservedAnalyses IndirectCallPass::run(Function& F, FunctionAnalysisManager& AM
 	if (ObfVerbose)
 		errs() << "[icall] " << F.getName() << ": indirect " << Converted
 		       << " call(s), " << CalleeCount << " callee(s), mode="
-		       << Mode << "\\n";
+		       << Mode << ", cache=" << (Mode == "resolver" && UseCache ? "on" : "off") << "\n";
 
 	return Converted ? PreservedAnalyses::none() : PreservedAnalyses::all();
 }
