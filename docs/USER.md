@@ -337,18 +337,17 @@ Both override modes still run conflict checks.
 
 ### Binary Watermarking
 
-A marca de procedência é configurada por linha de comando e aplicada ao módulo durante `-passes=obfuscation` ou pelo hook `-enable-obfuscation` do Clang:
+O watermark é aplicado **depois do link**, por uma ferramenta separada que adiciona a seção `.xollvm` ao executável ou à biblioteca:
 
 ```bash
-clang-21 -O2 source.c \\
-  -mllvm -enable-obfuscation \\
-  -mllvm -obf-watermark=MinhaEmpresa-App-2026 \\
-  -o app
+python3 utils/binary_watermark.py embed build/libapp.so \\
+  --id "com.exemplo.app:1.4.2:build-2026-001" \\
+  --project "MeuAplicativo" --version "1.4.2"
+
+python3 utils/binary_watermark.py verify build/libapp.so
 ```
 
-O valor aceita até 128 bytes ASCII imprimíveis. A marca é armazenada como dado constante em uma seção dedicada (`.rodata.obfwm` em ELF, `.rdata$obfwm` em COFF e `__DATA,__obfwm` em Mach-O) e adicionada a `llvm.compiler.used` para impedir sua remoção pelo DCE do LLVM. A opção vazia desativa a funcionalidade.
-
-A marca é identificável por inspeção do binário e pode ser removida por ferramentas de pós-linkagem/strip agressivas. Não é assinatura digital, não autentica o fornecedor e não deve conter segredos. Consulte [Binary Watermarking](BINARY_WATERMARK.md).
+A ferramenta usa `llvm-objcopy` (preferencial) ou `objcopy` compatível. Não existe uma flag `-obf-watermark` no Clang. O watermark é identificador forense leve, não assinatura digital nem prova inviolável de autoria. Consulte [Binary Watermarking](BINARY_WATERMARKING.md).
 
 ### Reports
 
