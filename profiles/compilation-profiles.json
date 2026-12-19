@@ -72,6 +72,36 @@
       "max_function_blocks": 100,
       "max_selected": 24,
       "min_score": 0.55
+    },
+    "basic": {
+      "description": "Proteção leve para a maior parte do aplicativo, priorizando compatibilidade e baixo overhead.",
+      "default_spec": "constenc(prob=30,maxSites=48,minAbs=4,encInt=1,encFP=0,wrapMBA=0),substitution(loop=1,maxSites=24)",
+      "budget_multiplier": 8,
+      "budget_max": 12000,
+      "max_function_insts": 1200,
+      "max_function_blocks": 80,
+      "max_selected": 160,
+      "min_score": 0.2
+    },
+    "strong": {
+      "description": "Proteção reforçada para funções selecionadas. Usa BCF, flattening e indirecionamento sem combinar passes mutuamente incompatíveis.",
+      "default_spec": "constenc(prob=70,maxSites=160,minAbs=2,encInt=1,encFP=1,wrapMBA=1),substitution(loop=2,maxSites=128),bcf(prob=35,loop=1),flattening(minBlocks=3,maxBlocks=160),icall(level=2),indgv(level=2),fpart(minBlocks=2,minInsts=8,maxBlocks=32,maxInsts=256)",
+      "budget_multiplier": 20,
+      "budget_max": 48000,
+      "max_function_insts": 2200,
+      "max_function_blocks": 160,
+      "max_selected": 64,
+      "min_score": 0.46
+    },
+    "maximum": {
+      "description": "Virtualização agressiva para um conjunto pequeno de funções críticas. Não combina VM com flattening ou indbr; exige validação de desempenho e compatibilidade.",
+      "default_spec": "constenc(prob=70,maxSites=160,minAbs=2,encInt=1,encFP=1,wrapMBA=1),substitution(loop=2,maxSites=128),indgv(level=2),vm(handlerVariants=4,enginePoolSize=2,metamorphicEngines=1,randISA=1,encDispatch=1,encBytecode=1,strongBytecode=1,blindTargets=1),icall(level=2)",
+      "budget_multiplier": 24,
+      "budget_max": 64000,
+      "max_function_insts": 1400,
+      "max_function_blocks": 100,
+      "max_selected": 16,
+      "min_score": 0.6
     }
   }
 }
