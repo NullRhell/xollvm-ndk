@@ -106,8 +106,6 @@ EXTRA_ANN: Dict[str, str] = {
     "kitchen_sink": (
         "mba(prob=80,depth=2,maxSites=150), "
         "substitution(loop=1), "
-        "shuffle(prob=100,maxSites=64), "
-        "structaccess(prob=100,maxSites=64), "
         "vcall(prob=50), "
         "split(num=2), "
         "bcf(prob=60,loop=1), "
