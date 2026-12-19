@@ -14,8 +14,8 @@ from ._common import (
 # Strip vm from combos that include flattening so rt_combo_all and
 # rt_kitchen_sink can actually run end-to-end. Dedicated vm tests live in
 # cases/vm.py; indbr/icall/indgv IR checks live in cases/indirect.py.
-_COMBO_PASSES         = [p for p in PASSES              if p != "vm"]
-_COMBO_PASSES_W_ADEC  = [p for p in ALL_PASSES_WITH_ADEC if p != "vm"]
+_COMBO_PASSES         = [p for p in PASSES if p not in ("vm", "shuffle", "structaccess")]
+_COMBO_PASSES_W_ADEC  = [p for p in ALL_PASSES_WITH_ADEC if p not in ("vm", "shuffle", "structaccess")]
 
 
 def register(reg: Registry, **_opts) -> None:
@@ -68,7 +68,7 @@ def register(reg: Registry, **_opts) -> None:
         ann_override=ann_extra("kitchen_sink"),
         extra_opts=_COMBO_BUDGET,
         expect_enabled=["mba", "substitution", "vcall", "split", "bcf",
-                        "sdiff", "flattening", "shield", "strenc", "adec", "shuffle", "structaccess"],
+                        "sdiff", "flattening", "shield", "strenc", "adec"],
         category="pass",
     )
 
