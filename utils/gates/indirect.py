@@ -97,6 +97,21 @@ def icall_external_skip(obf_ir: str) -> Optional[str]:
     return None
 
 
+@register("icall_per_function_isolation", needs="ir")
+def icall_per_function_isolation(obf_ir: str) -> Optional[str]:
+    resolvers = set(re.findall(
+        r"define\s+private\s+[^@\n]*@(__obf_icall_resolver_[^(]+)\(", obf_ir))
+    caches = set(re.findall(
+        r"@(__obf_icall_resolver_[^ \n]+\.cache)\s*=\s*private\b", obf_ir))
+    if len(resolvers) < 2:
+        return f"expected independent resolvers for two functions, found {len(resolvers)}"
+    if len(caches) < 2:
+        return f"expected independent caches for two functions, found {len(caches)}"
+    if len({name.removesuffix(".cache") for name in caches}) < 2:
+        return "resolver cache storage is shared instead of per-function"
+    return None
+
+
 @register("icall_resolver_cached", needs="ir")
 def icall_resolver_cached(obf_ir: str) -> Optional[str]:
     if "__obf_icall_resolver_" not in obf_ir:
