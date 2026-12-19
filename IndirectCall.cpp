@@ -25,161 +25,373 @@ STATISTIC(ICallConverted, "Number of direct calls converted to indirect calls");
 
 namespace {
 
-	static std::string symSuffix(const Function& F) {
-		std::string N = F.getName().str();
-		if (N.empty()) {
-			unsigned Idx = 0;
-			for (const Function& G : *F.getParent()) {
-				if (&G == &F)
-					break;
-				++Idx;
-			}
-			N = "anon." + std::to_string(Idx);
-		}
-		for (char& C : N) {
-			unsigned char U = static_cast<unsigned char>(C);
-			if (!(std::isalnum(U) || C == '_' || C == '.'))
-				C = '_';
-		}
-		return N;
-	}
+static std::string symSuffix(const Function &F) {
+  std::string N = F.getName().str();
+  if (N.empty()) {
+    unsigned Idx = 0;
+    for (const Function &G : *F.getParent()) {
+      if (&G == &F)
+        break;
+      ++Idx;
+    }
+    N = "anon." + std::to_string(Idx);
+  }
+  for (char &C : N) {
+    unsigned char U = static_cast<unsigned char>(C);
+    if (!(std::isalnum(U) || C == '_' || C == '.'))
+      C = '_';
+  }
+  return N;
+}
 
-	static bool nameBlocked(StringRef Name) {
-		return Name.starts_with("llvm.") || Name.starts_with("__obf_") ||
-		       Name.starts_with("__strenc") || Name.starts_with("__decrypt") ||
-		       Name.starts_with("__vcall") || Name.starts_with("__vm_") ||
-		       Name.starts_with(".obf.") || Name.starts_with(".strenc");
-	}
+static bool nameBlocked(StringRef Name) {
+  return Name.starts_with("llvm.") || Name.starts_with("__obf_") ||
+         Name.starts_with("__strenc") || Name.starts_with("__decrypt") ||
+         Name.starts_with("__vcall") || Name.starts_with("__vm_") ||
+         Name.starts_with(".obf.") || Name.starts_with(".strenc");
+}
 
-	// Direct call or invoke with a known, non-intrinsic callee. musttail is
-	// skipped (indirect musttail is not reliable on AArch64). vararg is skipped:
-	// the call type would have to forward the fixed args and the ellipsis, and
-	// several targets reject an indirect vararg prototype. invoke is handled —
-	// setCalledOperand keeps the normal and unwind edges, bundles, and conv.
-	static bool isEligibleCall(CallBase* CB) {
-		if (!CB || isa<CallBrInst>(CB))
-			return false;
-		if (!isa<CallInst>(CB) && !isa<InvokeInst>(CB))
-			return false;
-		if (CB->isInlineAsm())
-			return false;
-		if (CB->isMustTailCall())
-			return false;
-		Function* Callee = CB->getCalledFunction();
-		if (!Callee)
-			return false;
-		if (Callee->isIntrinsic() || nameBlocked(Callee->getName()))
-			return false;
-		if (llvm::obf::isObfGenerated(*Callee))
-			return false;
-		if (Callee->isVarArg() || CB->getFunctionType()->isVarArg())
-			return false;
-		// EH pads can contain ordinary calls after the pad instruction; those
-		// are fine. A call that *is* the pad cannot happen. Refuse token-typed
-		// callees just in case.
-		if (CB->getType()->isTokenTy())
-			return false;
-		return true;
-	}
+static bool isEligibleCall(CallBase *CB) {
+  if (!CB || isa<CallBrInst>(CB))
+    return false;
+  if (!isa<CallInst>(CB) && !isa<InvokeInst>(CB))
+    return false;
+  if (CB->isInlineAsm() || CB->isMustTailCall())
+    return false;
+
+  Function *Callee = CB->getCalledFunction();
+  if (!Callee || Callee->isIntrinsic() || nameBlocked(Callee->getName()))
+    return false;
+
+  // FunctionWrapper thunks are generated helpers, but their user-owned
+  // call sites may be routed through icall. Other generated helpers stay out.
+  if (llvm::obf::isObfGenerated(*Callee) &&
+      !Callee->hasFnAttribute("obf-fw-thunk"))
+    return false;
+
+  if (Callee->isVarArg() || CB->getFunctionType()->isVarArg() ||
+      CB->getType()->isTokenTy())
+    return false;
+  return true;
+}
+
+/// Build a private resolver for one caller function. Each caller gets its own
+/// ID space and optional atomic cache; no resolver state is shared across
+/// unrelated functions. The switch contains the function references, so this
+/// changes call-site shape but does not conceal imported symbols.
+static Function *buildRuntimeResolver(Function &Owner,
+                                      ArrayRef<Function *> Callees,
+                                      StringRef Name, bool UseCache) {
+  if (Callees.empty())
+    return nullptr;
+
+  Module &M = *Owner.getParent();
+  LLVMContext &C = M.getContext();
+  Type *I32 = Type::getInt32Ty(C);
+  Type *PtrTy = PointerType::getUnqual(C);
+  FunctionType *FT = FunctionType::get(PtrTy, {I32}, false);
+
+  std::string UniqueName = Name.str();
+  while (M.getFunction(UniqueName))
+    UniqueName += ".x";
+
+  Function *Resolver =
+      Function::Create(FT, GlobalValue::PrivateLinkage, UniqueName, M);
+  Resolver->addFnAttr(Attribute::NoInline);
+  Resolver->addFnAttr(Attribute::OptimizeNone);
+  Resolver->addFnAttr(Attribute::NoUnwind);
+  llvm::obf::markObfGenerated(*Resolver);
+
+  BasicBlock *Entry = BasicBlock::Create(C, "entry", Resolver);
+  BasicBlock *Invalid = BasicBlock::Create(C, "invalid", Resolver);
+  BasicBlock *DispatchBlock =
+      BasicBlock::Create(C, "dispatch", Resolver);
+  Argument *Id = Resolver->getArg(0);
+  Id->setName("callee.id");
+
+  Value *CacheSlot = nullptr;
+  if (UseCache) {
+    ArrayType *CacheTy = ArrayType::get(PtrTy, Callees.size());
+    std::string CacheName = (Twine(UniqueName) + ".cache").str();
+    auto *Cache = new GlobalVariable(
+        M, CacheTy, /*isConstant=*/false, GlobalValue::PrivateLinkage,
+        ConstantAggregateZero::get(CacheTy), CacheName);
+    Cache->setAlignment(M.getDataLayout().getPointerABIAlignment(0));
+    Cache->setExternallyInitialized(true);
+
+    BasicBlock *CacheLookup =
+        BasicBlock::Create(C, "cache.lookup", Resolver);
+    BasicBlock *CacheHit = BasicBlock::Create(C, "cache.hit", Resolver);
+
+    IRBuilder<> EntryBuilder(Entry);
+    Value *InRange = EntryBuilder.CreateICmpULT(
+        Id, ConstantInt::get(cast<IntegerType>(I32), Callees.size()),
+        "callee.id.valid");
+    EntryBuilder.CreateCondBr(InRange, CacheLookup, Invalid);
+
+    IRBuilder<> LookupBuilder(CacheLookup);
+    CacheSlot = LookupBuilder.CreateInBoundsGEP(
+        CacheTy, Cache,
+        {ConstantInt::get(I32, 0), Id}, "cache.slot");
+    LoadInst *Cached =
+        LookupBuilder.CreateLoad(PtrTy, CacheSlot, "cache.value");
+    Cached->setAtomic(AtomicOrdering::Acquire);
+    Cached->setAlignment(M.getDataLayout().getPointerABIAlignment(0));
+    Value *IsCached = LookupBuilder.CreateICmpNE(
+        Cached, ConstantPointerNull::get(cast<PointerType>(PtrTy)),
+        "cache.hit.test");
+    LookupBuilder.CreateCondBr(IsCached, CacheHit, DispatchBlock);
+
+    IRBuilder<> HitBuilder(CacheHit);
+    HitBuilder.CreateRet(Cached);
+  } else {
+    IRBuilder<> EntryBuilder(Entry);
+    Value *InRange = EntryBuilder.CreateICmpULT(
+        Id, ConstantInt::get(cast<IntegerType>(I32), Callees.size()),
+        "callee.id.valid");
+    EntryBuilder.CreateCondBr(InRange, DispatchBlock, Invalid);
+  }
+
+  IRBuilder<> InvalidBuilder(Invalid);
+  InvalidBuilder.CreateRet(ConstantPointerNull::get(cast<PointerType>(PtrTy)));
+
+  IRBuilder<> DispatchBuilder(DispatchBlock);
+  SwitchInst *Dispatch = DispatchBuilder.CreateSwitch(
+      Id, Invalid, static_cast<unsigned>(Callees.size()));
+
+  for (unsigned I = 0; I < Callees.size(); ++I) {
+    BasicBlock *Case =
+        BasicBlock::Create(C, "target." + std::to_string(I), Resolver);
+    IRBuilder<> CaseBuilder(Case);
+    if (UseCache) {
+      StoreInst *Publish = CaseBuilder.CreateStore(Callees[I], CacheSlot);
+      Publish->setAtomic(AtomicOrdering::Release);
+      Publish->setAlignment(M.getDataLayout().getPointerABIAlignment(0));
+    }
+    CaseBuilder.CreateRet(Callees[I]);
+    Dispatch->addCase(ConstantInt::get(cast<IntegerType>(I32), I), Case);
+  }
+
+  return Resolver;
+}
+
+static bool parseExternalPolicy(const PassConfig &PC, bool &IncludeExternal) {
+  // Keep imports visible and preserve Android linker behavior by default.
+  IncludeExternal = false;
+  auto It = PC.params.find("external");
+  if (It == PC.params.end())
+    return true;
+
+  std::string Mode = It->second;
+  for (char &Ch : Mode)
+    Ch = static_cast<char>(std::tolower(static_cast<unsigned char>(Ch)));
+
+  if (Mode == "skip" || Mode == "0" || Mode == "false")
+    IncludeExternal = false;
+  else if (Mode == "include" || Mode == "1" || Mode == "true")
+    IncludeExternal = true;
+  else
+    return false;
+  return true;
+}
+
+static bool parseCachePolicy(const PassConfig &PC, bool &UseCache) {
+  UseCache = true;
+  auto It = PC.params.find("cache");
+  if (It == PC.params.end())
+    return true;
+
+  std::string Mode = It->second;
+  for (char &Ch : Mode)
+    Ch = static_cast<char>(std::tolower(static_cast<unsigned char>(Ch)));
+
+  if (Mode == "1" || Mode == "true" || Mode == "on")
+    UseCache = true;
+  else if (Mode == "0" || Mode == "false" || Mode == "off")
+    UseCache = false;
+  else
+    return false;
+  return true;
+}
 
 } // namespace
 
-PreservedAnalyses IndirectCallPass::run(Function& F, FunctionAnalysisManager& AM) {
-	if (F.isDeclaration() || llvm::obf::isObfGenerated(F))
-		return PreservedAnalyses::all();
+PreservedAnalyses IndirectCallPass::run(Function &F,
+                                        FunctionAnalysisManager &AM) {
+  if (F.isDeclaration() || llvm::obf::isObfGenerated(F))
+    return PreservedAnalyses::all();
 
-	llvm::obf::FuncPassCtx Ctx(F, AM, "icall");
-	auto PC = Ctx.OC.getPassConfig("icall");
-	if (!PC || !PC->enabled)
-		return PreservedAnalyses::all();
+  llvm::obf::FuncPassCtx Ctx(F, AM, "icall");
+  auto PC = Ctx.OC.getPassConfig("icall");
+  if (!PC || !PC->enabled)
+    return PreservedAnalyses::all();
 
-	IndirectSiteConfig Cfg = IndirectSiteConfig::fromPassConfig(*PC, "icall");
-	if (!Cfg.validate("icall")) {
-		llvm::obf::recordObfPassSkip(*AM.getResult<FunctionObfContextAnalysis>(F),
-			"icall", "invalid_config");
-		return PreservedAnalyses::all();
-	}
-	if (!Cfg.enable || Cfg.prob <= 0)
-		return PreservedAnalyses::all();
+  IndirectSiteConfig Cfg =
+      IndirectSiteConfig::fromPassConfig(*PC, "icall");
+  if (!Cfg.validate("icall")) {
+    llvm::obf::recordObfPassSkip(
+        *AM.getResult<FunctionObfContextAnalysis>(F), "icall",
+        "invalid_config");
+    return PreservedAnalyses::all();
+  }
+  if (!Cfg.enable || Cfg.prob <= 0)
+    return PreservedAnalyses::all();
 
-	llvm::obf::Rng SelectRng = Ctx.R.fork("select");
+  std::string Mode = "resolver";
+  if (PC->params.count("mode"))
+    Mode = PC->params.at("mode");
+  for (char &Ch : Mode)
+    Ch = static_cast<char>(std::tolower(static_cast<unsigned char>(Ch)));
+  if (Mode != "resolver" && Mode != "table") {
+    errs() << "[icall] " << F.getName() << ": invalid mode '" << Mode
+           << "' (expected resolver or table)\n";
+    return PreservedAnalyses::all();
+  }
+  if (Mode == "resolver" && Cfg.moduleScope) {
+    errs() << "[icall] " << F.getName()
+           << ": mode=resolver requires scope=function; use mode=table for module scope\n";
+    return PreservedAnalyses::all();
+  }
 
-	SmallVector<CallBase*, 32> Sites;
-	for (BasicBlock& BB : F) {
-		for (Instruction& I : BB) {
-			auto* CB = dyn_cast<CallBase>(&I);
-			if (!isEligibleCall(CB))
-				continue;
-			if (SelectRng.range(100) >= (uint32_t)Cfg.prob)
-				continue;
-			Sites.push_back(CB);
-			if (Cfg.maxSites && Sites.size() >= Cfg.maxSites)
-				break;
-		}
-		if (Cfg.maxSites && Sites.size() >= Cfg.maxSites)
-			break;
-	}
-	if (Sites.empty()) {
-		if (ObfVerbose)
-			errs() << "[icall] " << F.getName() << ": no eligible calls\n";
-		return PreservedAnalyses::all();
-	}
+  bool IncludeExternal = false;
+  if (!parseExternalPolicy(*PC, IncludeExternal)) {
+    errs() << "[icall] " << F.getName()
+           << ": external must be include or skip\n";
+    return PreservedAnalyses::all();
+  }
 
-	DenseMap<Function*, unsigned> SlotOf;
-	SmallVector<Constant*, 32> Ptrs;
-	auto slotOf = [&](Function* Callee) -> unsigned {
-		auto It = SlotOf.find(Callee);
-		if (It != SlotOf.end())
-			return It->second;
-		unsigned Idx = (unsigned)Ptrs.size();
-		Ptrs.push_back(Callee);
-		SlotOf[Callee] = Idx;
-		return Idx;
-	};
-	for (CallBase* CB : Sites)
-		slotOf(CB->getCalledFunction());
+  bool UseCache = true;
+  if (!parseCachePolicy(*PC, UseCache)) {
+    errs() << "[icall] " << F.getName()
+           << ": cache must be 0/1, false/true, or off/on\n";
+    return PreservedAnalyses::all();
+  }
 
-	std::string Name = "icall." + symSuffix(F);
-	uint64_t Key = Ctx.R.fork("key").u64();
-	llvm::obf::EncryptedPtrTable Table;
-	if (Cfg.moduleScope) {
-		uint64_t ModKey = llvm::obf::mix64(Ctx.MasterSeed ^ llvm::obf::fnv1a64("icall.module"));
-		Table = llvm::obf::EncryptedPtrTable::buildModuleTable(
-			*F.getParent(), "icall", ModKey, Ptrs);
-		if (Table.empty()) {
-			if (ObfVerbose)
-				errs() << "[icall] " << F.getName()
-				       << ": module table full, using a per-function table\n";
-			Table = llvm::obf::EncryptedPtrTable::buildFunctionTable(
-				*F.getParent(), Name, Key, Ptrs);
-		}
-	} else {
-		Table = llvm::obf::EncryptedPtrTable::buildFunctionTable(
-			*F.getParent(), Name, Key, Ptrs);
-	}
-	if (Table.empty())
-		return PreservedAnalyses::all();
+  llvm::obf::Rng SelectRng = Ctx.R.fork("select");
+  SmallVector<CallBase *, 32> Sites;
 
-	// Fill the table before any rewritten call. arm() inserts at entry, which
-	// dominates every call and invoke in the function.
-	Table.arm(F);
+  for (BasicBlock &BB : F) {
+    for (Instruction &I : BB) {
+      auto *CB = dyn_cast<CallBase>(&I);
+      if (!isEligibleCall(CB))
+        continue;
 
-	unsigned Converted = 0;
-	for (CallBase* CB : Sites) {
-		Function* Callee = CB->getCalledFunction();
-		if (!Callee)
-			continue;
-		IRBuilder<> B(CB);
-		Value* Ptr = Table.decrypt(B, slotOf(Callee), "icall");
-		CB->setCalledOperand(Ptr);
-		++Converted;
-		++ICallConverted;
-	}
+      Function *Callee = CB->getCalledFunction();
+      if (!IncludeExternal && Callee->isDeclaration())
+        continue;
+      if (SelectRng.range(100) >= static_cast<uint32_t>(Cfg.prob))
+        continue;
 
-	if (ObfVerbose)
-		errs() << "[icall] " << F.getName() << ": indirect " << Converted
-		       << " call(s), " << Ptrs.size() << " callee(s), scope="
-		       << (Cfg.moduleScope ? "module" : "function") << "\n";
+      Sites.push_back(CB);
+      if (Cfg.maxSites && Sites.size() >= Cfg.maxSites)
+        break;
+    }
+    if (Cfg.maxSites && Sites.size() >= Cfg.maxSites)
+      break;
+  }
 
-	return Converted ? PreservedAnalyses::none() : PreservedAnalyses::all();
+  if (Sites.empty()) {
+    if (ObfVerbose)
+      errs() << "[icall] " << F.getName() << ": no eligible calls\n";
+    return PreservedAnalyses::all();
+  }
+
+  unsigned Converted = 0;
+  unsigned CalleeCount = 0;
+
+  if (Mode == "resolver") {
+    SmallVector<Function *, 32> Callees;
+    DenseMap<Function *, unsigned> IdOf;
+
+    for (CallBase *CB : Sites) {
+      Function *Callee = CB->getCalledFunction();
+      if (!Callee || IdOf.count(Callee))
+        continue;
+      unsigned Id = static_cast<unsigned>(Callees.size());
+      Callees.push_back(Callee);
+      IdOf[Callee] = Id;
+    }
+
+    CalleeCount = static_cast<unsigned>(Callees.size());
+    std::string ResolverName = "__obf_icall_resolver_" + symSuffix(F);
+    Function *Resolver =
+        buildRuntimeResolver(F, Callees, ResolverName, UseCache);
+    if (!Resolver)
+      return PreservedAnalyses::all();
+
+    for (CallBase *CB : Sites) {
+      Function *Callee = CB->getCalledFunction();
+      if (!Callee)
+        continue;
+      IRBuilder<> B(CB);
+      Value *Id = ConstantInt::get(
+          Type::getInt32Ty(F.getContext()), IdOf.lookup(Callee));
+      Value *Ptr = B.CreateCall(Resolver->getFunctionType(), Resolver,
+                                {Id}, "icall.resolved");
+      CB->setCalledOperand(Ptr);
+      ++Converted;
+      ++ICallConverted;
+    }
+  } else {
+    DenseMap<Function *, unsigned> SlotOf;
+    SmallVector<Constant *, 32> Ptrs;
+
+    auto SlotFor = [&](Function *Callee) -> unsigned {
+      auto It = SlotOf.find(Callee);
+      if (It != SlotOf.end())
+        return It->second;
+      unsigned Idx = static_cast<unsigned>(Ptrs.size());
+      Ptrs.push_back(Callee);
+      SlotOf[Callee] = Idx;
+      return Idx;
+    };
+
+    for (CallBase *CB : Sites)
+      SlotFor(CB->getCalledFunction());
+    CalleeCount = static_cast<unsigned>(Ptrs.size());
+
+    std::string Name = "icall." + symSuffix(F);
+    uint64_t Key = Ctx.R.fork("key").u64();
+    llvm::obf::EncryptedPtrTable Table;
+
+    if (Cfg.moduleScope) {
+      uint64_t ModKey = llvm::obf::mix64(
+          Ctx.MasterSeed ^ llvm::obf::fnv1a64("icall.module"));
+      Table = llvm::obf::EncryptedPtrTable::buildModuleTable(
+          *F.getParent(), "icall", ModKey, Ptrs);
+      if (Table.empty()) {
+        if (ObfVerbose)
+          errs() << "[icall] " << F.getName()
+                 << ": module table full, using a per-function table\n";
+        Table = llvm::obf::EncryptedPtrTable::buildFunctionTable(
+            *F.getParent(), Name, Key, Ptrs);
+      }
+    } else {
+      Table = llvm::obf::EncryptedPtrTable::buildFunctionTable(
+          *F.getParent(), Name, Key, Ptrs);
+    }
+
+    if (Table.empty())
+      return PreservedAnalyses::all();
+
+    Table.arm(F);
+    for (CallBase *CB : Sites) {
+      Function *Callee = CB->getCalledFunction();
+      if (!Callee)
+        continue;
+      IRBuilder<> B(CB);
+      Value *Ptr = Table.decrypt(B, SlotOf.lookup(Callee), "icall");
+      CB->setCalledOperand(Ptr);
+      ++Converted;
+      ++ICallConverted;
+    }
+  }
+
+  if (ObfVerbose)
+    errs() << "[icall] " << F.getName() << ": indirect " << Converted
+           << " call(s), " << CalleeCount << " callee(s), mode=" << Mode
+           << ", cache=" << (Mode == "resolver" && UseCache ? "on" : "off")
+           << ", external=" << (IncludeExternal ? "include" : "skip") << "\n";
+
+  return Converted ? PreservedAnalyses::none() : PreservedAnalyses::all();
 }
