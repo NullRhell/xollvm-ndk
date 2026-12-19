@@ -17,6 +17,10 @@ int calculate(unsigned a, unsigned b) {
 
 Opções: `prob=0..100` (padrão 35) e `maxSites=0..10000` (padrão 32; 0 = sem limite explícito). Também pode ser definido em `-obf-default`. O pass não atravessa instruções de memória, chamadas, efeitos colaterais, PHIs ou instruções de debug. Veja [o guia completo](SHUFFLE_OPERATIONS.md).
 
+## Struct Access
+
+O pass `structaccess` converte GEPs diretos e constantes de campos de structs em GEPs de byte-offset calculados pelo `DataLayout`. Exemplo de configuração: `structaccess(prob=70,maxSites=24)`. A primeira versão só altera GEPs `inbounds` com índices `{0, field}` constantes em address space 0; não altera layout ou ABI. Consulte [o guia completo](STRUCT_ACCESS.md).
+
 ## Table of contents
 
 - [Quick mental model](#quick-mental-model)
