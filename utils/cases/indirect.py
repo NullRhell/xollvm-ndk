@@ -33,6 +33,11 @@ def register(reg: Registry, **_opts) -> None:
             src_override=branches(ann_br), gates=["seed_determinism"],
             category="pass")
 
+    ann_fw = ann_specs([pass_spec("fw", {"prob": 100, "depth": 2})])
+    reg.add(name="rt_fw_per_function", passes=["fw"],
+            ann_override=ann_fw, src_override=calls(ann_fw),
+            gates=["fw_per_function_wrapped"], category="pass")
+
     ann_call = ann_specs([pass_spec("icall", {"prob": 100})])
     reg.add(name="rt_icall_ir", passes=["icall"], ann_override=ann_call,
             src_override=calls(ann_call),
