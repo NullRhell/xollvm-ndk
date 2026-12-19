@@ -2,6 +2,21 @@
 
 Este guia explica como ativar e configurar a pipeline de ofuscação, gerar relatórios JSON/HTML e investigar problemas de compatibilidade, correção e desempenho.
 
+## Shuffle Operations
+
+O pass `shuffle` reordena pares adjacentes de operações independentes dentro do mesmo basic block. Exemplo:
+
+```cpp
+__attribute__((annotate("obf: shuffle(prob=35,maxSites=32)")))
+int calculate(unsigned a, unsigned b) {
+    unsigned x = a + 7;
+    unsigned y = b ^ 0x51;
+    return (int)(x + y);
+}
+```
+
+Opções: `prob=0..100` (padrão 35) e `maxSites=0..10000` (padrão 32; 0 = sem limite explícito). Também pode ser definido em `-obf-default`. O pass não atravessa instruções de memória, chamadas, efeitos colaterais, PHIs ou instruções de debug. Veja [o guia completo](SHUFFLE_OPERATIONS.md).
+
 ## Table of contents
 
 - [Quick mental model](#quick-mental-model)
