@@ -27,7 +27,7 @@ jobs:
           chmod +x llvm.sh
           sudo ./llvm.sh 21
           sudo apt-get update
-          sudo apt-get install -y llvm-21-dev clang-21 cmake ninja-build python3
+          sudo apt-get install -y llvm-21-dev clang-21 llvm-21-tools cmake ninja-build python3
           test "$(llvm-config-21 --version)" = "21.1.8"
 
       - name: Compilar plugin xOLLVM
@@ -38,6 +38,16 @@ jobs:
             -DCMAKE_CXX_COMPILER=clang++-21 \
             -DCMAKE_BUILD_TYPE=Release
           cmake --build build --target Obfuscator -- -j2
+
+      - name: Testes unitários do Binary Watermarking
+        run: python -m unittest utils.test_binary_watermark
+
+      - name: Smoke test do Binary Watermarking em ELF
+        run: |
+          printf 'int main(void) { return 0; }\n' > watermark-fixture.c
+          clang-21 watermark-fixture.c -o watermark-fixture
+          python utils/binary_watermark.py --objcopy "$(command -v llvm-objcopy-21)" embed watermark-fixture --id "ci-smoke-llvm21" --project "xOLLVM CI"
+          python utils/binary_watermark.py --objcopy "$(command -v llvm-objcopy-21)" verify watermark-fixture | grep -q "ci-smoke-llvm21"
 
       - name: Smoke test do allow-list exato
         run: |
