@@ -188,6 +188,23 @@ PreservedAnalyses IndirectCallPass::run(Function& F, FunctionAnalysisManager& AM
 	if (!Cfg.enable || Cfg.prob <= 0)
 		return PreservedAnalyses::all();
 
+	// External declarations (libc, platform APIs, etc.) can be left as normal
+	// imports for compatibility and transparent dependency inspection.
+	bool IncludeExternal = true;
+	if (PC->params.count("external")) {
+		std::string ExternalMode = PC->params.at("external");
+		for (char& Ch : ExternalMode)
+			Ch = (char)std::tolower((unsigned char)Ch);
+		if (ExternalMode == "skip" || ExternalMode == "0" || ExternalMode == "false")
+			IncludeExternal = false;
+		else if (ExternalMode != "include" && ExternalMode != "1" && ExternalMode != "true") {
+			errs() << "[icall] " << F.getName()
+			       << ": invalid external mode '" << ExternalMode
+			       << "' (expected include or skip)\n";
+			return PreservedAnalyses::all();
+		}
+	}
+
 	llvm::obf::Rng SelectRng = Ctx.R.fork("select");
 
 	SmallVector<CallBase*, 32> Sites;
@@ -195,6 +212,8 @@ PreservedAnalyses IndirectCallPass::run(Function& F, FunctionAnalysisManager& AM
 		for (Instruction& I : BB) {
 			auto* CB = dyn_cast<CallBase>(&I);
 			if (!isEligibleCall(CB))
+				continue;
+			if (!IncludeExternal && CB->getCalledFunction()->isDeclaration())
 				continue;
 			if (SelectRng.range(100) >= (uint32_t)Cfg.prob)
 				continue;
