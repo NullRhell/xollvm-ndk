@@ -23,7 +23,7 @@ A integração será seletiva. O Archaic já possui um conjunto grande de passes
 | Function outline | `fpart` particiona loops elegíveis, mas não equivale a outlining genérico de regiões. | Candidato de adição separado; exigir análise de dependências, dominância, PHI, EH, variadic, ABI e custo de chamadas. |
 | Struct access obfuscation | Não há pass genérico confirmado. | Candidato de adição, limitado a structs internas e acessos elegíveis. Não alterar layout, offsets ou ABI. |
 | Variable access obfuscation | `indgv` trata referências a globais, mas não é equivalente a variável local/field access. | Candidato de adição com escopo restrito; excluir volatile, atomic, TLS, addrspace especial, escape/aliasing desconhecido e objetos ABI. |
-| Shuffle operations | `substitution`/MBA cobrem parte da ideia, não necessariamente o embaralhamento seguro de operações independentes. | Candidato de baixo risco relativo, desde que MemorySSA/dependências e flags de overflow/fast-math sejam respeitadas. |
+| Shuffle operations | `shuffle` foi implementado como pass independente para troca adjacente de operações inteiras puras e independentes. | Primeira versão conservadora adicionada ao pipeline, com `prob`, `maxSites`, seed determinística e skip reasons. Não move operações através de memória/efeitos colaterais. |
 | Anti-hooking | Não existe pass dedicado equivalente. | Não portar como mecanismo de evasão/anti-instrumentação. Priorizar hardening verificável e compatível com ferramentas de diagnóstico e segurança. |
 | Python policy API | Archaic usa CLI, perfis e anotações `obf:`. | Não adicionar CPython como dependência obrigatória. Se necessário, criar frontend externo que gere anotações/perfis, sem runtime Python no compilador. |
 | Report diff | Archaic já tem métricas/relatórios e harness, mas a equivalência com diff de pseudocódigo do O-MVLL não foi validada. | Melhorar relatórios de IR/CFG e contagem de sites; não depender de saída de decompilador. |
@@ -91,4 +91,4 @@ Todo recurso novo deve:
 
 ## Limitações desta etapa
 
-Esta matriz foi baseada nos recursos e interfaces documentados dos projetos e na inspeção da estrutura atual do Archaic. Não declara passes novos como implementados nem afirma compatibilidade de build. Nenhuma GitHub Action, CI ou build foi executada.
+Esta matriz foi baseada nos recursos e interfaces documentados dos projetos e na inspeção da estrutura atual do Archaic. O pass `shuffle` foi adicionado desde a auditoria inicial; os demais itens classificados como candidatos ainda não estão implementados. A adição do pass não equivale a compatibilidade de build validada. Nenhuma GitHub Action, CI ou build foi executada.
