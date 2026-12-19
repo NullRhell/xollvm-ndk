@@ -198,3 +198,63 @@ opt-22 -load-pass-plugin=./build/Obfuscator.so -passes=obfuscation ann.ll -S -o 
 a `toolchain` matrix (Linux + Windows static-extension builds) and a `plugin` job (Linux `.so`),
 then attaches all artifacts to a **draft** release. See the workflow for the exact, reproducible
 flags.
+
+
+## Build nativo no Termux (Android ARM64)
+
+O Termux usa **Android/Bionic**, não Linux/glibc. Para compilar e executar o xOLLVM diretamente no telefone, use o LLVM do próprio Termux e gere o plugin nativo `Obfuscator.so`. Não use os artefatos Linux ARM64/glibc neste ambiente.
+
+O pacote oficial do Termux disponibiliza LLVM **21.1.8**. O plugin deve ser compilado contra a mesma versão do `opt` que irá carregá-lo.
+
+### 1. Instalar dependências no POCO / Termux
+
+Abra o Termux e execute:
+
+```bash
+pkg update && pkg upgrade
+pkg install clang llvm cmake ninja python git
+```
+
+Confirme que o LLVM é 21.1.8:
+
+```bash
+llvm-config --version
+clang --version
+opt --version
+```
+
+Se `llvm-config --version` não retornar `21.1.8`, não carregue um plugin compilado para outra versão do LLVM.
+
+### 2. Baixar e compilar o xOLLVM
+
+```bash
+git clone https://github.com/YanRhell/xollvm-ndk.git
+cd xollvm-ndk
+bash scripts/build-termux.sh
+```
+
+O script configura CMake/Ninja usando o LLVM instalado no Termux, compila somente o pass `Obfuscator`, executa um smoke test com `opt` e salva o resultado em:
+
+```
+dist/termux-aarch64/Obfuscator.so
+```
+
+O build usa paralelismo padrão de 2 tarefas para reduzir pressão de memória. Se o telefone tiver memória livre suficiente, você pode ajustar:
+
+```bash
+JOBS=3 bash scripts/build-termux.sh
+```
+
+### 3. Usar o plugin
+
+Gere LLVM IR com o clang do Termux e carregue o plugin com o `opt` correspondente:
+
+```bash
+clang -O0 -emit-llvm -S arquivo.c -o arquivo.ll
+opt -load-pass-plugin="$PWD/dist/termux-aarch64/Obfuscator.so" \\
+  -passes=obfuscation arquivo.ll -S -o arquivo-obf.ll
+opt -passes=verify arquivo-obf.ll -disable-output
+```
+
+**Limite importante:** esta opção fornece o pass xOLLVM para o LLVM/Clang do Termux via plugin. Ela não substitui o compilador do Android NDK nem instala um NDK completo. Para compilar APKs, continue usando o NDK r30 como compilador de destino; o plugin Termux é útil para executar `opt` e testar/transformar IR no próprio telefone. Para integrar o pass diretamente ao clang do NDK, será necessária uma build separada do toolchain Android com o pass ligado estaticamente.
+
