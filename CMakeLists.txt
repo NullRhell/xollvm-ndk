@@ -88,7 +88,6 @@ set(OBF_SOURCES
   ObfDebug.cpp
   ObfMetrics.cpp
   ObfReport.cpp
-  BinaryWatermark.cpp
   ObfuscationPipeline.cpp
   Substitution.cpp
   BogusControlFlow.cpp
