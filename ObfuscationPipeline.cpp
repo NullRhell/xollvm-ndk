@@ -55,7 +55,7 @@ ObfuscationPipeline::getOrderingRules() {
 	// other pass rewrites the arithmetic around them).
 	rules["constenc"] = PassOrderingRules{
 		{},
-		{"mba", "substitution", "shuffle", "structaccess", "aliasaccess", "split", "sdiff", "bbdup", "fw", "vcall", "icall", "indbr", "indgv", "sdiff", "bcf", "flattening", "shield"},
+		{"mba", "substitution", "shuffle", "structaccess", "aliasaccess", "split", "sdiff", "bbdup", "fw", "vcall", "icall", "indbr", "indgv", "bcf", "flattening", "shield"},
 		{}
 	};
 
