@@ -23,6 +23,20 @@ def mba_advanced(ir: str) -> Optional[str]:
     return None
 
 
+@register("mba_linear_only")
+def mba_linear_only(ir: str) -> Optional[str]:
+    # The pure linear strategy must rewrite the bitwise site without enabling
+    # the advanced runtime-zero/noise-slot pipeline.
+    if "mba." not in ir:
+        return "no Linear MBA identity marker found"
+    forbidden = ("mba.lin0", "mba.nl.", "mba.hd.", "mba.mm.",
+                 "mba.idz.", "sle.", "mba.noise", "obf.mba.noise")
+    leaked = [name for name in forbidden if name in ir]
+    if leaked:
+        return f"linear-only mode emitted advanced MBA machinery: {', '.join(leaked)}"
+    return None
+
+
 @register("opaque_families")
 def opaque_families(ir: str) -> Optional[str]:
     if any(t in ir for t in ("obf.mba.", "obf.mod.", "obf.hash.", "obf.ptr.")):
