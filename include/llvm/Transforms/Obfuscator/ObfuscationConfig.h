@@ -140,6 +140,16 @@ namespace llvm {
 		bool validate() const;
 	};
 
+	// Reorders adjacent, independent, side-effect-free integer operations.
+	// The pass never moves instructions across memory or control-flow effects.
+	struct ShuffleOperationsConfig {
+		bool enable = false;
+		unsigned prob = 35;
+		unsigned maxSites = 32; // 0 = unlimited
+		static ShuffleOperationsConfig fromPassConfig(const PassConfig& pc);
+		bool validate() const;
+	};
+
 	struct ConstEncConfig {
 		bool     enable   = false;
 		int      prob     = 60;   // per-site %
