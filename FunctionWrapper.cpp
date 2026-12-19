@@ -1,6 +1,7 @@
 #include "llvm/Transforms/Obfuscator/FunctionWrapper.h"
 
 #include "llvm/ADT/SmallVector.h"
+#include "llvm/ADT/Twine.h"
 #include "llvm/IR/Attributes.h"
 #include "llvm/IR/IRBuilder.h"
 #include "llvm/IR/Instructions.h"
