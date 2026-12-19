@@ -89,6 +89,7 @@ static Function *createForwarder(Function &Owner, CallBase &Call, Value *Target,
   Wrapper->setAttributes(getWrapperABIAttributes(Call));
   Wrapper->addFnAttr(Attribute::NoInline);
   Wrapper->addFnAttr(Attribute::OptimizeNone);
+  Wrapper->addFnAttr("obf-fw-thunk");
   llvm::obf::markObfGenerated(*Wrapper);
 
   if (NoReturn)
