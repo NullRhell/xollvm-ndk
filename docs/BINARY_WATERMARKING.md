@@ -1,19 +1,57 @@
-# Binary Watermarking
+# Binary Watermarking do Archaic
 
-O Binary Watermarking grava metadados identificáveis diretamente no arquivo executável ou biblioteca já linkada, em uma seção customizada chamada `.xollvm`.
+O Archaic oferece dois tipos complementares de watermark. Eles têm objetivos e momentos de aplicação diferentes.
 
-## O que ele faz
+## 1. Watermark visível no código compilado (estilo Obfusheader.h)
 
-- Adiciona um payload binário com magic `XOLW`, versão do formato e JSON canônico.
-- Registra projeto, versão do formato e identificador do build.
-- Permite verificar posteriormente a marca com a mesma ferramenta.
-- Usa `llvm-objcopy` (preferencial) ou um `objcopy` compatível, sem alterar o código-fonte da aplicação.
+Este modo é executado pelo passe de módulo LLVM e grava uma mensagem ASCII diretamente no LLVM IR e no binário gerado. A marca fica em uma seção de dados própria e é referenciada por uma cadeia preservada:
 
-A seção é compatível com os formatos suportados pela versão de objcopy utilizada (ELF, PE/COFF e Mach-O, conforme o build do LLVM). A matriz de CI valida explicitamente ELF no Linux; os demais formatos só devem ser considerados validados quando houver smoke test próprio no respectivo runner.
+1. Um global privado contém o texto.
+2. Uma função âncora noinline faz uma leitura volatile de um byte da mensagem.
+3. Um construtor de módulo chama a função âncora na inicialização.
+4. llvm.compiler.used mantém os artefatos visíveis ao otimizador do LLVM.
 
-## Incorporar a marca
+Isso deixa a string pesquisável em ferramentas como strings, IDA e Ghidra, e cria uma referência de código para a mensagem. O custo em runtime é pequeno, mas não é zero: uma chamada e uma leitura de byte na inicialização do módulo.
 
-Depois de compilar e linkar o aplicativo:
+### Ativar com opt
+
+```bash
+opt -load-pass-plugin=Obfuscator.so -passes=obfuscation \
+  -obf-watermark="ARCHAIC | MeuProduto | Build 2026-001" \
+  -S input.ll -o output.ll
+clang output.ll -O2 -o app
+```
+
+### Ativar com Clang
+
+```bash
+clang app.cpp -O2 \
+  -mllvm -enable-obfuscation \
+  -mllvm -obf-watermark="ARCHAIC | MeuProduto | Build 2026-001" \
+  -o app
+```
+
+Para ASCII art, passe uma string com quebras de linha reais, conforme o escape aceito pelo shell. O valor aceita até 4096 bytes ASCII imprimíveis, além de tabulações e quebras de linha. A opção vazia desativa o recurso. O watermark é adicionado mesmo que nenhuma função tenha anotação obf:, desde que o passe de módulo obfuscation seja executado.
+
+### Seções por formato
+
+- ELF: .rodata.archwm
+- PE/COFF: .rdata$archwm
+- Mach-O: __DATA,__archwm
+
+### Limitações
+
+- A marca é identificável e pode ser extraída; não é criptografia.
+- O construtor executa na inicialização do módulo e introduz custo mínimo.
+- Ferramentas de pós-linkagem podem remover a seção ou o construtor.
+- A marca pode ser falsificada. Não prova autoria nem integridade.
+- Não inclua segredos, tokens ou chaves privadas.
+
+## 2. Watermark forense pós-link (.xollvm)
+
+O modo pós-link grava metadados estruturados no executável ou biblioteca, em uma seção .xollvm. Ele não adiciona código que execute no aplicativo.
+
+### Incorporar
 
 ```bash
 python3 utils/binary_watermark.py embed build/libapp.so \
@@ -21,39 +59,21 @@ python3 utils/binary_watermark.py embed build/libapp.so \
   --project "MeuAplicativo" --version "1.4.2"
 ```
 
-No Windows PowerShell:
-
-```powershell
-py -3 utils/binary_watermark.py --objcopy "C:\LLVM\bin\llvm-objcopy.exe" embed .\build\app.dll `
-  --id "app-1.4.2-build-001" --project "MeuAplicativo" --version "1.4.2"
-```
-
-## Verificar a marca
+### Verificar
 
 ```bash
 python3 utils/binary_watermark.py verify build/libapp.so
 ```
 
-A ferramenta imprime os metadados em JSON e retorna código diferente de zero se a seção estiver ausente, truncada ou inválida.
+O payload contém o magic XOLW, versão do formato e JSON UTF-8. A ferramenta usa llvm-objcopy preferencialmente.
 
-## Regras e limitações
+## Qual devo usar?
 
-1. Execute o watermark **depois do link** e antes de assinar/empacotar o artefato.
-2. Qualquer alteração posterior no binário pode invalidar uma assinatura externa ou o hash registrado no pipeline; calcule hashes e assine o artefato somente depois da marca.
-3. A ferramenta recusa adicionar uma segunda seção em um arquivo já marcado.
-4. O watermark é identificador/forense leve, não é criptografia, assinatura digital nem prova inviolável de autoria. Uma pessoa com ferramentas de edição pode remover ou falsificar uma seção customizada.
-5. Não coloque segredos, tokens ou chaves privadas no payload.
-6. Para prova de origem mais forte, assine o artefato e publique o hash e a atestação em um serviço externo confiável.
+| Necessidade | Modo indicado |
+|---|---|
+| Mensagem/ASCII art visível em strings e decompiladores | -obf-watermark |
+| Identificador estruturado de projeto/build | binary_watermark.py |
+| Marca sem código executável no app | Pós-link .xollvm |
+| Marca referenciada por código no decompilador | Watermark LLVM |
 
-## Formato do payload
-
-```text
-+----------------------+------------------------------+
-| Campo                | Tamanho                      |
-+----------------------+------------------------------+
-| Magic "XOLW"         | 4 bytes                      |
-| Versão do formato    | 2 bytes (little-endian)      |
-| Comprimento JSON     | 4 bytes (little-endian)      |
-| Metadados            | JSON UTF-8                   |
-+----------------------+------------------------------+
-```
+Para maior rastreabilidade, os dois podem ser usados juntos. Aplique o watermark pós-link antes de assinar e calcular o hash final. Assinatura digital e atestação externa continuam necessárias para comprovar origem e integridade.
