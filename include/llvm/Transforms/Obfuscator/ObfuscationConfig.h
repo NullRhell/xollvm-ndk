@@ -150,6 +150,15 @@ namespace llvm {
 		bool validate() const;
 	};
 
+	// Rewrites eligible direct struct-field GEPs as byte-offset GEPs.
+	struct StructAccessConfig {
+		bool enable = false;
+		unsigned prob = 70;
+		unsigned maxSites = 24; // 0 = unlimited
+		static StructAccessConfig fromPassConfig(const PassConfig& pc);
+		bool validate() const;
+	};
+
 	struct ConstEncConfig {
 		bool     enable   = false;
 		int      prob     = 60;   // per-site %
