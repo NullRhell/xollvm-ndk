@@ -12,7 +12,7 @@ namespace llvm::obf {
 		static constexpr llvm::StringRef Ids[] = {
 			"flattening", "bcf", "split", "fpart", "substitution", "mba", "fw", "vcall",
 			"strenc", "aes_stub", "sdiff", "adec", "shield", "vm", "constenc",
-			"fmerge", "indbr", "icall", "indgv", "shuffle", "structaccess"
+			"fmerge", "indbr", "icall", "indgv", "shuffle", "structaccess", "aliasaccess"
 		};
 		return Ids;
 	}
@@ -29,6 +29,8 @@ namespace llvm::obf {
 			return "shuffle";
 		if (S == "structaccess" || S == "struct-access" || S == "fieldaccess")
 			return "structaccess";
+		if (S == "aliasaccess" || S == "alias-access" || S == "alias")
+			return "aliasaccess";
 		if (S == "mba")
 			return "mba";
 		if (S == "bcf")
