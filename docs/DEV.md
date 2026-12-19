@@ -160,7 +160,7 @@ canonical set of rules is enforced regardless of annotation order.
 | Pass | Runs after (prerequisites) | Runs before (dependents) | Conflicts with |
 |---|---|---|---|
 | `fmerge` | — (module-only, runs before the function pipeline entirely) | display/meta-order only: everything | — |
-| `constenc` | — | `mba`, `substitution`, `vcall`, `split`, `sdiff`, `bcf`, `flattening`, `shield` | — |
+| `constenc` | — | `mba`, `substitution`, `fw`, `vcall`, `split`, `sdiff`, `bcf`, `flattening`, `shield` | — |
 | `mba` | — | `substitution`, `split`, `bcf`, `flattening` | — |
 | `substitution` | `mba` | `split`, `bcf`, `flattening` | — |
 | `split` | `mba`, `substitution` | `bcf`, `flattening` | — |
@@ -171,7 +171,6 @@ canonical set of rules is enforced regardless of annotation order.
 | `fw` | `mba`, `substitution`, `split`, `sdiff`, `bcf`, `flattening`, `vm` | `icall`, `vcall`, `shield`, `adec` | — |
 | `icall` | `mba`, `substitution`, `split`, `sdiff`, `bcf`, `flattening`, `vm`, `indbr` | `vcall`, `shield`, `adec` | — |
 | `indgv` | `mba`, `substitution`, `split`, `sdiff`, `bcf`, `flattening`, `indbr` | `vm`, `shield`, `adec` | — |
-| `fw` | `mba`, `substitution`, `split`, `sdiff`, `bcf`, `flattening`, `vm` | `icall`, `vcall`, `shield`, `adec` | — |
 | `vcall` | `mba`, `split`, `sdiff`, `bcf`, `flattening`, `fw` | — | — |
 | `shield` | `mba`, `substitution`, `split`, `sdiff`, `bcf`, `vcall`, `icall`, `indbr`, `indgv`, `flattening` | `adec` | — |
 | `strenc` | those CFG/call passes plus `shield` (display/meta-order only — actually module-only, runs before the function pipeline) | `adec` | — |
