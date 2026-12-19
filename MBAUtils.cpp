@@ -496,6 +496,38 @@ Value* MbaUtils::applyMBARecursive(IRBuilder<>& B, BinaryOperator* BO,
 // Advanced inflation: inflateLinear
 // ============================================================================
 
+// Pure Linear MBA (Polaris-style)
+Value* MbaUtils::applyLinearMBA(IRBuilder<>& B, BinaryOperator* BO,
+	unsigned Variant) {
+	if (!BO || !BO->getType()->isIntegerTy())
+		return nullptr;
+
+	unsigned Op = BO->getOpcode();
+	if (Op != Instruction::And && Op != Instruction::Or &&
+		Op != Instruction::Xor)
+		return nullptr;
+
+	Value* A = BO->getOperand(0);
+	Value* V = BO->getOperand(1);
+	if (!A || !V || A->getType() != BO->getType() ||
+		V->getType() != BO->getType())
+		return nullptr;
+
+	// The selected identities duplicate operands. Freeze only operands that
+	// are not proven defined, matching applyMBARecursive's poison/undef guard.
+	for (unsigned I = 0; I != 2; ++I) {
+		Value* Operand = BO->getOperand(I);
+		if (isGuaranteedNotToBeUndefOrPoison(Operand))
+			continue;
+		Value* Stable = B.CreateFreeze(Operand, "mba.linear.freeze");
+		BO->setOperand(I, Stable);
+	}
+
+	return applyByIndex(
+		B, static_cast<Instruction::BinaryOps>(BO->getOpcode()),
+		BO->getOperand(0), BO->getOperand(1), Variant);
+}
+
 Value* MbaUtils::inflateLinear(IRBuilder<>& B, Value* Base, unsigned DepthHint) {
 	if (!Base || !Base->getType()->isIntegerTy())
 		return Base;
