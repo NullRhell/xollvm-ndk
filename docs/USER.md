@@ -675,7 +675,10 @@ cannot see through an indirect call), and before `vcall`.
 | `level` | 0 | 0–3 | Same presets as `indbr`. |
 | `mode` | `resolver` | `resolver` / `table` | Runtime resolver (default), or legacy encrypted pointer table. |
 | `cache` | 1 | 0 / 1, false / true, off / on | Atomic per-callee resolver cache; only used with `mode=resolver`. |
+| `external` | `include` | `include` / `skip` | Whether calls to external declarations (such as libc/platform imports) are transformed. `skip` leaves them as ordinary direct calls. |
 | `scope` | `function` | `function` / `module` | Resolver mode currently requires `function`; table mode supports both scopes. |
+
+External API names are **not hidden** by this pass. With `external=include`, a library function reference is moved into the generated resolver, but its symbol/relocation remains part of the binary and can still be found by static analysis. `external=skip` leaves the import as a normal direct call. This is intentional: `icall` does not implement import-name masking or stealth resolution for APIs such as `dlopen`/`dlsym`.
 
 ```c
 __attribute__((annotate("obf: icall(prob=100,scope=function)")))
