@@ -36,9 +36,25 @@ def register(reg: Registry, **_opts) -> None:
     # Public callhiding alias must resolve to the same encrypted indirect-call pass.
     ann_call = ann_specs([pass_spec("callhiding", {"prob": 100})])
     reg.add(name="rt_callhiding_alias", passes=["icall"], ann_override=ann_call,
-            src_override=calls(ann_call), gates=["icall_transformed"],
+            src_override=calls(ann_call),
+            gates=["icall_transformed", "icall_resolver_cached"],
             category="pass")
-    ann_call_module = ann_specs([pass_spec("icall", {"prob": 100, "scope": "module"})])
+
+    ann_call_nocache = ann_specs([pass_spec("icall", {"prob": 100, "cache": 0})])
+    reg.add(name="rt_icall_resolver_no_cache", passes=["icall"],
+            ann_override=ann_call_nocache,
+            src_override=calls(ann_call_nocache),
+            gates=["icall_resolver_uncached"], category="pass")
+
+    ann_call_primary = ann_specs([pass_spec("icall", {"prob": 100, "cache": 1})])
+    ann_call_secondary = ann_specs([pass_spec("icall", {"prob": 100, "cache": 0})])
+    reg.add(name="rt_icall_per_function_isolation", passes=["icall"],
+            ann_override=ann_call_primary,
+            src_override=programs.render("indirect.calls_multi",
+                                         annotation=ann_call_primary,
+                                         annotation_secondary=ann_call_secondary),
+            gates=["icall_per_function_isolation"], category="pass")
+    ann_call_module = ann_specs([pass_spec("icall", {"prob": 100, "mode": "table", "scope": "module"})])
     reg.add(name="rt_icall_module_scope", passes=["icall"],
             ann_override=ann_call_module, src_override=calls(ann_call_module),
             gates=["icall_transformed"], category="pass")
