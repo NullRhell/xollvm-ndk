@@ -76,3 +76,15 @@ def strenc_persistent_global_ctor(obf_ir: str) -> Optional[str]:
     if "@llvm.global_ctors" not in obf_ir:
         return "__strenc_globals present but not wired into @llvm.global_ctors"
     return None
+
+
+@register("strenc_percent_literal")
+def strenc_percent_literal(obf_ir: str) -> Optional[str]:
+    # A percent in ordinary text is not a printf directive and should be
+    # encrypted by default. A real "%s" format directive stays plaintext
+    # unless encfmt=1 is explicitly requested.
+    if "100% complete" in obf_ir:
+        return "ordinary percent-containing text remained plaintext"
+    if "%s" not in obf_ir:
+        return "printf format string was unexpectedly encrypted by default"
+    return None
