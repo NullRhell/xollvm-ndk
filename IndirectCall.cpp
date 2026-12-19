@@ -222,7 +222,7 @@ PreservedAnalyses IndirectCallPass::run(Function& F, FunctionAnalysisManager& AM
 			IRBuilder<> B(CB);
 			Value* Id = ConstantInt::get(
 				Type::getInt32Ty(F.getContext()), IdOf.lookup(Callee));
-			Value* Ptr = B.CreateCall(Resolver, {Id}, "icall.resolved");
+			Value* Ptr = B.CreateCall(Resolver->getFunctionType(), Resolver, {Id}, "icall.resolved");
 			CB->setCalledOperand(Ptr);
 			++Converted;
 			++ICallConverted;
