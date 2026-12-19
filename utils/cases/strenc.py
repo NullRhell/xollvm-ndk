@@ -36,6 +36,15 @@ _STUB_FULL = (
 
 
 def register(reg: Registry, **_opts) -> None:
+    # A literal percent in ordinary text must not be confused with a
+    # printf conversion; actual format strings remain untouched by default.
+    _PERCENT = "obf: strenc(minlen=1,cipher=chacha)"
+    reg.add(name="strenc_percent_literal", passes=["strenc"],
+            ann_override=_PERCENT,
+            src_override=programs.render("strenc.percent_literal",
+                                         annotation=_PERCENT),
+            gates=["strenc_percent_literal", "strenc_decrypt_present"],
+            category="strenc")
     reg.add(name="strenc_aes_basic", passes=["strenc"],
             ann_override=_AES,
             gates=["strenc_no_plaintext", "strenc_decrypt_present",
