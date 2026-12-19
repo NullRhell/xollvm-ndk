@@ -15,7 +15,7 @@ from ._common import (
 # structaccess, and aliasaccess have dedicated fixtures so a missing eligible
 # site in an unrelated function does not become a false strict-skip failure. Dedicated
 # vm tests live in cases/vm.py; indirect IR checks live in cases/indirect.py.
-_COMBO_PASSES         = [p for p in PASSES if p not in ("vm", "shuffle", "structaccess", "aliasaccess")]
+_COMBO_PASSES         = [p for p in PASSES if p not in ("vm", "shuffle", "structaccess", "aliasaccess", "bbdup")]
 _COMBO_PASSES_W_ADEC  = [p for p in ALL_PASSES_WITH_ADEC if p not in ("vm", "shuffle", "structaccess", "aliasaccess")]
 
 
@@ -66,6 +66,21 @@ def register(reg: Registry, **_opts) -> None:
         src_override=programs.render(
             "aliasaccess.local_scalar", annotation=_aliasaccess_ann),
         gates=["aliasaccess"],
+        category="pass",
+    )
+
+    # Basic block duplication fixture creates a join block with two
+    # predecessors and a simple integer-load/compare branch.
+    _bbdup_ann = ann_specs([
+        pass_spec("bbdup", {"prob":  100, "maxSites": 4})
+    ])
+    reg.add(
+        name="rt_bbdup_diamond",
+        passes=["bbdup"],
+        ann_override=_bbdup_ann,
+        src_override=programs.render(
+            "bbdup.diamond", annotation=_bbdup_ann),
+        gates=["bbdup"],
         category="pass",
     )
 
