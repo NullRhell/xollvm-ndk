@@ -171,7 +171,8 @@ canonical set of rules is enforced regardless of annotation order.
 | `fw` | `mba`, `substitution`, `split`, `sdiff`, `bcf`, `flattening`, `vm` | `icall`, `vcall`, `shield`, `adec` | — |
 | `icall` | `mba`, `substitution`, `split`, `sdiff`, `bcf`, `flattening`, `vm`, `indbr` | `vcall`, `shield`, `adec` | — |
 | `indgv` | `mba`, `substitution`, `split`, `sdiff`, `bcf`, `flattening`, `indbr` | `vm`, `shield`, `adec` | — |
-| `vcall` | `mba`, `split`, `sdiff`, `bcf`, `flattening` | — | — |
+| `fw` | `mba`, `substitution`, `split`, `sdiff`, `bcf`, `flattening`, `vm` | `icall`, `vcall`, `shield`, `adec` | — |
+| `vcall` | `mba`, `split`, `sdiff`, `bcf`, `flattening`, `fw` | — | — |
 | `shield` | `mba`, `substitution`, `split`, `sdiff`, `bcf`, `vcall`, `icall`, `indbr`, `indgv`, `flattening` | `adec` | — |
 | `strenc` | those CFG/call passes plus `shield` (display/meta-order only — actually module-only, runs before the function pipeline) | `adec` | — |
 | `adec` | the function passes above, plus `strenc` | — | — |
