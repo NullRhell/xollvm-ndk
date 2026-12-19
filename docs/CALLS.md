@@ -7,12 +7,14 @@ Este documento separa transformações de chamadas de recursos que apenas parece
 | Pass | Escopo de configuração | Transformação | Custo / observação |
 |---|---|---|---|
 | `fw` | Por função e por call site | Cria uma cadeia de wrappers privados entre o chamador e o destino. | Cada camada é uma chamada real; aumenta tamanho e latência. |
-| `icall` | Por função; tabela pode ser por função ou módulo | Converte chamadas diretas elegíveis em chamadas por ponteiro recuperado de tabela codificada. | Tem custo de lookup e protocolo de inicialização; mantém compatibilidade com chamadas `invoke` elegíveis. |
+| `icall` | Resolver e cache por função; tabela legada pode ser por função ou módulo | Converte chamadas diretas elegíveis em chamadas indiretas via resolver runtime com IDs; `mode=table` mantém a tabela codificada. | Cache atômico opcional; imports externos permanecem visíveis. |
 | `vcall` | Seleção por função; tabelas podem ser compartilhadas em modo experimental | Usa despacho por tabela virtual, variação de índice e entradas decoy. | Mais pesado que `icall`; testar especialmente com LTO e ABI C++. |
 | `indbr` | Por função; tabela pode ser por função ou módulo | Converte branches elegíveis em `indirectbr`. | Altera o CFG; não é um indirect call. |
 | `indgv` | Por função; tabela pode ser por função ou módulo | Indireciona referências elegíveis a globais. | Não altera a chamada de função; TLS e usos especiais permanecem diretos. |
 | `fpart` | Por função | Extrai uma região de loop para uma função auxiliar. | Muda fronteiras de função e ABI local; rejeita regiões não suportadas. |
 | `fmerge` | Global por módulo | Mescla funções elegíveis em super-funções. | É uma transformação de módulo e deve rodar antes dos passes por função. |
+
+O Archaic também possui a técnica `callTrampoline` dentro de `adec`. Ela é selecionada por `adec(callObfuscation=1)` ou por `-adec-techniques=callTrampoline`; usa um slot volátil local e converte apenas chamadas `CallInst` elegíveis. Não é um pass independente e não cobre `invoke`.
 
 ## Como escolher
 
