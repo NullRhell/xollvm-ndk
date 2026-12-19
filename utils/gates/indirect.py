@@ -199,12 +199,12 @@ def icall_external_skip(obf_ir: str) -> Optional[str]:
     if not body:
         return "obf_target body missing"
     for callee in ("callee_a", "callee_b"):
-        if re.search(rf"call\\b[^\\n]*@{callee}\\b", body):
+        if re.search(rf"call\b[^\n]*@{callee}\b", body):
             return f"internal @{callee} call was not transformed"
-    if not re.search(r"call\\b[^\\n]*@atoi\\b", body):
+    if not re.search(r"call\b[^\n]*@atoi\b", body):
         return "external @atoi call should remain direct with external=skip"
-    if not re.search(r"call\\b[^\\n]*@printf\\b", body):
+    if not re.search(r"call\b[^\n]*@printf\b", body):
         return "vararg @printf should remain direct"
-    if not re.search(r"call\\b[^\\n]*@__obf_icall_resolver_", body):
+    if not re.search(r"call\b[^\n]*@__obf_icall_resolver_", body):
         return "internal calls do not use the per-function runtime resolver"
     return None
