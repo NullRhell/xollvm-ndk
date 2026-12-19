@@ -59,6 +59,7 @@ python llvm/utils/obfuscator/obf_runtime_tests.py \
 - `rt_shuffle`: compara execução baseline/obfuscada com o pass de reordenação local.
 - `rt_structaccess_struct_value`: usa campos `volatile` de uma struct e o gate `structaccess` confirma a emissão de GEPs `inbounds i8` por offset.
 - `rt_aliasaccess` e `rt_aliasaccess_local_scalar`: exercitam allocas locais; o gate verifica o slot de ponteiro e o load indireto.
+- `rt_bbdup_diamond`: constrói um fluxo de decisão com bloco de junção; o gate confirma que o bloco duplicado foi emitido.
 - Os dois passes ficam fora dos combos estritos gerais até a validação de build e testes AArch64; cada um tem fixture dedicado.
 
 ### Useful flags
