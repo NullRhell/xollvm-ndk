@@ -567,6 +567,78 @@ bool FunctionPartitioningConfig::validate() const {
 }
 
 
+
+FunctionWrapperConfig
+FunctionWrapperConfig::fromPassConfig(const PassConfig &pc) {
+  FunctionWrapperConfig cfg;
+  cfg.enable = pc.enabled;
+
+  std::unordered_map<std::string, std::string> P;
+  P.reserve(pc.params.size());
+  for (const auto &KV : pc.params)
+    P[toLowerCopy(KV.first)] = KV.second;
+
+  try {
+    if (P.count("prob"))
+      cfg.prob = std::stoi(P.at("prob"));
+
+    auto getUnsigned = [&](const char *Key, unsigned &Dst,
+                           unsigned Limit) {
+      auto It = P.find(Key);
+      if (It == P.end())
+        return;
+      size_t Consumed = 0;
+      unsigned long Value = std::stoul(It->second, &Consumed, 10);
+      if (Consumed != It->second.size() || Value > Limit)
+        throw std::out_of_range(std::string(Key) +
+                                " is outside its supported range");
+      Dst = static_cast<unsigned>(Value);
+    };
+
+    getUnsigned("maxsites", cfg.maxSites, 100000);
+    if (P.count("depth"))
+      getUnsigned("depth", cfg.depth, 4);
+    else
+      getUnsigned("times", cfg.depth, 4);
+
+    if (P.count("external")) {
+      std::string External = toLowerCopy(P.at("external"));
+      if (External == "include" || External == "1" || External == "true")
+        cfg.includeExternal = true;
+      else if (External == "skip" || External == "0" || External == "false")
+        cfg.includeExternal = false;
+      else
+        throw std::invalid_argument(
+            "external must be include or skip");
+    }
+  } catch (const std::exception &E) {
+    errs() << "[fw] invalid parameter: " << E.what()
+           << "; disabling pass for this function\\n";
+    cfg.enable = false;
+  }
+
+  return cfg;
+}
+
+bool FunctionWrapperConfig::validate() const {
+  if (!enable)
+    return true;
+  if (prob < 0 || prob > 100) {
+    errs() << "[fw] prob must be in range 0..100\\n";
+    return false;
+  }
+  if (maxSites > 100000) {
+    errs() << "[fw] maxSites must be in range 0..100000\\n";
+    return false;
+  }
+  if (depth < 1 || depth > 4) {
+    errs() << "[fw] depth must be in range 1..4\\n";
+    return false;
+  }
+  return true;
+}
+
+
 // ============================================================================
 // Substitution
 // ============================================================================
