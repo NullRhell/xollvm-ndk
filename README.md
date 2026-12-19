@@ -18,6 +18,7 @@ Consulte [`docs/CALLS.md`](docs/CALLS.md) para a arquitetura dos passes de chama
 | Ofuscar acessos a campos de structs | [Struct Access](docs/STRUCT_ACCESS.md) |
 | Alias Access em variáveis locais | [Alias Access](docs/ALIAS_ACCESS.md) |
 | Duplicar blocos básicos elegíveis | [Basic Block Duplication](docs/BASIC_BLOCK_DUPLICATION.md) |
+| Revisão de strings, indirect calls e anti-decompiler | [Revisão técnica](docs/STRING_CALL_SECURITY_REVIEW.md) |
 | Marcar/verificar o binário final | [Binary Watermarking](docs/BINARY_WATERMARKING.md) |
 | Executar regressões | [Testes](docs/TESTS.md) |
 | Entender o código | [Índice técnico](docs/README.md) |
