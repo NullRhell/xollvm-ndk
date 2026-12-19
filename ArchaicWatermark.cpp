@@ -8,7 +8,7 @@
 #include "llvm/IR/GlobalVariable.h"
 #include "llvm/IR/IRBuilder.h"
 #include "llvm/IR/Module.h"
-#include "llvm/IR/ModuleUtils.h"
+#include "llvm/Transforms/Utils/ModuleUtils.h"
 #include "llvm/Support/ErrorHandling.h"
 
 using namespace llvm;
