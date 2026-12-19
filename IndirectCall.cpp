@@ -6,8 +6,11 @@
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/Statistic.h"
 #include "llvm/IR/Constants.h"
+#include "llvm/IR/Function.h"
+#include "llvm/IR/GlobalVariable.h"
 #include "llvm/IR/IRBuilder.h"
 #include "llvm/IR/Instructions.h"
+#include "llvm/IR/Module.h"
 #include "llvm/Support/raw_ostream.h"
 #include "llvm/Transforms/Obfuscator/EncryptedPtrTable.h"
 #include "llvm/Transforms/Obfuscator/FunctionObfContextAnalysis.h"
@@ -120,7 +123,6 @@ static Function *buildRuntimeResolver(Function &Owner,
         M, CacheTy, /*isConstant=*/false, GlobalValue::PrivateLinkage,
         ConstantAggregateZero::get(CacheTy), CacheName);
     Cache->setAlignment(M.getDataLayout().getPointerABIAlignment(0));
-    Cache->setExternallyInitialized(true);
 
     BasicBlock *CacheLookup =
         BasicBlock::Create(C, "cache.lookup", Resolver);
