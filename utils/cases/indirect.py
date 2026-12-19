@@ -33,7 +33,8 @@ def register(reg: Registry, **_opts) -> None:
             src_override=branches(ann_br), gates=["seed_determinism"],
             category="pass")
 
-    ann_call = ann_specs([pass_spec("icall", {"prob": 100})])
+    # Public callhiding alias must resolve to the same encrypted indirect-call pass.
+    ann_call = ann_specs([pass_spec("callhiding", {"prob": 100})])
     reg.add(name="rt_icall_ir", passes=["icall"], ann_override=ann_call,
             src_override=calls(ann_call), gates=["icall_transformed"],
             category="pass")
