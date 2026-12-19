@@ -61,6 +61,33 @@ def register(reg: Registry, **_opts) -> None:
     reg.add(name="rt_icall_eh", passes=["icall"],
             ann_override=ann_call, category="cpp", expect_no_skips=False)
 
+
+    # Explicit policy coverage: external declarations remain direct.
+    ann_fw_external_skip = ann_specs([pass_spec("fw", {
+        "prob": 100, "depth": 2, "external": "skip"
+    })])
+    reg.add(name="rt_fw_external_skip", passes=["fw"],
+            ann_override=ann_fw_external_skip,
+            src_override=calls(ann_fw_external_skip),
+            gates=["fw_external_skip"], category="pass")
+
+    ann_call_external_skip = ann_specs([pass_spec("icall", {
+        "prob": 100, "external": "skip"
+    })])
+    reg.add(name="rt_icall_external_skip", passes=["icall"],
+            ann_override=ann_call_external_skip,
+            src_override=calls(ann_call_external_skip),
+            gates=["icall_external_skip"], category="pass")
+
+    # Keep explicit coverage for the legacy encrypted-pointer-table backend.
+    ann_call_table = ann_specs([pass_spec("icall", {
+        "prob": 100, "mode": "table"
+    })])
+    reg.add(name="rt_icall_table_legacy", passes=["icall"],
+            ann_override=ann_call_table,
+            src_override=calls(ann_call_table),
+            gates=["icall_transformed"], category="pass")
+
     ann_gv = ann_specs([pass_spec("indgv", {"prob": 100})])
     reg.add(name="rt_indgv_ir", passes=["indgv"], ann_override=ann_gv,
             src_override=globs(ann_gv), gates=["indgv_transformed"],
