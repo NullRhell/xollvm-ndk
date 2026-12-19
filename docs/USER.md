@@ -335,6 +335,21 @@ Both override modes still run conflict checks.
 |---|---:|---|
 | `-obf-shield-auto` | off | Auto-enable `shield` with default knobs for any function that has any obfuscation pass annotated but no explicit `shield(...)` token. Explicit `shield(...)` annotations are always honored regardless of this flag. |
 
+### Binary Watermarking
+
+A marca de procedência é configurada por linha de comando e aplicada ao módulo durante `-passes=obfuscation` ou pelo hook `-enable-obfuscation` do Clang:
+
+```bash
+clang-21 -O2 source.c \\
+  -mllvm -enable-obfuscation \\
+  -mllvm -obf-watermark=MinhaEmpresa-App-2026 \\
+  -o app
+```
+
+O valor aceita até 128 bytes ASCII imprimíveis. A marca é armazenada como dado constante em uma seção dedicada (`.rodata.obfwm` em ELF, `.rdata$obfwm` em COFF e `__DATA,__obfwm` em Mach-O) e adicionada a `llvm.compiler.used` para impedir sua remoção pelo DCE do LLVM. A opção vazia desativa a funcionalidade.
+
+A marca é identificável por inspeção do binário e pode ser removida por ferramentas de pós-linkagem/strip agressivas. Não é assinatura digital, não autentica o fornecedor e não deve conter segredos. Consulte [Binary Watermarking](BINARY_WATERMARK.md).
+
 ### Reports
 
 | Option | Default | Meaning |
