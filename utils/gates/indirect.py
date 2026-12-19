@@ -1,8 +1,8 @@
 """IR gates for indbr, icall, and indgv.
 
-The passes are PIC-safe only when the address table is a zeroinitializer
-(no static pointer relocations). blockaddress / function / global addresses
-are materialized in the runtime initializer, not in the table's initializer.
+`indbr` and `indgv` use zero-initialized address tables. `icall` supports both
+its runtime-resolver mode and the legacy encrypted-table mode. Runtime resolver
+cache slots are zero-initialized and populated with atomic operations.
 """
 
 from __future__ import annotations
@@ -59,15 +59,53 @@ def icall_transformed(obf_ir: str) -> Optional[str]:
     # vararg must stay a direct call.
     if not re.search(r"call\b[^\n]*@printf\b", body):
         return "vararg @printf was rewritten or dropped; icall should have left it direct"
+
+    has_resolver = "__obf_icall_resolver_" in obf_ir
+    if has_resolver:
+        if not re.search(r"call\b[^\n]*@__obf_icall_resolver_", body):
+            return "obf_target does not call its generated runtime resolver"
+        if not re.search(r"switch i32", obf_ir):
+            return "runtime resolver has no ID dispatch switch"
+        if "@callee_a" not in obf_ir and "@atoi" not in obf_ir:
+            return "runtime resolver does not reference the original callees"
+        return None
+
+    # Legacy mode remains available and keeps its relocation-free table.
     line = _global_line(obf_ir, ".obf.icall.")
     if line is None:
-        return "missing .obf.icall.* function-pointer table"
+        return "missing icall resolver or legacy function-pointer table"
     if "zeroinitializer" not in line:
         return f"icall table is not a zeroinitializer: {line.strip()}"
     if "@callee_a" not in obf_ir and "@atoi" not in obf_ir:
         return "icall initializer does not reference the original callees"
     return None
 
+
+@register("icall_resolver_cached", needs="ir")
+def icall_resolver_cached(obf_ir: str) -> Optional[str]:
+    if "__obf_icall_resolver_" not in obf_ir:
+        return "generated runtime resolver is missing"
+    if ".cache" not in obf_ir:
+        return "runtime resolver cache global is missing"
+    if not re.search(r"load atomic ptr,[^\n]*acquire", obf_ir):
+        return "resolver cache does not use an atomic acquire load"
+    if not re.search(r"store atomic ptr[^\n]*release", obf_ir):
+        return "resolver cache does not use an atomic release store"
+    body = _body(obf_ir)
+    if not re.search(r"call\b[^\n]*@__obf_icall_resolver_", body):
+        return "obf_target does not call the runtime resolver"
+    return None
+
+
+@register("icall_resolver_uncached", needs="ir")
+def icall_resolver_uncached(obf_ir: str) -> Optional[str]:
+    if "__obf_icall_resolver_" not in obf_ir:
+        return "generated runtime resolver is missing"
+    if ".cache" in obf_ir:
+        return "cache=0 unexpectedly emitted a resolver cache"
+    if not re.search(r"switch i32", obf_ir):
+        return "runtime resolver has no ID dispatch switch"
+    return None
 
 @register("indgv_transformed", needs="ir")
 def indgv_transformed(obf_ir: str) -> Optional[str]:
