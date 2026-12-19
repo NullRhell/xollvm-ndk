@@ -160,7 +160,7 @@ def main() -> int:
                         default="balanced")
     parser.add_argument("--metrics", type=Path, help="JSONL produzido por -passes=obf-metrics")
     parser.add_argument("--profiles", action="store_true", help="Lista os perfis disponíveis")
-    parser.add_argument("--format", choices=("shell", "json"), default="shell")
+    parser.add_argument("--format", choices=("shell", "powershell", "json"), default="shell")
     parser.add_argument("--self-test", action="store_true")
     args = parser.parse_args()
 
@@ -188,6 +188,9 @@ def main() -> int:
             "selected": selected,
             "clang_args": flags,
         }, ensure_ascii=False, indent=2))
+    elif flags and args.format == "powershell":
+        quoted = [("'" + item.replace("'", "''") + "'") for item in flags]
+        print("$ObfProfileArgs = @(" + ", ".join(quoted) + ")")
     elif flags:
         print(shlex.join(flags))
     else:
