@@ -191,3 +191,18 @@ O pass `split` atual divide blocos básicos dentro da mesma função. Não é ou
 - Revisar os nomes e parâmetros de VM contra os parsers de configuração em build/testes LLVM 21.1.8.
 
 Este incremento adiciona a infraestrutura e os perfis; não declara novos algoritmos de transformação concluídos nem considera a Fase 3 finalizada.
+
+
+## Resultado de CI LLVM 21 — confirmação de compilação
+
+O workflow `.github/workflows/validate-harness.yml` foi ampliado com um job que instala LLVM 21.1.8, compila o plugin e executa um smoke test do allow-list exato.
+
+**Execução confirmada:**
+- GitHub Actions run: [#21](https://github.com/YanRhell/xollvm-ndk/actions/runs/50505843614)
+- Commit testado: `ec4e64e4cabfeadd0f5ba64221c71e475759654e`
+- Instalação LLVM 21.1.8: sucesso
+- Compilação do alvo `Obfuscator`: sucesso
+- Smoke test: sucesso — `selected_fn` recebeu `indbr`, `unselected_fn` permaneceu sem transformação via `-obf-default` + `-obf-include`
+- Job de sintaxe Python, catálogo de testes, autoteste do seletor e fixture do `indgv`: sucesso
+
+**Escopo da confirmação:** isso valida a compilação do plugin LLVM 21.1.8 e o comportamento do filtro de nomes exatos. Não equivale a executar toda a suíte runtime/differential, validar todos os passes dos quatro perfis ou testar o NDK/ABIs Android.
