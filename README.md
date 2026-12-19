@@ -23,7 +23,7 @@ O **xOLLVM** estende LLVM/Clang com passes de obfuscação para C/C++. A linha d
 - `bcf`, `flattening`, `split`: transformações de fluxo de controle.
 - `fpart`: extrai loops naturais elegíveis para funções auxiliares.
 - `strenc`: criptografia de strings literais elegíveis.
-- `indbr`, `icall`, `indgv`, `vcall`: indirecionamento de branches, chamadas e globais.
+- `indbr`, `indgv`: indirecionamento de branches e globais. `icall` (alias `callhiding`) e `vcall`: ocultação de chamadas diretas por resolução indireta ou tabela virtual, configurável por função.
 - `vm`: virtualização de funções elegíveis.
 - Binary Watermarking: `-obf-watermark` insere mensagens/ASCII art no código compilado, com referência preservada para IDA/Ghidra; `binary_watermark.py` grava metadados pós-link na seção `.xollvm`.
 
