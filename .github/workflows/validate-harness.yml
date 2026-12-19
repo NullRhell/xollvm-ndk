@@ -83,6 +83,18 @@ jobs:
           print("OK: -obf-include seleciona somente nomes exatos.")
           PY
 
+      - name: Smoke test do Binary Watermarking
+        run: |
+          cat > watermark-smoke.c <<'EOF'
+          int watermark_target(int x) { return x * 7 + 11; }
+          EOF
+          clang-21 -O0 -mllvm -enable-obfuscation \
+            -mllvm -obf-watermark=Archaic-Binary-Watermark-CI \
+            -c watermark-smoke.c -o watermark-smoke.o
+          llvm-readelf-21 -S watermark-smoke.o | grep -F '.rodata.obfwm'
+          strings watermark-smoke.o | grep -F 'Archaic-Binary-Watermark-CI'
+          clang-21 watermark-smoke.o -o watermark-smoke
+          strings watermark-smoke | grep -F 'Archaic-Binary-Watermark-CI'
       - name: Smoke test do Function Partitioning por função
         run: |
           cat > fpart-smoke.c <<'EOF'
