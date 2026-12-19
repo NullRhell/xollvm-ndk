@@ -26,6 +26,7 @@ from gates.strenc import SECRET_A, SECRET_B, SECRET_C, SHORT
 PASSES: List[str] = [
     "mba",
     "substitution",
+    "fw",
     "vcall",
     "indbr",
     "icall",
@@ -50,6 +51,7 @@ PASS_ANN: Dict[str, str] = {
     "mba":          "mba(prob=100,depth=2,maxSites=200)",
     "sdiff":        "sdiff(prob=100,slots=2,maxSites=40)",
     "shield":       "shield(maxSites=200,volatile=1,identity=1,dse=1,cfg=1)",
+    "fw":           "fw(prob=100,depth=1)",
     "vcall":        "vcall(prob=100)",
     "indbr":        "indbr(prob=100)",
     "icall":        "icall(prob=100)",
