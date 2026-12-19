@@ -354,84 +354,84 @@ namespace {
 
 
 			if (!PCtx.Cfg.linearOnly) {
-			// --- Advanced MBA: context-aware selection ---
-			SiteInfo SI = analyzeSite(PCtx, *BO);
+				// --- Advanced MBA: context-aware selection ---
+				SiteInfo SI = analyzeSite(PCtx, *BO);
 
-			// Inflate to 10-20 terms by default.
-			// If operands appear small-range, we bias toward deeper linear inflation and layered ops.
-			unsigned InflateDepthHint = LocalDepth;
-			if (SI.SmallRange)
-				InflateDepthHint = std::min(5u, LocalDepth + 1);
+				// Inflate to 10-20 terms by default.
+				// If operands appear small-range, we bias toward deeper linear inflation and layered ops.
+				unsigned InflateDepthHint = LocalDepth;
+				if (SI.SmallRange)
+					InflateDepthHint = std::min(5u, LocalDepth + 1);
 
-			// Zero-source strategy (V1f):
-			//   Memory (default)      : slot-based inflation only (byte-identical).
-			//   Input  (replace)      : suppress the slot-based inflation entirely and
-			//                           rely on input-derived zeros — the memory zeros
-			//                           fold under intra-block store-forwarding, so an
-			//                           enabled-strong build should not pay for them.
-			//   Mixed  (augment)      : both (the V1 default-on behavior).
-			const bool suppressMem =
-				(PCtx.Cfg.enableInputZero && PCtx.Cfg.inputZeroReplace) ||
-				(PCtx.Cfg.enableSle && PCtx.Cfg.sleReplace);
+				// Zero-source strategy (V1f):
+				//   Memory (default)      : slot-based inflation only (byte-identical).
+				//   Input  (replace)      : suppress the slot-based inflation entirely and
+				//                           rely on input-derived zeros — the memory zeros
+				//                           fold under intra-block store-forwarding, so an
+				//                           enabled-strong build should not pay for them.
+				//   Mixed  (augment)      : both (the V1 default-on behavior).
+				const bool suppressMem =
+					(PCtx.Cfg.enableInputZero && PCtx.Cfg.inputZeroReplace) ||
+					(PCtx.Cfg.enableSle && PCtx.Cfg.sleReplace);
 
-			if (!suppressMem) {
-				NewV = PCtx.MBA.inflateLinear(B, NewV, InflateDepthHint);
+				if (!suppressMem) {
+					NewV = PCtx.MBA.inflateLinear(B, NewV, InflateDepthHint);
 
-				// Nonlinear addends (mul/urem): increase SMT hardness.
-				// Bias: more likely for wide-range values, less for small-range.
-				if (PCtx.Cfg.enableNonLinear) {
-					unsigned W = PCtx.Cfg.nonLinearWeight;
-					if (SI.SmallRange && W > 10) W -= 10;
-					if (!SI.SmallRange && W < 90) W += 10;
-					if (PCtx.NoiseRng.range(100) < W)
-						NewV = PCtx.MBA.addNonLinearZero(B, *BO, NewV);
-					// High-degree and mixed-mode addends (degree 4/5 + bitwise/rotate mixing).
-					if (PCtx.NoiseRng.range(100) < (W / 2 + 10))
-						NewV = PCtx.MBA.addHighDegreeZero(B, *BO, NewV, InflateDepthHint);
-					if (PCtx.NoiseRng.range(100) < (W / 2 + 10))
-						NewV = PCtx.MBA.addMixedModeZero(B, *BO, NewV, InflateDepthHint);
-				}
-			}
-
-			// Input-derived zeros (V1): memory-free runtime-zero addends built from the
-			// site's operands. Independent of the volatile noise slot, so intra-block
-			// store-forwarding (or a value-set analysis) that folds the slot to 0 does
-			// not collapse them. Emit inputZeroCount distinct forms per fired site.
-			if (PCtx.Cfg.enableInputZero) {
-				if (PCtx.NoiseRng.range(100) < PCtx.Cfg.inputZeroWeight) {
-					unsigned N = std::max(1u, PCtx.Cfg.inputZeroCount);
-					for (unsigned t = 0; t < N; ++t) {
-						unsigned K = (unsigned)PCtx.NoiseRng.u32();
-						NewV = PCtx.MBA.addInputDerivedZero(B, *BO, NewV, K);
+					// Nonlinear addends (mul/urem): increase SMT hardness.
+					// Bias: more likely for wide-range values, less for small-range.
+					if (PCtx.Cfg.enableNonLinear) {
+						unsigned W = PCtx.Cfg.nonLinearWeight;
+						if (SI.SmallRange && W > 10) W -= 10;
+						if (!SI.SmallRange && W < 90) W += 10;
+						if (PCtx.NoiseRng.range(100) < W)
+							NewV = PCtx.MBA.addNonLinearZero(B, *BO, NewV);
+						// High-degree and mixed-mode addends (degree 4/5 + bitwise/rotate mixing).
+						if (PCtx.NoiseRng.range(100) < (W / 2 + 10))
+							NewV = PCtx.MBA.addHighDegreeZero(B, *BO, NewV, InflateDepthHint);
+						if (PCtx.NoiseRng.range(100) < (W / 2 + 10))
+							NewV = PCtx.MBA.addMixedModeZero(B, *BO, NewV, InflateDepthHint);
 					}
 				}
-			}
 
-			// SLE pool (V2): diverse nonlinear-lifted runtime zeros from the
-			// swappable pool. Same runtime-zero role as input-derived zeros, but each
-			// form is structurally unique (pattern-DB resistance).
-			if (PCtx.Cfg.enableSle) {
-				if (PCtx.NoiseRng.range(100) < PCtx.Cfg.sleWeight) {
-					unsigned N = std::max(1u, PCtx.Cfg.sleCount);
-					for (unsigned t = 0; t < N; ++t) {
-						unsigned K = (unsigned)PCtx.NoiseRng.u32();
-						NewV = PCtx.MBA.addSleZero(B, *BO, NewV, K);
+				// Input-derived zeros (V1): memory-free runtime-zero addends built from the
+				// site's operands. Independent of the volatile noise slot, so intra-block
+				// store-forwarding (or a value-set analysis) that folds the slot to 0 does
+				// not collapse them. Emit inputZeroCount distinct forms per fired site.
+				if (PCtx.Cfg.enableInputZero) {
+					if (PCtx.NoiseRng.range(100) < PCtx.Cfg.inputZeroWeight) {
+						unsigned N = std::max(1u, PCtx.Cfg.inputZeroCount);
+						for (unsigned t = 0; t < N; ++t) {
+							unsigned K = (unsigned)PCtx.NoiseRng.u32();
+							NewV = PCtx.MBA.addInputDerivedZero(B, *BO, NewV, K);
+						}
 					}
 				}
-			}
 
-			// Layered MBA: rewrite some internal ops close to the anchor site
-			// Expression chaining: re-inflate after nonlinear injection to break linear patterns.
-			if (PCtx.Cfg.enableLayered) {
-				if (auto* NI = dyn_cast<Instruction>(NewV))
-					PCtx.MBA.applyLayeredWindow(NI, /*Skip=*/BO, /*DepthHint=*/LocalDepth, PCtx.RecRng);
+				// SLE pool (V2): diverse nonlinear-lifted runtime zeros from the
+				// swappable pool. Same runtime-zero role as input-derived zeros, but each
+				// form is structurally unique (pattern-DB resistance).
+				if (PCtx.Cfg.enableSle) {
+					if (PCtx.NoiseRng.range(100) < PCtx.Cfg.sleWeight) {
+						unsigned N = std::max(1u, PCtx.Cfg.sleCount);
+						for (unsigned t = 0; t < N; ++t) {
+							unsigned K = (unsigned)PCtx.NoiseRng.u32();
+							NewV = PCtx.MBA.addSleZero(B, *BO, NewV, K);
+						}
+					}
+				}
 
-			}
+				// Layered MBA: rewrite some internal ops close to the anchor site
+				// Expression chaining: re-inflate after nonlinear injection to break linear patterns.
+				if (PCtx.Cfg.enableLayered) {
+					if (auto* NI = dyn_cast<Instruction>(NewV))
+						PCtx.MBA.applyLayeredWindow(NI, /*Skip=*/BO, /*DepthHint=*/LocalDepth, PCtx.RecRng);
+
+				}
 
 
-			AllocaInst* NSlot = PCtx.MBA.getOrCreateNoiseSlot(B);
-			NewV = llvm::obf::xorWithRuntimeZero(B, NewV, NSlot, PCtx.NoiseRng,
-				"mba.noise", /*Prob=*/15);
+				AllocaInst* NSlot = PCtx.MBA.getOrCreateNoiseSlot(B);
+				NewV = llvm::obf::xorWithRuntimeZero(B, NewV, NSlot, PCtx.NoiseRng,
+					"mba.noise", /*Prob=*/15);
 			}
 
 			BO->replaceAllUsesWith(NewV);
