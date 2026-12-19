@@ -1,12 +1,12 @@
 # Passes indiretos: `indbr`, `icall` e `indgv`
 
-O recurso **Call Hiding** é disponibilizado pelo passe `icall` e pelos aliases `callhiding`, `call-hiding` e `callhide`. Ele substitui chamadas diretas elegíveis por chamadas indiretas resolvidas por uma tabela de ponteiros criptografados. A transformação é configurada individualmente em cada função, por meio da anotação `obf:`.
+O recurso **Indirect Call** é disponibilizado pelo passe `icall` e pelos aliases `callhiding`, `call-hiding` e `callhide`. Por padrão, ele usa um resolver runtime privado por função, com despacho por ID e cache atômico opcional. `mode=table` mantém a implementação legada de tabela de ponteiros codificados. A configuração é independente por função, por meio da anotação `obf:`.
 
-Os três passes ocultam referências diretas usando uma tabela de ponteiros criptografados. Eles compartilham a implementação `EncryptedPtrTable` e as opções de anotação `prob`, `maxSites`, `level` e `scope`.
+`indbr` e `indgv` continuam usando tabelas de endereços. Os três passes têm escopos próprios; não compartilham necessariamente a mesma implementação nem os mesmos parâmetros.
 
 ## Compatibilidade com PIC e Android
 
-A tabela armazenada no binário é uma variável global privada do tipo `[N x i64]`, inicializada com `zeroinitializer` e alocada em BSS. Os endereços reais são materializados durante a execução, dentro de uma função inicializadora, em vez de ficarem gravados como relocations na inicialização estática da tabela.
+A tabela usada por `mode=table` é uma variável global privada do tipo `[N x i64]`, inicializada com `zeroinitializer` e preenchida por uma função inicializadora. O modo padrão `mode=resolver` não usa essa tabela: cria um resolver privado por função com um `switch` sobre IDs compactos.
 
 A codificação de cada entrada segue o formato:
 
@@ -28,6 +28,20 @@ O caminho de inicialização usa compare-exchange e operações atômicas acquir
 
 O endereço relativo é calculado em tempo de execução, permitindo que a tabela acompanhe o endereço efetivo do módulo após ASLR. A compatibilidade final com cada ABI deve ser confirmada por build e inspeção do ELF gerado.
 
+## Runtime resolver do `icall`
+
+O modo padrão é `mode=resolver`. Para cada função anotada, o pass cria:
+
+- um resolver privado que recebe um ID e retorna o endereço do destino;
+- um mapa de IDs local à função;
+- por padrão, um cache privado por destino, inicializado em zero e acessado com load `acquire` e store `release`.
+
+Em cache hit, o resolver retorna o ponteiro armazenado. Em cache miss, o `switch` seleciona o destino e publica o ponteiro. Misses concorrentes para o mesmo ID podem publicar o mesmo endereço imutável usando operações atômicas. `cache=0` desativa o cache e executa o `switch` em todas as chamadas.
+
+O resolver não mascara símbolos importados: as referências aos destinos continuam presentes no código gerado. Por compatibilidade com Android e para manter o grafo de dependências auditável, chamadas a declarações externas são ignoradas por padrão (`external=skip`). `external=include` apenas as encaminha pelo resolver; não remove o símbolo importado nem substitui a resolução do linker por `dlopen`/`dlsym`.
+
+`mode=resolver` exige `scope=function`. Para uma tabela compartilhada por módulo, selecione explicitamente `mode=table,scope=module`.
+
 ## O que cada pass transforma
 
 | Pass | Transforma | Mantém sem alteração |
@@ -43,7 +57,7 @@ O `indgv` mantém acessos atômicos e voláteis nas instruções originais: o pa
 ## Ordem do pipeline
 
 - `indbr`: depois de `bcf`, `split` e `flattening`; antes de `adec`. É incompatível com `vm`.
-- `icall`: depois de `flattening` e `vm`, antes de `vcall`.
+- `icall`: depois de `flattening` e `vm`, antes de `vcall`. O modo `resolver` é privado por função; `mode=table` pode usar `scope=module`.
 - `indgv`: depois dos passes de CFG e antes de `vm`.
 
 ## Parâmetros
@@ -51,7 +65,10 @@ O `indgv` mantém acessos atômicos e voláteis nas instruções originais: o pa
 - `prob`: probabilidade de selecionar cada candidato.
 - `maxSites`: limite de candidatos transformados.
 - `level`: nível de intensidade aceito pelo pass.
-- `scope=function|module`: escolhe tabela por função ou tabela compartilhada pelo módulo.
+- `scope=function|module`: no modo `table`, escolhe tabela por função ou tabela compartilhada pelo módulo.
+- `mode=resolver|table`: resolver runtime por função (padrão) ou tabela criptografada legada.
+- `cache=0|1`: habilita/desabilita o cache atômico do resolver (padrão `1`).
+- `external=skip|include`: chamadas a declarações externas permanecem diretas por padrão.
 
 Exemplo:
 
