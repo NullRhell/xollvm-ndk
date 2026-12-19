@@ -4,6 +4,7 @@
 #include "llvm/ADT/SmallPtrSet.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/IR/BasicBlock.h"
+#include "llvm/IR/CFG.h"
 #include "llvm/IR/Function.h"
 #include "llvm/IR/Instructions.h"
 #include "llvm/IR/IntrinsicInst.h"
@@ -201,9 +202,11 @@ PreservedAnalyses BasicBlockDuplicationPass::run(
     SmallPtrSet<BasicBlock *, 8> SeenPreds;
     for (BasicBlock *Pred : predecessors(BB)) {
       unsigned SuccIndex = 0;
-      if (Pred != BB && SeenPreds.insert(Pred).second &&
-          hasSingleEdgeTo(*Pred, *BB, SuccIndex))
+      if (Pred != BB && !SeenPreds.contains(Pred) &&
+          hasSingleEdgeTo(*Pred, *BB, SuccIndex)) {
+        SeenPreds.insert(Pred);
         Preds.push_back(Pred);
+      }
     }
     if (Preds.size() < 2)
       continue;
@@ -215,33 +218,30 @@ PreservedAnalyses BasicBlockDuplicationPass::run(
     if (!hasSingleEdgeTo(*ChosenPred, *BB, ChosenSuccIndex))
       continue;
 
+    // Validate all outgoing PHI edges before mutating the function. This
+    // keeps failure atomic: no partially-added incoming values are possible.
+    bool PhiInputsValid = true;
+    for (BasicBlock *Succ : Successors)
+      for (PHINode &PN : Succ->phis())
+        if (PN.getBasicBlockIndex(BB) < 0)
+          PhiInputsValid = false;
+    if (!PhiInputsValid)
+      continue;
+
     ValueToValueMapTy VMap;
-    BasicBlock *Clone =
-        CloneBasicBlock(BB, VMap, ".bbdup", &F);
+    BasicBlock *Clone = CloneBasicBlock(BB, VMap, ".bbdup", &F);
     for (Instruction &I : *Clone)
       RemapInstruction(&I, VMap, RF_IgnoreMissingLocals);
 
     // Each successor PHI gets the value produced by the cloned block.
-    bool PhiUpdateOK = true;
     for (BasicBlock *Succ : Successors) {
       for (PHINode &PN : Succ->phis()) {
         int Idx = PN.getBasicBlockIndex(BB);
-        if (Idx < 0) {
-          PhiUpdateOK = false;
-          break;
-        }
         Value *Incoming = PN.getIncomingValue(Idx);
         if (Value *Mapped = VMap.lookup(Incoming))
           Incoming = Mapped;
         PN.addIncoming(Incoming, Clone);
       }
-      if (!PhiUpdateOK)
-        break;
-    }
-
-    if (!PhiUpdateOK) {
-      Clone->eraseFromParent();
-      continue;
     }
 
     auto *PredBranch = cast<BranchInst>(ChosenPred->getTerminator());
