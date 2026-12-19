@@ -26,7 +26,7 @@ Consulte [`docs/CALLS.md`](docs/CALLS.md) para a arquitetura dos passes de chama
 
 ## Recursos principais
 
-- `constenc`, `substitution`, `mba` e `shuffle`: proteção de constantes/operações e reordenação local de instruções independentes.
+- `constenc`, `substitution`, `mba` e `shuffle`: proteção de constantes/operações e reordenação local de instruções independentes. O `mba` inclui `strategy=linear` para identidades lineares em AND/OR/XOR sem ruído runtime.
 - `structaccess`: reescreve GEPs diretos de campos de structs como offsets de bytes, sem alterar layout.
 - `aliasaccess`: roteia acessos diretos a allocas locais elegíveis por slots de ponteiro.
 - `bcf`, `flattening`, `split`: transformações de fluxo de controle.
