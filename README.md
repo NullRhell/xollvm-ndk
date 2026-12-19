@@ -161,7 +161,7 @@ São **16 passes**. Os parâmetros entre parênteses são opcionais.
 | `icall` 🆕 | Indirect call | Troca chamadas diretas por chamadas indiretas via resolver runtime por função, com cache atômico por destino. `mode=table` mantém a tabela criptografada legada. |
 | `indgv` 🆕 | Indirect global | Troca usos diretos de variáveis globais por cargas de uma tabela criptografada de endereços. Seguro com `-fPIC`. |
 
-`indbr` e `indgv` aceitam `prob`, `maxSites`, `level` (0–3) e `scope=function|module`. `icall` também aceita `mode=resolver|table` e `cache=0|1`; no modo resolver, `scope=function` é obrigatório. Detalhes em [`docs/INDIRECT.md`](docs/INDIRECT.md).
+`indbr` e `indgv` aceitam `prob`, `maxSites`, `level` (0–3) e `scope=function|module`. `icall` também aceita `mode=resolver|table`, `cache=0|1` e `external=include|skip`; no modo resolver, cada função recebe resolver/cache próprios e `scope=function` é obrigatório. `icall` não oculta nomes de APIs importadas. Detalhes em [`docs/INDIRECT.md`](docs/INDIRECT.md).
 
 ### Parâmetros do `strenc`
 
