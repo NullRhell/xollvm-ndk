@@ -1,7 +1,7 @@
 #include "llvm/Transforms/Obfuscator/ArchaicWatermark.h"
 #include "llvm/Transforms/Obfuscator/ObfuscationOptions.h"
 
-#include "llvm/ADT/Triple.h"
+#include "llvm/TargetParser/Triple.h"
 #include "llvm/ADT/StringRef.h"
 #include "llvm/IR/Constants.h"
 #include "llvm/IR/Function.h"
