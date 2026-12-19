@@ -634,7 +634,7 @@ namespace llvm {
 					errs() << "[obf] report: " << toString(std::move(E)) << "\n";
 			}
 
-			return PA;
+			return WatermarkChanged ? PreservedAnalyses::none() : PA;
 		}
 
 		static bool isRequired() { return true; }
