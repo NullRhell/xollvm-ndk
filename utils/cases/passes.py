@@ -12,8 +12,8 @@ from ._common import (
 
 # `vm` conflicts with `flattening` and with `indbr` (enforceConflicts fatal).
 # Keep the experimental local passes out of broad strict combos: shuffle,
-# structaccess, and aliasaccess have dedicated fixtures so a missing eligible
-# site in an unrelated function does not become a false strict-skip failure. Dedicated
+# structaccess, aliasaccess, and bbdup have dedicated fixtures so a missing
+# eligible site in an unrelated function does not become a false strict-skip failure.
 # vm tests live in cases/vm.py; indirect IR checks live in cases/indirect.py.
 _COMBO_PASSES         = [p for p in PASSES if p not in ("vm", "shuffle", "structaccess", "aliasaccess", "bbdup")]
 _COMBO_PASSES_W_ADEC  = [p for p in ALL_PASSES_WITH_ADEC if p not in ("vm", "shuffle", "structaccess", "aliasaccess")]
