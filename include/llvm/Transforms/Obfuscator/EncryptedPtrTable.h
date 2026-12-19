@@ -6,16 +6,18 @@
 // The on-disk table is a private zeroinitializer [N x i64] global (BSS, no
 // dynamic relocations, so Android ELF64 / -fPIC shared objects do not pick up
 // text relocations or RELA relocs against raw addresses). A private
-// noinline+optnone initializer, called at function entry, materializes each
-// pointer with ptrtoint (PC-relative ADRP+ADD for local symbols, GOT for
-// external ones) and stores:
+// noinline+optnone initializer materializes each pointer with ptrtoint and
+// stores:
 //
 //   enc = (ptrtoint(target) - ptrtoint(table)) xor Key
 //
-// Use sites volatile-load, xor the key back, add the table base, and
-// inttoptr. The offset is computed at runtime, so it stays valid under ASLR
-// for both local and external symbols. Volatile ops plus optnone stop LLVM
-// from folding the indirect branch/call/load back into a direct reference.
+// Initialization is guarded by an i8 state machine:
+//   0 = uninitialized, 1 = initializing, 2 = initialized.
+// One thread claims state 0 with cmpxchg, fills the table, then publishes
+// state 2 with release ordering. Other threads wait using acquire loads.
+// The acquire/release pair makes the completed table visible to all callers.
+//
+// Use sites volatile-load, xor the key back, add the table base, and inttoptr.
 // ============================================================================
 
 #include "llvm/ADT/ArrayRef.h"
@@ -29,17 +31,21 @@ namespace llvm::obf {
 	class EncryptedPtrTable {
 	public:
 		GlobalVariable* Table = nullptr;
+		GlobalVariable* Guard = nullptr;
 		Function* InitFn = nullptr;
+		Instruction* PublishInst = nullptr;
 		uint64_t Key = 0;
 		unsigned Base = 0;
 		unsigned Count = 0;
 
-		bool empty() const { return Count == 0 || !Table || !InitFn; }
+		bool empty() const {
+			return Count == 0 || !Table || !Guard || !InitFn || !PublishInst;
+		}
 
 		/// Decrypt slot Base+LocalIndex. Inserted at B's point.
 		Value* decrypt(IRBuilder<>& B, unsigned LocalIndex, StringRef Tag) const;
 
-		/// Call InitFn at function entry, after allocas. Idempotent.
+		/// Call the synchronized initializer at function entry.
 		void arm(Function& F) const;
 
 		/// Private per-function table sized exactly to Pointers.
