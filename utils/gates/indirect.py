@@ -81,6 +81,22 @@ def icall_transformed(obf_ir: str) -> Optional[str]:
     return None
 
 
+@register("icall_external_skip", needs="ir")
+def icall_external_skip(obf_ir: str) -> Optional[str]:
+    body = _body(obf_ir)
+    if not body:
+        return "obf_target body missing"
+    if re.search(r"call\b[^\n]*@callee_a\b", body):
+        return "internal @callee_a call was not transformed"
+    if re.search(r"call\b[^\n]*@callee_b\b", body):
+        return "internal @callee_b call was not transformed"
+    if not re.search(r"call\b[^\n]*@atoi\b", body):
+        return "external @atoi call should remain direct with external=skip"
+    if not re.search(r"call\b[^\n]*@__obf_icall_resolver_", body):
+        return "internal calls do not use the per-function runtime resolver"
+    return None
+
+
 @register("icall_resolver_cached", needs="ir")
 def icall_resolver_cached(obf_ir: str) -> Optional[str]:
     if "__obf_icall_resolver_" not in obf_ir:
