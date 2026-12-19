@@ -9,6 +9,7 @@ Este índice organiza os guias por tarefa. Identificadores de passes, flags e AP
 - [Compilação](BUILD.md) — toolchains Windows x64, Linux x86_64/ARM64, macOS ARM64, NDK r30 e Termux.
 - [Perfis](PERFIS.md) — níveis de proteção e seleção inteligente.
 - [Function Partitioning](FUNCTION_PARTITIONING.md) — extração individual de loops.
+- [Shuffle Operations](SHUFFLE_OPERATIONS.md) — reordenação local e segura de operações independentes.
 - [Binary Watermarking](BINARY_WATERMARKING.md) — inserir e verificar marca no binário final.
 
 ## Referência dos mecanismos
