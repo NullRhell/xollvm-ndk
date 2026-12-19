@@ -71,6 +71,18 @@ def register(reg: Registry, **_opts) -> None:
             expect_enabled=["indbr"],
             category="pass")
 
+
+    # Exact allow-list: only obf_target receives the global default. This is
+    # the interface consumed by the metrics-based profile selector.
+    reg.add(name="obf_default_include_exact", passes=[],
+            ann_override="obf: ",
+            extra_opts=["-obf-default=indbr(prob=100)",
+                        "-obf-include=obf_target"],
+            src_override=_unit("obf: "),
+            gates=["obf_default_include"],
+            expect_enabled=["indbr"],
+            category="pass")
+
     # strenc is module-level and must run from -obf-default even though the
     # source annotation is empty. indbr/icall/indgv run on the same function.
     _INDIRECT = "strenc(minlen=4),indbr(prob=100),icall(prob=100),indgv(prob=100)"
