@@ -25,6 +25,6 @@ uint32_t obf_target_secondary(uint32_t x) {{
 
 int main(int argc, char **argv) {{
     uint32_t x = argc > 1 ? (uint32_t)strtoul(argv[1], 0, 0) : 123u;
-    printf("%u %u\\n", obf_target(x), obf_target_secondary(x + 1u));
+    printf("%u %u\n", obf_target(x), obf_target_secondary(x + 1u));
     return 0;
 }}
