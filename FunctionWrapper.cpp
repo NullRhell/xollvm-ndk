@@ -12,6 +12,7 @@
 #include "llvm/Transforms/Obfuscator/Utils.h"
 
 #include <cctype>
+#include <exception>
 #include <string>
 
 using namespace llvm;
@@ -40,7 +41,9 @@ static bool isEligibleWrapperSite(CallBase* CB) {
 	    Callee->getName().starts_with("__vm_"))
 		return false;
 	if (llvm::obf::isObfGenerated(*Callee) ||
-	    Callee->hasFnAttribute(Attribute::Naked))
+	    Callee->hasFnAttribute(Attribute::Naked) ||
+	    Callee->hasFnAttribute(Attribute::ReturnsTwice) ||
+	    CB->hasFnAttr(Attribute::ReturnsTwice))
 		return false;
 
 	// Do not forward ABI modes whose stack-frame ownership is tied to the
