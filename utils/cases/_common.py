@@ -27,6 +27,7 @@ PASSES: List[str] = [
     "mba",
     "substitution",
     "shuffle",
+    "structaccess",
     "fw",
     "vcall",
     "indbr",
@@ -50,6 +51,7 @@ PASS_ANN: Dict[str, str] = {
     "split":        "split(num=3)",
     "substitution": "substitution(loop=1)",
     "shuffle":      "shuffle(prob=100,maxSites=64)",
+    "structaccess": "structaccess(prob=100,maxSites=64)",
     "mba":          "mba(prob=100,depth=2,maxSites=200)",
     "sdiff":        "sdiff(prob=100,slots=2,maxSites=40)",
     "shield":       "shield(maxSites=200,volatile=1,identity=1,dse=1,cfg=1)",
@@ -105,6 +107,7 @@ EXTRA_ANN: Dict[str, str] = {
         "mba(prob=80,depth=2,maxSites=150), "
         "substitution(loop=1), "
         "shuffle(prob=100,maxSites=64), "
+        "structaccess(prob=100,maxSites=64), "
         "vcall(prob=50), "
         "split(num=2), "
         "bcf(prob=60,loop=1), "
