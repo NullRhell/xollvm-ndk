@@ -54,6 +54,21 @@ def register(reg: Registry, **_opts) -> None:
         category="pass",
     )
 
+    # AliasAccess routes a non-escaping scalar alloca through a local
+    # pointer slot. The fixture is compiled at -O0 by the shared runner.
+    _aliasaccess_ann = ann_specs([
+        pass_spec("aliasaccess", {"prob": 100, "maxSites": 16})
+    ])
+    reg.add(
+        name="rt_aliasaccess_local_scalar",
+        passes=["aliasaccess"],
+        ann_override=_aliasaccess_ann,
+        src_override=programs.render(
+            "aliasaccess.local_scalar", annotation=_aliasaccess_ann),
+        gates=["aliasaccess"],
+        category="pass",
+    )
+
     # ── Combos ────────────────────────────────────────────────────────
     # Combo pipelines stack MBA + Substitution + flattening + bcf etc.,
     # each of which can multiply IR independently. The default 50x IR
