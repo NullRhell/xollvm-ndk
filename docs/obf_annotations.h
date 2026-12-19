@@ -228,6 +228,19 @@
  *--------------------------------------------------------------------------*/
 
 /*----------------------------------------------------------------------------
+ * fw                             alias: functionwrapper   Function Wrapper
+ *   Wraps each selected direct call/invoke in a chain of private forwarding
+ *   functions. Runs after CFG shaping and before icall/vcall.
+ *
+ *   prob       [0-100]   (30)  % of eligible call sites
+ *   depth|times [1-8]     (2)  number of wrapper layers per call site
+ *   maxSites   [0-100000] (0)  cap per function (0 = no cap)
+ *   external   include|skip    include or leave direct external declarations
+ *
+ *   e.g.  OBF("fw(prob=100,depth=3)")
+ *----------------------------------------------------------------------------*/
+
+/*----------------------------------------------------------------------------
  * icall                          alias: indirectcall       Indirect call
  *   direct call/invoke -> indirect call through an encrypted pointer table.
  *   Skips intrinsics, musttail, vararg, inline asm, and obfuscator helpers.
