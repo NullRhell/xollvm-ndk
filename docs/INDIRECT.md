@@ -39,6 +39,16 @@ valid under ASLR for both local and external symbols.
 `scope=module` uses one 4096-slot table per pass. Past that, the function gets
 its own table. The module key is a private constant `i64`, not a pointer.
 
+Example resolver configuration:
+
+```c
+__attribute__((annotate("obf: icall(mode=resolver,cache=1,prob=100)")))
+uint32_t dispatch(uint32_t x);
+```
+
+Use `cache=0` to force the resolver to execute its target switch on every
+call, or `mode=table,scope=module` to select the legacy module-wide table.
+
 ## What each pass rewrites
 
 | Pass | Rewrites | Leaves alone |
