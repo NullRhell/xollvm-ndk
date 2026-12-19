@@ -38,7 +38,7 @@ O modo padrão é `mode=resolver`. Para cada função anotada, o pass cria:
 
 Em cache hit, o resolver retorna o ponteiro armazenado. Em cache miss, o `switch` seleciona o destino e publica o ponteiro. Misses concorrentes para o mesmo ID podem publicar o mesmo endereço imutável usando operações atômicas. `cache=0` desativa o cache e executa o `switch` em todas as chamadas.
 
-O resolver não mascara símbolos importados: as referências aos destinos continuam presentes no código gerado. Por compatibilidade com Android e para manter o grafo de dependências auditável, chamadas a declarações externas são ignoradas por padrão (`external=skip`). `external=include` apenas as encaminha pelo resolver; não remove o símbolo importado nem substitui a resolução do linker por `dlopen`/`dlsym`.
+O resolver não mascara símbolos importados: as referências aos destinos continuam presentes no código gerado. Por compatibilidade com Android e para manter o grafo de dependências auditável, chamadas a declarações externas são ignoradas por padrão (`external=skip`). `external=include` apenas as encaminha pelo modo de indireção selecionado; não remove o símbolo importado nem substitui a resolução do linker por `dlopen`/`dlsym`.
 
 `mode=resolver` exige `scope=function`. Para uma tabela compartilhada por módulo, selecione explicitamente `mode=table,scope=module`.
 
