@@ -653,9 +653,10 @@ uint32_t decode(uint32_t x, uint32_t y);
 Replaces a direct call or `invoke` whose callee is a known function with an
 indirect call. The default `mode=resolver` generates a private per-function
 runtime resolver: each call site passes a compact callee ID, the resolver
-selects the target, and the call uses the returned function pointer. This avoids
-a mutable table and its repeated initializer stores, but adds resolver-call
-overhead and currently does not cache results. `mode=table` keeps the legacy
+selects the target, and the call uses the returned function pointer. By default,
+`cache=1` enables an atomic per-callee cache (`acquire` load / `release` store),
+so the switch is used only on a cache miss. Cache hits still pay for the resolver
+call and atomic load. `cache=0` disables caching. `mode=table` keeps the legacy
 encrypted pointer-table path, including its PIC-safe runtime pointer materialization.
 
 Skipped, because rewriting them is unsafe or meaningless: intrinsics, inline
@@ -673,6 +674,7 @@ cannot see through an indirect call), and before `vcall`.
 | `maxSites` / `max` / `sites` | 0 | 0–100000 | Cap on converted calls (0 = no cap). |
 | `level` | 0 | 0–3 | Same presets as `indbr`. |
 | `mode` | `resolver` | `resolver` / `table` | Runtime resolver (default), or legacy encrypted pointer table. |
+| `cache` | 1 | 0 / 1, false / true, off / on | Atomic per-callee resolver cache; only used with `mode=resolver`. |
 | `scope` | `function` | `function` / `module` | Resolver mode currently requires `function`; table mode supports both scopes. |
 
 ```c
