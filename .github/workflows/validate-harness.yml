@@ -76,6 +76,7 @@ jobs:
       - name: Smoke test do Function Partitioning por função
         run: |
           cat > fpart-smoke.c <<'EOF'
+          #include <stdio.h>
           __attribute__((noinline)) int partition_target(int n) {
             int value = 0;
             for (int i = 0; i < n; ++i) {
@@ -86,7 +87,7 @@ jobs:
             }
             return value;
           }
-          int main(void) { return partition_target(17) == 0; }
+          int main(void) { printf("%d\n", partition_target(17)); return 0; }
           EOF
           clang-21 -O0 -emit-llvm -S fpart-smoke.c -o fpart-smoke.ll
           opt-21 -load-pass-plugin="$PWD/build/Obfuscator.so" \
@@ -109,6 +110,12 @@ jobs:
               raise SystemExit("a função original não chama a partição extraída")
           print("OK: fpart extraiu um loop para uma função auxiliar individual.")
           PY
+          clang-21 -O0 fpart-smoke.c -o fpart-original
+          clang-21 -O0 fpart-smoke.obf.ll -o fpart-obfuscated
+          ./fpart-original > original.result
+          ./fpart-obfuscated > obfuscated.result
+          diff -u original.result obfuscated.result
+          echo "OK: resultado em runtime idêntico antes/depois de fpart."
   validar-harness:
     runs-on: ubuntu-latest
     steps:
