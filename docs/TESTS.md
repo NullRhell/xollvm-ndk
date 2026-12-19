@@ -3,6 +3,7 @@
 The project ships a **runtime regression suite** to catch:
 
 - IR correctness regressions (miscompiles)
+- Binary watermark section retention in object and linked executable
 - Pass interaction issues
 - Performance pathologies (within the scope of the suite)
 - Report generation regressions
