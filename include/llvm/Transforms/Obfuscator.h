@@ -11,6 +11,7 @@
 #include "llvm/Support/raw_ostream.h"
 
 #include "llvm/Transforms/Obfuscator/AntiOptimizationShield.h"
+#include "llvm/Transforms/Obfuscator/ArchaicWatermark.h"
 #include "llvm/Transforms/Obfuscator/EHUtils.h"
 #include "llvm/Transforms/Obfuscator/FunctionMerging.h"
 #include "llvm/Transforms/Obfuscator/FunctionObfContextAnalysis.h"
@@ -585,13 +586,16 @@ namespace llvm {
 				(void)MAM.getResult<ObfReportAnalysis>(M);
 
 			auto& Cache = MAM.getResult<ObfuscationAnnotationAnalysis>(M);
+			// Watermarking is module-scoped and also works without function annotations.
+			const bool WatermarkChanged = llvm::addArchaicWatermark(M);
 			if (!Cache.hasAnyConfig()) {
 				// If reporting is enabled, still emit an empty report for the module.
 				if (llvm::obf::isReportEnabled()) {
 					if (Error E = llvm::obf::maybeWriteObfReportJson(M, MAM))
 						errs() << "[obf] report: " << toString(std::move(E)) << "\n";
 				}
-				return PreservedAnalyses::all();
+				return WatermarkChanged ? PreservedAnalyses::none()
+				                        : PreservedAnalyses::all();
 			}
 
 			ModulePassManager MPM;
@@ -631,7 +635,7 @@ namespace llvm {
 					errs() << "[obf] report: " << toString(std::move(E)) << "\n";
 			}
 
-			return PA;
+			return WatermarkChanged ? PreservedAnalyses::none() : PA;
 		}
 
 		static bool isRequired() { return true; }
