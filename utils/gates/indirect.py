@@ -45,6 +45,26 @@ def indbr_transformed(obf_ir: str) -> Optional[str]:
     return None
 
 
+@register("fw_per_function_wrapped", needs="ir")
+def fw_per_function_wrapped(obf_ir: str) -> Optional[str]:
+    main_body = _body(obf_ir, "obf_target")
+    secondary_body = _body(obf_ir, "obf_target_secondary")
+    if not main_body or not secondary_body:
+        return "both annotated fixture functions must be present"
+    wrappers = re.findall(r"define\s+private\s+[^@\n]*@(\.fw\.[^(]+)\(", obf_ir)
+    main_wrappers = [name for name in wrappers if name.startswith(".fw.obf_target.")]
+    secondary_wrappers = [name for name in wrappers if name.startswith(".fw.obf_target_secondary.")]
+    if len(main_wrappers) < 2:
+        return f"expected multiple wrappers for obf_target, found {len(main_wrappers)}"
+    if len(secondary_wrappers) < 2:
+        return f"expected separate wrappers for obf_target_secondary, found {len(secondary_wrappers)}"
+    if not re.search(r"call\b[^\n]*@\.fw\.obf_target\.", main_body):
+        return "obf_target does not call its generated wrapper chain"
+    if not re.search(r"call\b[^\n]*@\.fw\.obf_target_secondary\.", secondary_body):
+        return "obf_target_secondary does not call its own generated wrapper chain"
+    return None
+
+
 @register("icall_transformed", needs="ir")
 def icall_transformed(obf_ir: str) -> Optional[str]:
     body = _body(obf_ir)
