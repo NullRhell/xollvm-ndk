@@ -38,6 +38,15 @@ def register(reg: Registry, **_opts) -> None:
             ann_override=ann_fw, src_override=calls(ann_fw),
             gates=["fw_per_function_wrapped"], category="pass")
 
+    ann_fw_icall = ann_specs([
+        pass_spec("fw", {"prob": 100, "depth": 2}),
+        pass_spec("icall", {"prob": 100, "mode": "resolver", "cache": 1}),
+    ])
+    reg.add(name="rt_fw_icall_composed", passes=["fw", "icall"],
+            ann_override=ann_fw_icall, src_override=calls(ann_fw_icall),
+            gates=["fw_icall_composed", "icall_per_function_isolation"],
+            expect_order=["fw", "icall"], category="pass")
+
     ann_call = ann_specs([pass_spec("icall", {"prob": 100})])
     reg.add(name="rt_icall_ir", passes=["icall"], ann_override=ann_call,
             src_override=calls(ann_call),
