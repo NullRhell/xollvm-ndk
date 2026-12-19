@@ -47,7 +47,7 @@ ObfuscationPipeline::getOrderingRules() {
 	// merged super-functions get amplified by everything that follows.
 	rules["fmerge"] = PassOrderingRules{
 		{},  // before: nothing (runs first)
-		{"mba","substitution","shuffle","structaccess","aliasaccess","split","bbdup","sdiff","bcf","vcall","icall","indbr","indgv","flattening","fw","shield","adec","strenc"},
+		{"mba","substitution","shuffle","structaccess","aliasaccess","split","sdiff","bbdup","bcf","vcall","icall","indbr","indgv","flattening","fw","shield","adec","strenc"},
 		{}
 	};
 
@@ -55,7 +55,7 @@ ObfuscationPipeline::getOrderingRules() {
 	// other pass rewrites the arithmetic around them).
 	rules["constenc"] = PassOrderingRules{
 		{},
-		{"mba", "substitution", "shuffle", "structaccess", "aliasaccess", "split", "bbdup", "fw", "vcall", "icall", "indbr", "indgv", "sdiff", "bcf", "flattening", "shield"},
+		{"mba", "substitution", "shuffle", "structaccess", "aliasaccess", "split", "sdiff", "bbdup", "fw", "vcall", "icall", "indbr", "indgv", "sdiff", "bcf", "flattening", "shield"},
 		{}
 	};
 
@@ -102,7 +102,7 @@ ObfuscationPipeline::getOrderingRules() {
 	// before BCF/flattening rewrite the CFG and its predecessor structure.
 	rules["bbdup"] = PassOrderingRules{
 		{"constenc", "mba", "substitution", "shuffle", "structaccess",
-		 "aliasaccess", "split"},
+		 "aliasaccess", "split", "sdiff"},
 		{"bcf", "flattening", "fpart"},
 		{}
 	};
@@ -139,15 +139,15 @@ ObfuscationPipeline::getOrderingRules() {
 	// It runs after local arithmetic/CFG preparation and before passes that
 	// replace the structured CFG with dispatchers or indirect branches.
 	rules["fpart"] = PassOrderingRules{
-		{"mba", "substitution", "split", "sdiff"},
-		{"bbdup", "bcf", "flattening", "vcall", "icall", "indbr", "indgv", "vm", "shield", "adec"},
+		{"mba", "substitution", "split", "sdiff", "bbdup"},
+		{"bcf", "flattening", "vcall", "icall", "indbr", "indgv", "vm", "shield", "adec"},
 		{}
 	};
 
 	// Semantic diffusion should happen before CFG-heavy passes.
 	rules["sdiff"] = PassOrderingRules{
 		{"mba", "substitution", "split"},
-		{"bcf", "flattening"},
+		{"bbdup", "bcf", "flattening"},
 		{}
 	};
 
