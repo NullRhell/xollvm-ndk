@@ -39,8 +39,27 @@ static bool isEligibleWrapperSite(CallBase* CB) {
 	    Callee->getName().starts_with("__strenc") ||
 	    Callee->getName().starts_with("__vm_"))
 		return false;
-	if (llvm::obf::isObfGenerated(*Callee))
+	if (llvm::obf::isObfGenerated(*Callee) ||
+	    Callee->hasFnAttribute(Attribute::Naked))
 		return false;
+
+	// Do not forward ABI modes whose stack-frame ownership is tied to the
+	// original call site. In particular, inalloca/preallocated/swifterror
+	// arguments cannot safely be relayed through an extra wrapper frame.
+	auto HasUnsupportedABIAttr = [](AttributeSet Attrs) {
+		return Attrs.hasAttribute(Attribute::ByVal) ||
+		       Attrs.hasAttribute(Attribute::StructRet) ||
+		       Attrs.hasAttribute(Attribute::InAlloca) ||
+		       Attrs.hasAttribute(Attribute::Preallocated) ||
+		       Attrs.hasAttribute(Attribute::SwiftSelf) ||
+		       Attrs.hasAttribute(Attribute::SwiftAsync) ||
+		       Attrs.hasAttribute(Attribute::SwiftError);
+	};
+	for (unsigned I = 0; I < CB->arg_size(); ++I) {
+		if (HasUnsupportedABIAttr(CB->getAttributes().getParamAttrs(I)) ||
+		    HasUnsupportedABIAttr(Callee->getAttributes().getParamAttrs(I)))
+			return false;
+	}
 	return true;
 }
 
