@@ -92,6 +92,7 @@ set(OBF_SOURCES
   ObfuscationPipeline.cpp
   Substitution.cpp
   ShuffleOperations.cpp
+  StructAccess.cpp
   BogusControlFlow.cpp
   SplitBasicBlock.cpp
   FunctionPartitioning.cpp
