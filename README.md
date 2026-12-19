@@ -18,6 +18,7 @@ Esta versão inclui os passes indiretos **`indbr`**, **`icall`** e **`indgv`** (
 - [Como ativar a ofuscação](#como-ativar-a-ofuscação)
 - [Compilar novas versões pelo GitHub Actions](#compilar-novas-versões-pelo-github-actions)
 - [Verificação da build](#verificação-da-build)
+- [Documentação técnica](docs/README.md)
 - [Licença](#licença)
 
 ---
