@@ -47,7 +47,7 @@ ObfuscationPipeline::getOrderingRules() {
 	// merged super-functions get amplified by everything that follows.
 	rules["fmerge"] = PassOrderingRules{
 		{},  // before: nothing (runs first)
-		{"mba","substitution","shuffle","structaccess","aliasaccess","bbdup","split","sdiff","bcf","vcall","icall","indbr","indgv","flattening","fw","shield","adec","strenc"},
+		{"mba","substitution","shuffle","structaccess","aliasaccess","split","bbdup","sdiff","bcf","vcall","icall","indbr","indgv","flattening","fw","shield","adec","strenc"},
 		{}
 	};
 
@@ -55,7 +55,7 @@ ObfuscationPipeline::getOrderingRules() {
 	// other pass rewrites the arithmetic around them).
 	rules["constenc"] = PassOrderingRules{
 		{},
-		{"mba", "substitution", "shuffle", "structaccess", "aliasaccess", "bbdup", "fw", "vcall", "icall", "indbr", "indgv", "split", "sdiff", "bcf", "flattening", "shield"},
+		{"mba", "substitution", "shuffle", "structaccess", "aliasaccess", "split", "bbdup", "fw", "vcall", "icall", "indbr", "indgv", "sdiff", "bcf", "flattening", "shield"},
 		{}
 	};
 
