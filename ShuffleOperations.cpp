@@ -132,7 +132,7 @@ PreservedAnalyses ShuffleOperationsPass::run(Function &F,
         break;
     }
 
-    if (Cfg.MaxSites != 0 && Swaps >= Cfg.MaxSites)
+    if (Cfg.maxSites != 0 && Swaps >= Cfg.maxSites)
       break;
   }
 
