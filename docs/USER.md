@@ -1099,9 +1099,9 @@ Three ciphers are available via the `cipher` key:
   `vm` pass links when it encrypts bytecode).
 - **`xor`** — legacy XOR keystream. Weakest; kept as a lightweight fallback.
 
-Enabled when at least one annotated function includes `strenc(...)` anywhere in the module.
-Cipher selection is resolved **module-wide**: if any annotated function opts into a stronger
-cipher (or `keysplit`), it is applied to every encrypted string in the module.
+By default, actual printf conversion directives (such as `%s`, `%02x`, and positional `%1$s`) are preserved so format strings remain valid at their call sites. A percent sign in ordinary text, such as `100% complete`, is not enough to classify a string as a format string and the text remains eligible for encryption. Use `encfmt=1` to opt into encrypting format directives too.
+
+Enabled when at least one annotated function includes `strenc(...)` anywhere in the module. Cipher selection and the format-string policy are resolved **module-wide**: if any annotated function opts into a cipher or `encfmt=1`, that setting applies to every eligible string in the module.
 
 | Key | Default | Range | Meaning |
 |---|---:|---:|---|
