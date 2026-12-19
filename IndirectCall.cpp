@@ -118,6 +118,7 @@ namespace {
 				M, CacheTy, /*isConstant=*/false, GlobalValue::PrivateLinkage,
 				ConstantAggregateZero::get(CacheTy), CacheName);
 			Cache->setAlignment(M.getDataLayout().getPointerABIAlignment(0));
+			Cache->setExternallyInitialized(true);
 
 			BasicBlock* CacheLookup = BasicBlock::Create(C, "cache.lookup", Resolver);
 			BasicBlock* CacheHit = BasicBlock::Create(C, "cache.hit", Resolver);
@@ -239,7 +240,7 @@ PreservedAnalyses IndirectCallPass::run(Function& F, FunctionAnalysisManager& AM
 		else {
 			errs() << "[icall] " << F.getName()
 			       << ": invalid cache value '" << CacheValue
-			       << "' (expected 0/1, false/true, or off/on)\\n";
+			       << "' (expected 0/1, false/true, or off/on)\n";
 			return PreservedAnalyses::all();
 		}
 	}
