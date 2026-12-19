@@ -9,11 +9,14 @@ selection keys (`prob`, `maxSites`, `level`, `scope`).
 
 For `icall(mode=resolver)`, a private generated resolver receives a compact
 callee ID and returns the selected function address through a switch. The call
-site invokes that resolver and then calls the returned pointer. This removes
-the mutable pointer-table initialization path and its repeated entry-time
-stores. The resolver is currently per-function, has no cache, and adds one
-resolver call before each transformed call. `scope=module` is not supported in
-resolver mode yet; use `mode=table,scope=module` for the legacy module table.
+site invokes that resolver and then calls the returned pointer. With the
+default `cache=1`, the resolver checks a per-callee cache using an atomic
+acquire load; on a miss it selects the target and publishes it with an atomic
+release store. Concurrent misses are safe because a given ID always maps to
+the same immutable function address. The resolver call and atomic load remain
+on cache hits; `cache=0` disables the cache and uses the switch on every call.
+`scope=module` is not supported in resolver mode yet; use
+`mode=table,scope=module` for the legacy module table.
 
 For `icall(mode=table)`, the on-disk table is a private `[N x i64] zeroinitializer` (BSS). It is marked
 externally initialized so LLVM does not treat those zeros as the runtime
