@@ -19,17 +19,81 @@ namespace llvm::obf {
 			return Key ? Key : 0x9e3779b97f4a7c15ull;
 		}
 
-		static Function* makeInitFunction(Module& M, StringRef Name) {
+		static GlobalVariable* makeGuard(Module& M, StringRef Name) {
 			LLVMContext& C = M.getContext();
+			Type* I8 = Type::getInt8Ty(C);
+			auto* Guard = new GlobalVariable(
+				M, I8, /*isConstant=*/false, GlobalValue::PrivateLinkage,
+				ConstantInt::get(I8, 0), Name);
+			Guard->setAlignment(Align(1));
+			Guard->setUnnamedAddr(GlobalValue::UnnamedAddr::None);
+			Guard->setExternallyInitialized(true);
+			return Guard;
+		}
+
+		static BasicBlock* findInitBlock(Function& Fn) {
+			for (BasicBlock& BB : Fn)
+				if (BB.getName() == "obf.init")
+					return &BB;
+			return nullptr;
+		}
+
+		static Function* makeInitFunction(Module& M, StringRef Name,
+			GlobalVariable* Guard, Instruction*& PublishInst) {
+			LLVMContext& C = M.getContext();
+			Type* I8 = Type::getInt8Ty(C);
 			FunctionType* FT = FunctionType::get(Type::getVoidTy(C), false);
 			Function* Fn = Function::Create(FT, GlobalValue::PrivateLinkage, Name, M);
 			Fn->addFnAttr(Attribute::NoInline);
 			Fn->addFnAttr(Attribute::OptimizeNone);
 			Fn->addFnAttr(Attribute::NoUnwind);
 			markObfGenerated(*Fn);
+
 			BasicBlock* Entry = BasicBlock::Create(C, "entry", Fn);
-			IRBuilder<> B(Entry);
-			B.CreateRetVoid();
+			BasicBlock* Claim = BasicBlock::Create(C, "obf.claim", Fn);
+			BasicBlock* Init = BasicBlock::Create(C, "obf.init", Fn);
+			BasicBlock* Wait = BasicBlock::Create(C, "obf.wait", Fn);
+			BasicBlock* Done = BasicBlock::Create(C, "obf.done", Fn);
+
+			// Fast path: already initialized. Acquire pairs with the release
+			// publication below, making all table stores visible to this caller.
+			IRBuilder<> EB(Entry);
+			LoadInst* InitialState = EB.CreateLoad(I8, Guard, "obf.guard.state");
+			InitialState->setAtomic(AtomicOrdering::Acquire);
+			InitialState->setAlignment(Align(1));
+			Value* IsDone = EB.CreateICmpEQ(
+				InitialState, ConstantInt::get(I8, 2), "obf.guard.ready");
+			EB.CreateCondBr(IsDone, Done, Claim);
+
+			// Exactly one thread changes 0 -> 1 and owns initialization.
+			IRBuilder<> CB(Claim);
+			AtomicCmpXchgInst* CAS = CB.CreateAtomicCmpXchg(
+				Guard, ConstantInt::get(I8, 0), ConstantInt::get(I8, 1),
+				Align(1), AtomicOrdering::AcquireRelease, AtomicOrdering::Acquire);
+			CAS->setWeak(false);
+			Value* Won = CB.CreateExtractValue(CAS, 1, "obf.guard.claimed");
+			CB.CreateCondBr(Won, Init, Wait);
+
+			// Pointer stores are inserted immediately before PublishInst.
+			// Publishing state 2 with release ordering occurs only after all
+			// stores have completed.
+			IRBuilder<> IB(Init);
+			PublishInst = IB.CreateStore(ConstantInt::get(I8, 2), Guard);
+			cast<StoreInst>(PublishInst)->setAtomic(AtomicOrdering::Release);
+			cast<StoreInst>(PublishInst)->setAlignment(Align(1));
+			IB.CreateBr(Done);
+
+			// Contending callers wait until the initializer publishes state 2.
+			IRBuilder<> WB(Wait);
+			LoadInst* State = WB.CreateLoad(I8, Guard, "obf.guard.wait.state");
+			State->setAtomic(AtomicOrdering::Acquire);
+			State->setAlignment(Align(1));
+			Value* Ready = WB.CreateICmpEQ(
+				State, ConstantInt::get(I8, 2), "obf.guard.wait.ready");
+			WB.CreateCondBr(Ready, Done, Wait);
+
+			IRBuilder<> DB(Done);
+			DB.CreateRetVoid();
 			return Fn;
 		}
 
@@ -41,10 +105,7 @@ namespace llvm::obf {
 				M, Ty, /*isConstant=*/false, GlobalValue::PrivateLinkage,
 				ConstantAggregateZero::get(Ty), Name);
 			GV->setAlignment(Align(8));
-			// The address is the offset base, so it is significant.
 			GV->setUnnamedAddr(GlobalValue::UnnamedAddr::None);
-			// Stop the optimizer from treating the zeroinitializer as the
-			// runtime value (the init function fills it).
 			GV->setExternallyInitialized(true);
 			return GV;
 		}
@@ -107,15 +168,18 @@ namespace llvm::obf {
 		EncryptedPtrTable T;
 		if (Pointers.empty())
 			return T;
+
 		T.Key = nonzeroKey(KeyIn);
 		T.Base = 0;
 		T.Count = (unsigned)Pointers.size();
 		std::string TabName = (".obf." + Name + ".tab").str();
+		std::string GuardName = (".obf." + Name + ".guard").str();
 		std::string InitName = ("__obf_" + Name + "_init").str();
 		T.Table = makeTable(M, TabName, T.Count);
-		T.InitFn = makeInitFunction(M, InitName);
-		Instruction* Ret = T.InitFn->getEntryBlock().getTerminator();
-		IRBuilder<> B(Ret);
+		T.Guard = makeGuard(M, GuardName);
+		T.InitFn = makeInitFunction(M, InitName, T.Guard, T.PublishInst);
+
+		IRBuilder<> B(T.PublishInst);
 		emitStores(B, T.Table, T.Key, /*Base=*/0, Pointers);
 		return T;
 	}
@@ -126,10 +190,8 @@ namespace llvm::obf {
 		if (Pointers.empty())
 			return T;
 
-		// State lives in the module (named globals), not in a process-lifetime
-		// map, so slot assignment stays deterministic for one pipeline run and
-		// does not dangle if the module is destroyed.
 		std::string TabName = (".obf." + PassId + ".modtab").str();
+		std::string GuardName = (".obf." + PassId + ".modguard").str();
 		std::string InitName = ("__obf_" + PassId + "_modinit").str();
 		std::string KeyName = (".obf." + PassId + ".modkey").str();
 
@@ -143,30 +205,46 @@ namespace llvm::obf {
 				ConstantInt::get(I64, Key), KeyName);
 		}
 
-		GlobalVariable* Table = M.getGlobalVariable(TabName, true);
-		if (!Table)
-			Table = makeTable(M, TabName, kModuleCap);
-		Function* Init = M.getFunction(InitName);
-		if (!Init)
-			Init = makeInitFunction(M, InitName);
-		if (!llvm::obf::hasTerminatorCompat(*Init->begin()))
-			return T;
+		T.Table = M.getGlobalVariable(TabName, true);
+		if (!T.Table)
+			T.Table = makeTable(M, TabName, kModuleCap);
+
+		T.Guard = M.getGlobalVariable(GuardName, true);
+		if (!T.Guard)
+			T.Guard = makeGuard(M, GuardName);
+
+		T.InitFn = M.getFunction(InitName);
+		if (!T.InitFn) {
+			T.InitFn = makeInitFunction(M, InitName, T.Guard, T.PublishInst);
+		} else {
+			for (BasicBlock& BB : *T.InitFn)
+				if (BB.getName() == "obf.init")
+					for (Instruction& I : BB)
+						if (auto* SI = dyn_cast<StoreInst>(&I))
+							if (SI->isAtomic() && SI->getOrdering() == AtomicOrdering::Release) {
+								T.PublishInst = SI;
+								break;
+							}
+		}
+		if (!T.PublishInst)
+			return EncryptedPtrTable();
+
+		BasicBlock* InitBlock = findInitBlock(*T.InitFn);
+		if (!InitBlock)
+			return EncryptedPtrTable();
 
 		unsigned Used = 0;
-		for (Instruction& I : *Init->begin())
-			if (isa<StoreInst>(I))
+		for (Instruction& I : *InitBlock)
+			if (isa<StoreInst>(I) && &I != T.PublishInst)
 				++Used;
 		if (Used + Pointers.size() > kModuleCap)
-			return T;
+			return EncryptedPtrTable();
 
-		T.Table = Table;
-		T.InitFn = Init;
 		T.Key = Key;
 		T.Base = Used;
 		T.Count = (unsigned)Pointers.size();
 
-		Instruction* Ret = Init->getEntryBlock().getTerminator();
-		IRBuilder<> B(Ret);
+		IRBuilder<> B(T.PublishInst);
 		emitStores(B, T.Table, T.Key, T.Base, Pointers);
 		return T;
 	}
