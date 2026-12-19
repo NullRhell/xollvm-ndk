@@ -48,7 +48,7 @@ def register(reg: Registry, **_opts) -> None:
         passes=["structaccess"],
         ann_override=_structaccess_ann,
         src_override=programs.render(
-            "edge.struct_value", annotation=_structaccess_ann),
+            "structaccess.fields", annotation=_structaccess_ann),
         gates=["structaccess"],
         category="pass",
     )
