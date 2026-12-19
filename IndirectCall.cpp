@@ -82,6 +82,45 @@ namespace {
 		return true;
 	}
 
+	// Build a per-function runtime resolver. Each call site supplies a compact
+	// ID; the resolver selects the corresponding function address at runtime.
+	// No mutable initialization table is required, so there is no init race.
+	static Function* buildRuntimeResolver(Function& Owner,
+		ArrayRef<Function*> Callees, StringRef Name) {
+		if (Callees.empty())
+			return nullptr;
+		Module& M = *Owner.getParent();
+		LLVMContext& C = M.getContext();
+		Type* I32 = Type::getInt32Ty(C);
+		Type* PtrTy = PointerType::getUnqual(C);
+		FunctionType* FT = FunctionType::get(PtrTy, {I32}, false);
+		Function* Resolver = Function::Create(
+			FT, GlobalValue::PrivateLinkage, Name, M);
+		Resolver->addFnAttr(Attribute::NoInline);
+		Resolver->addFnAttr(Attribute::OptimizeNone);
+		Resolver->addFnAttr(Attribute::NoUnwind);
+		llvm::obf::markObfGenerated(*Resolver);
+
+		BasicBlock* Entry = BasicBlock::Create(C, "entry", Resolver);
+		BasicBlock* Invalid = BasicBlock::Create(C, "invalid", Resolver);
+		IRBuilder<> B(Entry);
+		Argument* Id = Resolver->getArg(0);
+		Id->setName("callee.id");
+		SwitchInst* Dispatch = B.CreateSwitch(
+			Id, Invalid, static_cast<unsigned>(Callees.size()));
+		IRBuilder<> InvalidBuilder(Invalid);
+		InvalidBuilder.CreateRet(ConstantPointerNull::get(cast<PointerType>(PtrTy)));
+
+		for (unsigned I = 0; I < Callees.size(); ++I) {
+			BasicBlock* Case = BasicBlock::Create(
+				C, "target." + std::to_string(I), Resolver);
+			IRBuilder<> CaseBuilder(Case);
+			CaseBuilder.CreateRet(Callees[I]);
+			Dispatch->addCase(ConstantInt::get(cast<IntegerType>(I32), I), Case);
+		}
+		return Resolver;
+	}
+
 } // namespace
 
 PreservedAnalyses IndirectCallPass::run(Function& F, FunctionAnalysisManager& AM) {
@@ -139,41 +178,94 @@ PreservedAnalyses IndirectCallPass::run(Function& F, FunctionAnalysisManager& AM
 	for (CallBase* CB : Sites)
 		slotOf(CB->getCalledFunction());
 
-	std::string Name = "icall." + symSuffix(F);
-	uint64_t Key = Ctx.R.fork("key").u64();
-	llvm::obf::EncryptedPtrTable Table;
-	if (Cfg.moduleScope) {
-		uint64_t ModKey = llvm::obf::mix64(Ctx.MasterSeed ^ llvm::obf::fnv1a64("icall.module"));
-		Table = llvm::obf::EncryptedPtrTable::buildModuleTable(
-			*F.getParent(), "icall", ModKey, Ptrs);
-		if (Table.empty()) {
-			if (ObfVerbose)
-				errs() << "[icall] " << F.getName()
-				       << ": module table full, using a per-function table\n";
+
+	std::string Mode = "resolver";
+	if (PC->params.count("mode"))
+		Mode = PC->params.at("mode");
+	for (char& Ch : Mode)
+		Ch = (char)std::tolower((unsigned char)Ch);
+	if (Mode != "resolver" && Mode != "table") {
+		errs() << "[icall] " << F.getName()
+		       << ": invalid mode '" << Mode
+		       << "' (expected resolver or table)\\n";
+		return PreservedAnalyses::all();
+	}
+
+	unsigned Converted = 0;
+	if (Mode == "resolver") {
+		SmallVector<Function*, 32> Callees;
+		DenseMap<Function*, unsigned> IdOf;
+		for (CallBase* CB : Sites) {
+			Function* Callee = CB->getCalledFunction();
+			if (!Callee || IdOf.count(Callee))
+				continue;
+			unsigned Id = static_cast<unsigned>(Callees.size());
+			Callees.push_back(Callee);
+			IdOf[Callee] = Id;
+		}
+		std::string ResolverName = "__obf_icall_resolver_" + symSuffix(F);
+		Function* Resolver = buildRuntimeResolver(F, Callees, ResolverName);
+		if (!Resolver)
+			return PreservedAnalyses::all();
+
+		for (CallBase* CB : Sites) {
+			Function* Callee = CB->getCalledFunction();
+			if (!Callee)
+				continue;
+			IRBuilder<> B(CB);
+			Value* Id = ConstantInt::get(
+				Type::getInt32Ty(F.getContext()), IdOf.lookup(Callee));
+			Value* Ptr = B.CreateCall(Resolver, {Id}, "icall.resolved");
+			CB->setCalledOperand(Ptr);
+			++Converted;
+			++ICallConverted;
+		}
+	} else {
+		DenseMap<Function*, unsigned> SlotOf;
+		SmallVector<Constant*, 32> Ptrs;
+		auto slotOf = [&](Function* Callee) -> unsigned {
+			auto It = SlotOf.find(Callee);
+			if (It != SlotOf.end())
+				return It->second;
+			unsigned Idx = (unsigned)Ptrs.size();
+			Ptrs.push_back(Callee);
+			SlotOf[Callee] = Idx;
+			return Idx;
+		};
+		for (CallBase* CB : Sites)
+			slotOf(CB->getCalledFunction());
+
+		std::string Name = "icall." + symSuffix(F);
+		uint64_t Key = Ctx.R.fork("key").u64();
+		llvm::obf::EncryptedPtrTable Table;
+		if (Cfg.moduleScope) {
+			uint64_t ModKey = llvm::obf::mix64(Ctx.MasterSeed ^ llvm::obf::fnv1a64("icall.module"));
+			Table = llvm::obf::EncryptedPtrTable::buildModuleTable(
+				*F.getParent(), "icall", ModKey, Ptrs);
+			if (Table.empty()) {
+				if (ObfVerbose)
+					errs() << "[icall] " << F.getName()
+					       << ": module table full, using a per-function table\\n";
+				Table = llvm::obf::EncryptedPtrTable::buildFunctionTable(
+					*F.getParent(), Name, Key, Ptrs);
+			}
+		} else {
 			Table = llvm::obf::EncryptedPtrTable::buildFunctionTable(
 				*F.getParent(), Name, Key, Ptrs);
 		}
-	} else {
-		Table = llvm::obf::EncryptedPtrTable::buildFunctionTable(
-			*F.getParent(), Name, Key, Ptrs);
-	}
-	if (Table.empty())
-		return PreservedAnalyses::all();
-
-	// Fill the table before any rewritten call. arm() inserts at entry, which
-	// dominates every call and invoke in the function.
-	Table.arm(F);
-
-	unsigned Converted = 0;
-	for (CallBase* CB : Sites) {
-		Function* Callee = CB->getCalledFunction();
-		if (!Callee)
-			continue;
-		IRBuilder<> B(CB);
-		Value* Ptr = Table.decrypt(B, slotOf(Callee), "icall");
-		CB->setCalledOperand(Ptr);
-		++Converted;
-		++ICallConverted;
+		if (Table.empty())
+			return PreservedAnalyses::all();
+		Table.arm(F);
+		for (CallBase* CB : Sites) {
+			Function* Callee = CB->getCalledFunction();
+			if (!Callee)
+				continue;
+			IRBuilder<> B(CB);
+			Value* Ptr = Table.decrypt(B, slotOf(Callee), "icall");
+			CB->setCalledOperand(Ptr);
+			++Converted;
+			++ICallConverted;
+		}
 	}
 
 	if (ObfVerbose)
