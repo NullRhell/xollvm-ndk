@@ -1,0 +1,82 @@
+# Phase 1 — Core Stabilization Audit
+
+**Repository:** YanRhell/xollvm-ndk  
+**Base:** main  
+**Audit branch:** feature/phase-1-core-stabilization  
+**Scope:** Static review of the current repository snapshot. No build or runtime execution was performed during this review.
+
+## Executive summary
+
+The repository already contains a substantial test harness, LLVM IR verification helpers, and dedicated implementation files for the pointer table, indirect calls, indirect globals, and VM verifier. Phase 1 should extend and connect these existing facilities rather than introduce a parallel framework.
+
+One high-priority issue was identified in the pointer-table initialization path. It is a source-level finding and should be reproduced with a concurrency test before being treated as a runtime-confirmed defect.
+
+## Findings
+
+### HIGH — EncryptedPtrTable initialization is repeated and not synchronized
+
+**Files:** `EncryptedPtrTable.cpp`, `include/llvm/Transforms/Obfuscator/EncryptedPtrTable.h`
+
+**Evidence:**
+- `EncryptedPtrTable::arm(Function&)` inserts a call to `InitFn` at the entry of every transformed function invocation.
+- `makeInitFunction` emits the table stores but no once-only state, atomic guard, or synchronization.
+- The emitted stores are volatile, but volatile does not provide inter-thread synchronization or atomicity.
+- The header describes `arm()` as idempotent, but the implementation re-executes the stores on every call.
+
+**Impact:**
+- Repeated initialization adds work to every invocation of an affected function.
+- Concurrent calls can write the same table slots without synchronization. This needs a dedicated race/concurrency test and a target-level validation before final severity is assigned.
+
+**Recommended remediation:**
+- Design a one-time initialization protocol with explicit acquire/release synchronization and a well-defined state machine.
+- Ensure module-scoped tables are fully populated before publishing the initialized state.
+- Avoid adding a runtime dependency unless the project explicitly accepts it.
+- Add tests for first initialization, repeated calls, concurrent first use, and module-scoped tables.
+- Validate generated IR with the verifier and execute stress tests under ThreadSanitizer where supported.
+
+**Status:** Open — not modified in this audit commit.
+
+### MEDIUM — Existing verifier helpers are minimal and need pipeline coverage review
+
+**Files:** `include/llvm/Transforms/Obfuscator/ObfVerify.h`, `ObfuscationPipeline.cpp`
+
+The existing function and module verifier helpers call LLVM's `verifyFunction` and `verifyModule`, which is a useful foundation. Phase 1 should verify that checks are placed at the intended transformation boundaries and that all relevant pipeline paths are covered. This audit did not establish that every pass boundary is currently checked.
+
+**Status:** Requires targeted pipeline inspection and tests.
+
+### INFORMATIONAL — A broad runtime test harness already exists
+
+**Files:** `docs/TESTS.md`, `utils/obf_runtime_tests.py`, `utils/runner/`, `utils/cases/`, `utils/gates/`
+
+The repository documents a differential runtime harness with multiple categories, seeds, optional O2 gates, cross-target execution, and strict skip checking. Phase 1 should reuse this harness and add focused cases for the P0 components instead of duplicating test infrastructure.
+
+**Status:** Existing infrastructure identified; execution not performed.
+
+### INFORMATIONAL — Windows NDK workflow disables LLVM assertions and built-in LLVM tests
+
+**File:** `.github/workflows/build-llvm21-win-ndk.yml`
+
+The Windows NDK build configures `LLVM_ENABLE_ASSERTIONS=OFF`, `LLVM_INCLUDE_TESTS=OFF`, and `LLVM_BUILD_TESTS=OFF`. This is reasonable for a release toolchain build, but it does not provide a debug/assertion-enabled validation job. Phase 1 should add or document a separate validation configuration rather than changing release settings blindly.
+
+**Status:** Recommendation; no workflow changes made.
+
+## Validation not yet performed
+
+- No LLVM 21.1.8 compilation.
+- No Android NDK r30 build.
+- No runtime or concurrency stress tests.
+- No sanitizer runs.
+- No benchmark baseline.
+- No ABI matrix validation.
+
+## Next actions
+
+1. Add a focused concurrency regression test for EncryptedPtrTable.
+2. Design and implement a synchronized one-time initialization protocol.
+3. Add focused ABI/calling-convention tests for `icall` and `indgv`.
+4. Add VM memory-operation and edge-case tests.
+5. Review verifier placement and make the verification mode explicit.
+6. Run the existing runtime suite and Windows/NDK workflows; record actual results.
+7. Compare performance before and after each correction.
+
+No item is considered fixed until a corresponding test passes on a real build.
