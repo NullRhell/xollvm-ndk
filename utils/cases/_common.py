@@ -27,7 +27,6 @@ PASSES: List[str] = [
     "mba",
     "substitution",
     "shuffle",
-    "structaccess",
     "fw",
     "vcall",
     "indbr",
