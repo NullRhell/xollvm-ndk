@@ -25,6 +25,7 @@ Este guia explica como ativar e configurar a pipeline de ofuscação, gerar rela
   - [mba](#mba)
   - [substitution](#substitution)
   - [vcall](#vcall)
+  - [fw](#fw)
   - [indbr](#indbr)
   - [icall](#icall)
   - [indgv](#indgv)
@@ -94,6 +95,7 @@ In C++ you can also use the attribute syntax:
 | Expression / data-flow | `substitution` | `sub` |
 | Expression / data-flow | `sdiff` | — |
 | Call hardening | `vcall` | — |
+| Call indirection | `fw` | `functionwrapper`, `function-wrapper`, `funcwrap` |
 | CFG | `indbr` | `ibr`, `indirectbr`, `indirect-br` |
 | Ocultação de chamadas | `icall` | `callhiding`, `call-hiding`, `callhide`, `indirectcall`, `indirect-call` |
 | Data | `indgv` | `indirectgv`, `indirect-global`, `gvind` |
@@ -652,6 +654,44 @@ Example:
 ```c
 __attribute__((annotate("obf: vcall(prob=35,indexStrength=2,decoyMin=2,decoyMax=6)")))
 ```
+
+---
+
+### fw
+
+Adds one or more private forwarding wrappers to selected direct call sites.
+Each annotated caller is processed independently: its own `prob`, `maxSites`,
+`depth`, and `external` settings produce a separate set of wrapper functions.
+The wrappers preserve the call's function type, calling convention, return and
+parameter ABI attributes. `invoke` call sites retain their original unwind edge.
+
+The pass intentionally skips `musttail`, varargs, inline assembly, `callbr`,
+operand-bundle calls, `returns_twice`, and calls using `inalloca`,
+`preallocated`, or `swifterror` parameters. These cases need special ABI or
+runtime handling and are not safe to forward generically.
+
+| Key | Default | Range | Meaning |
+|---|---:|---:|---|
+| `prob` | 30 | 0–100 | Probability (%) for each eligible call site. |
+| `maxSites` | 0 | 0–100000 | Maximum wrappers' call sites per function (0 = no cap). |
+| `depth` / `times` | 1 | 1–4 | Number of forwarding layers per selected call site. |
+| `external` | `skip` | `skip` / `include` | Whether calls to external declarations are wrapped. |
+
+`external=include` adds a wrapper around an imported call; it does **not** hide
+the imported symbol or remove the dependency from the ELF dynamic symbol table.
+Use this pass selectively: every layer adds a real call/return boundary, code
+size, and runtime overhead. It is not recommended for hot paths.
+
+Example:
+
+```c
+__attribute__((annotate("obf: fw(prob=35,depth=2,maxSites=12,external=skip)")))
+uint32_t dispatch(uint32_t x);
+```
+
+Runs after `fpart` and `flattening`, before `vm`, `icall`, and `vcall`.
+Generated wrapper bodies are marked `obf-generated` and are not recursively
+processed by other function passes.
 
 ---
 
