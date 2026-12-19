@@ -1,10 +1,13 @@
 #include <stdio.h>
 
+__attribute__((noinline))
+static int emit_message(const char *format, const char *value) {{
+    return printf(format, value);
+}}
+
 __attribute__((noinline, annotate("{annotation}")))
 int obf_target(void) {{
-    const char *literal_percent = "100% complete";
-    const char *format_string = "%s";
-    return printf(format_string, literal_percent) < 0;
+    return emit_message("%s", "100% complete") < 0;
 }}
 
 int main(void) {{
