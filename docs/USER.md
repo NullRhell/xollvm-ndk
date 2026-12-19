@@ -551,11 +551,15 @@ __attribute__((annotate("obf: constenc(prob=100,minAbs=4,encFP=0)")))
 Mixed Boolean/Arithmetic obfuscation for integer expressions.
 
 Rewrites integer add/sub/and/or/xor and similar instructions as semantically equivalent MBA
-expressions consisting of linear zero-sum terms and optional nonlinear components.
+expressions. The default `strategy=advanced` retains recursive rewrites, runtime-zero inflation,
+optional nonlinear terms, and layered expansion. The explicit `strategy=linear` mode implements a
+Polaris-style linear MBA path for bitwise AND/OR/XOR only: it selects one of the existing exact
+algebraic identities per site and does not create a noise slot or append runtime-zero terms.
 
 | Key | Default | Range | Meaning |
 |---|---:|---:|---|
 | `preset` | — | light\|medium\|high\|max | Knob bundle applied before explicit keys (which override it). See below. |
+| `strategy` | `advanced` | `advanced` / `linear` | Select the advanced pipeline or the pure linear bitwise rewrite path. |
 | `prob` | 40 | 0–100 | Probability (%) to transform a candidate site. |
 | `maxDepth` | 3 | 1–10 | Maximum recursive depth for MBA expansion. |
 | `maxSites` | 120 | 1–5000 | Cap on number of transformed sites per function. |
@@ -580,6 +584,20 @@ Example:
 ```c
 __attribute__((annotate("obf: mba(prob=70,maxDepth=3,maxSites=80)")))
 ```
+
+**Linear MBA without runtime noise:**
+
+```c
+__attribute__((annotate("obf: mba(strategy=linear,prob=100,maxSites=32)")))
+uint32_t mask(uint32_t a, uint32_t b) {
+    return a & b;
+}
+```
+
+This mode considers only integer `and`, `or` and `xor` instructions. It uses the three algebraic
+spellings already present in `MbaUtils`; `prob` and `maxSites` remain active, while recursive depth,
+noise-slot inflation, SLE, input-derived zeros and layered expansion are bypassed. It is a focused,
+lower-overhead transform, not a stronger replacement for the advanced strategy.
 
 Before:
 ![No transform](img/hexray_no_transform.png)
