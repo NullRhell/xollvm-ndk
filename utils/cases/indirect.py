@@ -40,6 +40,11 @@ def register(reg: Registry, **_opts) -> None:
     reg.add(name="rt_icall_eh", passes=["icall"],
             ann_override=ann_call, category="cpp", expect_no_skips=False)
 
+    ann_call_nocache = ann_specs([pass_spec("icall", {"prob": 100, "mode": "resolver", "cache": 0})])
+    reg.add(name="rt_icall_resolver_no_cache", passes=["icall"],
+            ann_override=ann_call_nocache, src_override=calls(ann_call_nocache),
+            gates=["icall_transformed"], category="pass")
+
     ann_call_table = ann_specs([pass_spec("icall", {"prob": 100, "mode": "table"})])
     reg.add(name="rt_icall_table_legacy", passes=["icall"],
             ann_override=ann_call_table, src_override=calls(ann_call_table),
