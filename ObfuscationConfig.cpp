@@ -568,6 +568,62 @@ bool FunctionPartitioningConfig::validate() const {
 
 
 
+FunctionOutlineConfig
+FunctionOutlineConfig::fromPassConfig(const PassConfig& pc) {
+	FunctionOutlineConfig cfg;
+	cfg.enable = pc.enabled;
+
+	std::unordered_map<std::string, std::string> P;
+	P.reserve(pc.params.size());
+	for (const auto& KV : pc.params)
+		P[toLowerCopy(KV.first)] = KV.second;
+
+	try {
+		if (P.count("prob")) {
+			size_t Consumed = 0;
+			cfg.prob = std::stoi(P.at("prob"), &Consumed, 10);
+			if (Consumed != P.at("prob").size())
+				throw std::invalid_argument("prob must be an integer");
+		}
+		auto getU = [&](const char* Key, unsigned& Dst, unsigned Limit) {
+			auto It = P.find(Key);
+			if (It == P.end())
+				return;
+			size_t Consumed = 0;
+			unsigned long Value = std::stoul(It->second, &Consumed, 10);
+			if (Consumed != It->second.size() || Value > Limit)
+				throw std::out_of_range(std::string(Key) + " is not a bounded integer");
+			Dst = static_cast<unsigned>(Value);
+		};
+		getU("maxsites", cfg.maxSites, 128);
+		getU("mininsts", cfg.minInsts, 4096);
+		getU("maxinsts", cfg.maxInsts, 4096);
+	} catch (const std::exception& E) {
+		errs() << "foutline: invalid parameter: " << E.what()
+		       << "; disabling pass for this function\n";
+		cfg.enable = false;
+	}
+	return cfg;
+}
+
+bool FunctionOutlineConfig::validate() const {
+	if (!enable)
+		return true;
+	if (prob < 0 || prob > 100) {
+		errs() << "foutline: prob must be between 0 and 100\n";
+		return false;
+	}
+	if (maxSites > 128) {
+		errs() << "foutline: maxSites must be 0..128\n";
+		return false;
+	}
+	if (minInsts < 3 || maxInsts < minInsts || maxInsts > 4096) {
+		errs() << "foutline: instruction limits must satisfy 3 <= minInsts <= maxInsts <= 4096\n";
+		return false;
+	}
+	return true;
+}
+
 FunctionWrapperConfig
 FunctionWrapperConfig::fromPassConfig(const PassConfig &pc) {
   FunctionWrapperConfig cfg;
