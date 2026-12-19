@@ -1,0 +1,211 @@
+#include "llvm/Transforms/Obfuscator/FunctionOutline.h"
+
+#include "llvm/ADT/SetVector.h"
+#include "llvm/ADT/SmallVector.h"
+#include "llvm/ADT/Statistic.h"
+#include "llvm/IR/Attributes.h"
+#include "llvm/IR/BasicBlock.h"
+#include "llvm/IR/Function.h"
+#include "llvm/IR/Instructions.h"
+#include "llvm/IR/IntrinsicInst.h"
+#include "llvm/IR/Module.h"
+#include "llvm/Support/raw_ostream.h"
+#include "llvm/Transforms/Obfuscator/EHUtils.h"
+#include "llvm/Transforms/Obfuscator/FunctionObfContextAnalysis.h"
+#include "llvm/Transforms/Obfuscator/ObfuscationConfig.h"
+#include "llvm/Transforms/Obfuscator/ObfuscationOptions.h"
+#include "llvm/Transforms/Obfuscator/PassCtx.h"
+#include "llvm/Transforms/Utils/CodeExtractor.h"
+
+#include <string>
+
+using namespace llvm;
+
+#define DEBUG_TYPE "foutline"
+
+STATISTIC(OutlinedBasicBlocks, "Basic blocks extracted into helper functions");
+
+namespace {
+
+static bool isFrameSensitiveCall(const CallBase &CB) {
+  const Function *Callee = CB.getCalledFunction();
+  if (!Callee)
+    return false;
+
+  StringRef Name = Callee->getName();
+  return Name.starts_with("llvm.va_start") ||
+         Name.starts_with("llvm.va_copy") ||
+         Name.starts_with("llvm.va_end") ||
+         Name.starts_with("llvm.stacksave") ||
+         Name.starts_with("llvm.stackrestore") ||
+         Name.starts_with("llvm.localescape") ||
+         Name.starts_with("llvm.localrecover") ||
+         Name.starts_with("llvm.stackprotector") ||
+         Name.starts_with("llvm.get.dynamic.area.offset") ||
+         Name.starts_with("llvm.frameaddress") ||
+         Name.starts_with("llvm.returnaddress") ||
+         Name.starts_with("llvm.coro.") ||
+         Name.starts_with("llvm.experimental.coro.") ||
+         Name.starts_with("llvm.experimental.gc.") ||
+         Name.contains("with.overflow");
+}
+
+static bool hasCoroutineOrStackFrameIntrinsic(const Function &F) {
+  for (const BasicBlock &BB : F) {
+    for (const Instruction &I : BB) {
+      const auto *CB = dyn_cast<CallBase>(&I);
+      if (CB && isFrameSensitiveCall(*CB))
+        return true;
+    }
+  }
+  return false;
+}
+
+static bool isOutlineCandidate(const Function &F, const BasicBlock &BB,
+                               const FunctionOutlineConfig &Cfg) {
+  if (&BB == &F.getEntryBlock() || BB.size() < Cfg.minInsts ||
+      BB.size() > Cfg.maxInsts)
+    return false;
+
+  if (BB.hasAddressTaken() || BB.isEHPad() ||
+      llvm::obf::isInEHRegion(const_cast<BasicBlock *>(&BB)))
+    return false;
+
+  // Keep the first implementation deliberately narrow: ordinary branch/return
+  // blocks only. CodeExtractor can handle more complex terminators, but they
+  // multiply the EH/CFG cases that need target-specific runtime coverage.
+  if (!isa<BranchInst>(BB.getTerminator()) &&
+      !isa<ReturnInst>(BB.getTerminator()))
+    return false;
+
+  if (!BB.phis().empty())
+    return false;
+
+  for (const Instruction &I : BB) {
+    if (isa<AllocaInst, InvokeInst, CallBrInst, IndirectBrInst, ResumeInst,
+            CatchSwitchInst, CatchPadInst, CleanupPadInst, CatchReturnInst,
+            CleanupReturnInst, LifetimeIntrinsic>(I))
+      return false;
+
+    if (const auto *CB = dyn_cast<CallBase>(&I)) {
+      if (CB->isMustTailCall() || CB->isInlineAsm() ||
+          CB->hasOperandBundles() || CB->getFunctionType()->isVarArg() ||
+          CB->hasFnAttr(Attribute::ReturnsTwice) ||
+          isFrameSensitiveCall(*CB))
+        return false;
+    }
+  }
+  return true;
+}
+
+static bool hasUnsafeOutlineInputs(const SetVector<Value *> &Inputs) {
+  for (Value *V : Inputs) {
+    // Pointers may refer to stack objects, lifetime-managed storage or ABI
+    // special parameters. Scalar SSA inputs are the safe initial subset.
+    if (!V || V->getType()->isPointerTy() || V->getType()->isTokenTy())
+      return true;
+
+    if (const auto *Arg = dyn_cast<Argument>(V))
+      if (Arg->hasSwiftErrorAttr())
+        return true;
+
+    for (const User *U : V->users()) {
+      const auto *CB = dyn_cast<CallBase>(U);
+      if (!CB)
+        continue;
+      for (unsigned I = 0; I < CB->arg_size(); ++I) {
+        if (CB->getArgOperand(I) != V)
+          continue;
+        if (CB->paramHasAttr(I, Attribute::SwiftError) ||
+            CB->paramHasAttr(I, Attribute::SwiftSelf) ||
+            CB->paramHasAttr(I, Attribute::InAlloca) ||
+            CB->paramHasAttr(I, Attribute::Preallocated))
+          return true;
+      }
+    }
+  }
+  return false;
+}
+
+} // namespace
+
+PreservedAnalyses FunctionOutlinePass::run(Function &F,
+                                            FunctionAnalysisManager &AM) {
+  if (F.isDeclaration() || F.empty() ||
+      F.isVarArg() || F.hasFnAttribute(Attribute::Naked) ||
+      F.hasFnAttribute(Attribute::ReturnsTwice) ||
+      llvm::obf::isObfGenerated(F))
+    return PreservedAnalyses::all();
+
+  if (hasCoroutineOrStackFrameIntrinsic(F))
+    return PreservedAnalyses::all();
+
+  llvm::obf::FuncPassCtx Ctx(F, AM, "foutline");
+  auto PC = Ctx.OC.getPassConfig("foutline");
+  if (!PC || !PC->enabled)
+    return PreservedAnalyses::all();
+
+  FunctionOutlineConfig Cfg = FunctionOutlineConfig::fromPassConfig(*PC);
+  if (!Cfg.validate() || !Cfg.enable || Cfg.prob == 0)
+    return PreservedAnalyses::all();
+
+  SmallVector<BasicBlock *, 32> Candidates;
+  for (BasicBlock &BB : F)
+    if (isOutlineCandidate(F, BB, Cfg))
+      Candidates.push_back(&BB);
+
+  unsigned Outlined = 0;
+  for (BasicBlock *BB : Candidates) {
+    if (Cfg.maxSites && Outlined >= Cfg.maxSites)
+      break;
+    if (Ctx.R.range(100) >= static_cast<uint32_t>(Cfg.prob))
+      continue;
+
+    SmallVector<BasicBlock *, 1> Region{BB};
+    CodeExtractor Extractor(Region);
+    if (!Extractor.isEligible())
+      continue;
+
+    SetVector<Value *> Inputs, Outputs, SinkCandidates;
+    Extractor.findInputsOutputs(Inputs, Outputs, SinkCandidates);
+    if (hasUnsafeOutlineInputs(Inputs))
+      continue;
+
+    // Only extract when outputs can be represented directly by the helper's
+    // return/argument interface; CodeExtractor handles multiple outputs, but
+    // the initial Android-focused policy avoids aggregate/pointer outputs.
+    bool UnsafeOutput = false;
+    for (Value *V : Outputs)
+      if (!V || V->getType()->isPointerTy() || V->getType()->isTokenTy()) {
+        UnsafeOutput = true;
+        break;
+      }
+    if (UnsafeOutput)
+      continue;
+
+    CodeExtractorAnalysisCache CEAC(F);
+    Function *Outlined = Extractor.extractCodeRegion(CEAC);
+    if (!Outlined)
+      continue;
+
+    std::string HelperName =
+        F.getName().str() + ".foutline." + std::to_string(Outlined + 1);
+    Outlined->setName(HelperName);
+    Outlined->addFnAttr(Attribute::NoInline);
+
+    ++OutlinedBasicBlocks;
+    ++Outlined;
+  }
+
+  if (!Outlined) {
+    if (ObfVerbose)
+      errs() << "[foutline] no eligible blocks in " << F.getName() << "\n";
+    return PreservedAnalyses::all();
+  }
+
+  if (ObfVerbose)
+    errs() << "[foutline] " << F.getName() << ": extracted " << Outlined
+           << " block(s)\n";
+
+  return PreservedAnalyses::none();
+}
