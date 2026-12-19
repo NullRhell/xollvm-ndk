@@ -1,6 +1,8 @@
 #include "llvm/Transforms/Obfuscator/IndirectCall.h"
 
+#include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/Twine.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/Statistic.h"
 #include "llvm/IR/Constants.h"
@@ -15,6 +17,7 @@
 #include "llvm/Transforms/Obfuscator/Utils.h"
 
 #include <cctype>
+#include <cstdint>
 #include <string>
 
 using namespace llvm;
