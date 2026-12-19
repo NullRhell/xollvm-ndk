@@ -204,31 +204,31 @@ jobs:
         shell: bash
         run: |
           mkdir build && cd build
-          cmake -G Ninja \\
-            -DCMAKE_BUILD_TYPE=Release \\
-            -DCMAKE_OSX_ARCHITECTURES=arm64 \\
-            -DLLVM_ENABLE_PROJECTS="llvm;clang" \\
-            -DLLVM_ENABLE_RTTI=ON \\
-            -DLLVM_ENABLE_EH=ON \\
-            -DLLVM_TARGETS_TO_BUILD="AArch64;ARM;X86;RISCV" \\
-            -DLLVM_INCLUDE_TESTS=OFF \\
-            -DLLVM_BUILD_TESTS=OFF \\
-            -DLLVM_INCLUDE_BENCHMARKS=OFF \\
-            -DLLVM_BUILD_BENCHMARKS=OFF \\
-            -DLLVM_INCLUDE_EXAMPLES=OFF \\
-            -DCLANG_INCLUDE_TESTS=OFF \\
-            -DCLANG_ENABLE_STATIC_ANALYZER=OFF \\
-            -DCLANG_ENABLE_ARCMT=OFF \\
-            -DLLVM_DISTRIBUTION_COMPONENTS="clang;clang-resource-headers;opt" \\
-            -DLLVM_ENABLE_ASSERTIONS=OFF \\
-            -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \\
-            -DCMAKE_C_COMPILER_LAUNCHER=ccache \\
-            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \\
-            -DLLVM_PARALLEL_LINK_JOBS=1 \\
-            -DLLVM_EXTERNAL_PROJECTS=Obfuscator \\
-            -DLLVM_EXTERNAL_OBFUSCATOR_SOURCE_DIR=$GITHUB_WORKSPACE/xollvm \\
-            -DLLVM_OBFUSCATOR_LINK_INTO_TOOLS=ON \\
-            -DCMAKE_INSTALL_PREFIX=$GITHUB_WORKSPACE/install \\
+          cmake -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_OSX_ARCHITECTURES=arm64 \
+            -DLLVM_ENABLE_PROJECTS="llvm;clang" \
+            -DLLVM_ENABLE_RTTI=ON \
+            -DLLVM_ENABLE_EH=ON \
+            -DLLVM_TARGETS_TO_BUILD="AArch64;ARM;X86;RISCV" \
+            -DLLVM_INCLUDE_TESTS=OFF \
+            -DLLVM_BUILD_TESTS=OFF \
+            -DLLVM_INCLUDE_BENCHMARKS=OFF \
+            -DLLVM_BUILD_BENCHMARKS=OFF \
+            -DLLVM_INCLUDE_EXAMPLES=OFF \
+            -DCLANG_INCLUDE_TESTS=OFF \
+            -DCLANG_ENABLE_STATIC_ANALYZER=OFF \
+            -DCLANG_ENABLE_ARCMT=OFF \
+            -DLLVM_DISTRIBUTION_COMPONENTS="clang;clang-resource-headers;opt" \
+            -DLLVM_ENABLE_ASSERTIONS=OFF \
+            -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+            -DLLVM_PARALLEL_LINK_JOBS=1 \
+            -DLLVM_EXTERNAL_PROJECTS=Obfuscator \
+            -DLLVM_EXTERNAL_OBFUSCATOR_SOURCE_DIR=$GITHUB_WORKSPACE/xollvm \
+            -DLLVM_OBFUSCATOR_LINK_INTO_TOOLS=ON \
+            -DCMAKE_INSTALL_PREFIX=$GITHUB_WORKSPACE/install \
             ../llvm-src/llvm
 
       # ---------- Build ----------
