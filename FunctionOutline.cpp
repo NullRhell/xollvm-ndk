@@ -102,7 +102,8 @@ static bool hasUnsafeOutlineInputs(const SetVector<Value *> &Inputs) {
   for (Value *V : Inputs) {
     // Pointers may refer to stack objects, lifetime-managed storage or ABI
     // special parameters. Scalar SSA inputs are the safe initial subset.
-    if (!V || V->getType()->isPointerTy() || V->getType()->isTokenTy())
+    if (!V || (!V->getType()->isIntegerTy() &&
+               !V->getType()->isFloatingPointTy()))
       return true;
 
     if (const auto *Arg = dyn_cast<Argument>(V))
@@ -176,7 +177,8 @@ PreservedAnalyses FunctionOutlinePass::run(Function &F,
     // the initial Android-focused policy avoids aggregate/pointer outputs.
     bool UnsafeOutput = false;
     for (Value *V : Outputs)
-      if (!V || V->getType()->isPointerTy() || V->getType()->isTokenTy()) {
+      if (!V || (!V->getType()->isIntegerTy() &&
+                 !V->getType()->isFloatingPointTy())) {
         UnsafeOutput = true;
         break;
       }
