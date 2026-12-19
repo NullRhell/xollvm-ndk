@@ -24,6 +24,7 @@ This guide explains how to **enable and tune** the obfuscation pipeline, how to 
   - [constenc](#constenc)
   - [mba](#mba)
   - [substitution](#substitution)
+  - [fw](#fw)
   - [vcall](#vcall)
   - [indbr](#indbr)
   - [icall](#icall)
@@ -93,6 +94,7 @@ In C++ you can also use the attribute syntax:
 | Expression / data-flow | `mba` | — |
 | Expression / data-flow | `substitution` | `sub` |
 | Expression / data-flow | `sdiff` | — |
+| Call hardening | `fw` | `functionwrapper`, `function-wrapper`, `funcwrap` |
 | Call hardening | `vcall` | — |
 | CFG | `indbr` | `ibr`, `indirectbr`, `indirect-br` |
 | Call hardening | `icall` | `indirectcall`, `indirect-call` |
@@ -656,8 +658,9 @@ For example, `depth=3` creates three wrapper layers before the original callee.
 The configuration is evaluated independently for each annotated function.
 
 The wrapper forwards the original function type, calling convention, return
-and parameter ABI attributes. Calls with operand bundles, inline assembly,
-intrinsics, `musttail`, and varargs are left unchanged. `external=skip` leaves
+and supported parameter ABI attributes. Calls with operand bundles, inline
+assembly, intrinsics, `musttail`, varargs, `naked` targets, or special
+`byval`/`sret`/`inalloca`/`preallocated`/Swift ABI parameters are left unchanged. `external=skip` leaves
 calls to external declarations (for example libc imports) untouched.
 
 | Key | Default | Range | Meaning |
