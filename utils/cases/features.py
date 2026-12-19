@@ -9,13 +9,14 @@ from ._common import Registry, ann_extra
 
 def register(reg: Registry, **_opts) -> None:
     _LINEAR_MBA = "obf: mba(strategy=linear,prob=100,maxSites=32)"
-    reg.add(
-        name="rt_mba_linear_only", passes=["mba"],
-        ann_override=_LINEAR_MBA,
-        src_override=programs.render(
-            "mba_ops.and32", annotation=_LINEAR_MBA),
-        gates=["mba_linear_only"], category="feature",
-    )
+    for op in ("and", "or", "xor"):
+        reg.add(
+            name=f"rt_mba_linear_{op}", passes=["mba"],
+            ann_override=_LINEAR_MBA,
+            src_override=programs.render(
+                f"mba_ops.{op}32", annotation=_LINEAR_MBA),
+            gates=["mba_linear_only"], category="feature",
+        )
     reg.add(
         name="rt_mba_advanced", passes=["mba"],
         ann_override=ann_extra("mba_advanced"),
