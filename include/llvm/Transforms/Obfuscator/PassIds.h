@@ -52,7 +52,8 @@ namespace llvm::obf {
 			return "fmerge";
 		if (S == "indbr" || S == "ibr" || S == "indirectbr" || S == "indirect-br")
 			return "indbr";
-		if (S == "icall" || S == "indirectcall" || S == "indirect-call")
+		if (S == "icall" || S == "indirectcall" || S == "indirect-call" ||
+		    S == "callhiding" || S == "call-hiding" || S == "callhide")
 			return "icall";
 		if (S == "indgv" || S == "indirectgv" || S == "indirect-global" || S == "gvind")
 			return "indgv";
