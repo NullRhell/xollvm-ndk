@@ -579,8 +579,12 @@ FunctionWrapperConfig::fromPassConfig(const PassConfig &pc) {
     P[toLowerCopy(KV.first)] = KV.second;
 
   try {
-    if (P.count("prob"))
-      cfg.prob = std::stoi(P.at("prob"));
+    if (P.count("prob")) {
+      size_t Consumed = 0;
+      cfg.prob = std::stoi(P.at("prob"), &Consumed, 10);
+      if (Consumed != P.at("prob").size())
+        throw std::invalid_argument("prob must be an integer");
+    }
 
     auto getUnsigned = [&](const char *Key, unsigned &Dst,
                            unsigned Limit) {
