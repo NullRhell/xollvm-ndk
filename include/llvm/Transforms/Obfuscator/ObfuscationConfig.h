@@ -159,6 +159,15 @@ namespace llvm {
 		bool validate() const;
 	};
 
+	// Routes direct accesses to eligible local allocas through a pointer slot.
+	struct AliasAccessConfig {
+		bool enable = false;
+		unsigned prob = 60;
+		unsigned maxSites = 16; // 0 = unlimited
+		static AliasAccessConfig fromPassConfig(const PassConfig& pc);
+		bool validate() const;
+	};
+
 	struct ConstEncConfig {
 		bool     enable   = false;
 		int      prob     = 60;   // per-site %
