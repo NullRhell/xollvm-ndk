@@ -96,7 +96,7 @@ In C++ you can also use the attribute syntax:
 | Expression / data-flow | `sdiff` | — |
 | Call hardening | `vcall` | — |
 | CFG | `indbr` | `ibr`, `indirectbr`, `indirect-br` |
-| Call hardening | `icall` | `indirectcall`, `indirect-call` |
+| Ocultação de chamadas | `icall` | `callhiding`, `call-hiding`, `callhide`, `indirectcall`, `indirect-call` |
 | Data | `indgv` | `indirectgv`, `indirect-global`, `gvind` |
 | CFG | `split` | — |
 | CFG | `bcf` | — |
