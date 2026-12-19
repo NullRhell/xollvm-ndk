@@ -94,6 +94,7 @@ set(OBF_SOURCES
   ShuffleOperations.cpp
   StructAccess.cpp
   AliasAccess.cpp
+  BasicBlockDuplication.cpp
   BogusControlFlow.cpp
   SplitBasicBlock.cpp
   FunctionPartitioning.cpp
