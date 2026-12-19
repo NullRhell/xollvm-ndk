@@ -25,7 +25,7 @@ O **xOLLVM** estende LLVM/Clang com passes de obfuscação para C/C++. A linha d
 - `strenc`: criptografia de strings literais elegíveis.
 - `indbr`, `icall`, `indgv`, `vcall`: indirecionamento de branches, chamadas e globais.
 - `vm`: virtualização de funções elegíveis.
-- Binary Watermarking: grava um identificador no binário linkado, em uma seção `.xollvm`.
+- Binary Watermarking: `-obf-watermark` insere mensagens/ASCII art no código compilado, com referência preservada para IDA/Ghidra; `binary_watermark.py` grava metadados pós-link na seção `.xollvm`.
 
 ## Toolchains e builds automatizados
 
@@ -51,6 +51,14 @@ int calcular(int n) {
 }
 ```
 
+## Watermark visível no código compilado
+
+```bash
+clang app.cpp -O2 -mllvm -enable-obfuscation \
+  -mllvm -obf-watermark='ARCHAIC | MeuProduto | Build 42' -o app
+```
+
+Para mensagens/ASCII art com referência no decompilador, consulte [Binary Watermarking](docs/BINARY_WATERMARKING.md).
 ## Marcar um binário depois do link
 
 ```bash
