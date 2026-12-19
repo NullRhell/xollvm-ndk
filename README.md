@@ -16,6 +16,7 @@ Consulte [`docs/CALLS.md`](docs/CALLS.md) para a arquitetura dos passes de chama
 | Particionar loops individualmente | [Function Partitioning](docs/FUNCTION_PARTITIONING.md) |
 | Embaralhar operações independentes | [Shuffle Operations](docs/SHUFFLE_OPERATIONS.md) |
 | Ofuscar acessos a campos de structs | [Struct Access](docs/STRUCT_ACCESS.md) |
+| Alias Access em variáveis locais | [Alias Access](docs/ALIAS_ACCESS.md) |
 | Marcar/verificar o binário final | [Binary Watermarking](docs/BINARY_WATERMARKING.md) |
 | Executar regressões | [Testes](docs/TESTS.md) |
 | Entender o código | [Índice técnico](docs/README.md) |
@@ -25,6 +26,7 @@ Consulte [`docs/CALLS.md`](docs/CALLS.md) para a arquitetura dos passes de chama
 
 - `constenc`, `substitution`, `mba` e `shuffle`: proteção de constantes/operações e reordenação local de instruções independentes.
 - `structaccess`: reescreve GEPs diretos de campos de structs como offsets de bytes, sem alterar layout.
+- `aliasaccess`: roteia acessos diretos a allocas locais elegíveis por slots de ponteiro.
 - `bcf`, `flattening`, `split`: transformações de fluxo de controle.
 - `fpart`: extrai loops naturais elegíveis para funções auxiliares.
 - `strenc`: criptografia de strings literais elegíveis.
