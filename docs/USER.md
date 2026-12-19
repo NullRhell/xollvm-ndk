@@ -741,30 +741,47 @@ uint32_t decode(uint32_t x, uint32_t y);
 
 ### icall
 
-Replaces a direct call or `invoke` whose callee is a known function with an
-indirect call through the same kind of encrypted pointer table. Internal and
-external symbols both work: the initializer lowers a local function with
-PC-relative addressing and an external one through the GOT, so a shared library
-does not gain a text relocation.
+Converts eligible direct calls and `invoke` instructions into indirect calls.
+The default `mode=resolver` creates a **private runtime resolver per caller
+function**, with a local ID map and (by default) a private atomic cache per
+unique callee. The resolver dispatches by ID on a cache miss; cache hits still
+pay for one resolver call and an atomic acquire load.
 
-Skipped, because rewriting them is unsafe or meaningless: intrinsics, inline
-asm, `musttail`, vararg calls, `llvm.*` / `__obf_*` / `__strenc*` / `__vm_*`
-helpers, and obfuscator-generated functions. `invoke` keeps its normal and
-unwind edges, calling convention, and operand bundles. `vcall` does not wrap
-the initializer (it is marked generated).
+`mode=table` selects the legacy encrypted pointer table. It supports
+`scope=function` or `scope=module`; resolver mode requires
+`scope=function`. External declarations such as libc and Android APIs are
+left as direct imports by default. `external=include` only routes them through
+the resolver; it does **not** hide their names or remove ELF dependencies.
+This pass does not use `dlopen`/`dlsym` to mask imports.
 
-Runs after `flattening` and after `vm` (the VM builds a static callee table and
-cannot see through an indirect call), and before `vcall`.
+Skipped: intrinsics, inline asm, `musttail`, varargs, `llvm.*` helpers, and
+obfuscator-generated helpers (except explicitly tagged `fw` thunks).
+`invoke` keeps its normal and unwind edges, calling convention, and operand
+bundles. The generated resolver and cache are private to the annotated caller.
+
+Runs after `flattening` and after `vm`, before `vcall`. `fw` runs before
+`icall`; an `icall` selection may indirect the outer call to a generated
+forwarding wrapper, while wrapper bodies are not recursively transformed.
 
 | Key | Default | Range | Meaning |
 |---|---:|---:|---|
 | `prob` | 100 | 0–100 | Probability (%) of converting an eligible call. |
 | `maxSites` / `max` / `sites` | 0 | 0–100000 | Cap on converted calls (0 = no cap). |
-| `level` | 0 | 0–3 | Same presets as `indbr`. |
-| `scope` | `function` | `function` / `module` | Per-function table, or one module table. |
+| `level` | 0 | 0–3 | Presets for probability and maxSites. |
+| `mode` | `resolver` | `resolver` / `table` | Per-function runtime resolver or legacy encrypted pointer table. |
+| `cache` | 1 | 0 / 1, false / true, off / on | Atomic per-callee cache; used only by resolver mode. |
+| `scope` | `function` | `function` / `module` | Resolver requires function; table mode supports both. |
+| `external` | `skip` | `skip` / `include` | Whether external declarations are routed through the resolver; imports remain visible. |
 
 ```c
-__attribute__((annotate("obf: icall(prob=100,scope=function)")))
+__attribute__((annotate("obf: icall(prob=100,mode=resolver,cache=1,external=skip)")))
+uint32_t dispatch(uint32_t x);
+```
+
+For the legacy shared module table:
+
+```c
+__attribute__((annotate("obf: icall(mode=table,scope=module,prob=100)")))
 uint32_t dispatch(uint32_t x);
 ```
 
