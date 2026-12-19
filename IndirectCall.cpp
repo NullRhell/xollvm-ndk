@@ -184,6 +184,11 @@ PreservedAnalyses IndirectCallPass::run(Function& F, FunctionAnalysisManager& AM
 		Mode = PC->params.at("mode");
 	for (char& Ch : Mode)
 		Ch = (char)std::tolower((unsigned char)Ch);
+	if (Mode == "resolver" && Cfg.moduleScope) {
+		errs() << "[icall] " << F.getName()
+		       << ": mode=resolver currently requires scope=function\\n";
+		return PreservedAnalyses::all();
+	}
 	if (Mode != "resolver" && Mode != "table") {
 		errs() << "[icall] " << F.getName()
 		       << ": invalid mode '" << Mode
