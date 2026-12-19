@@ -121,7 +121,7 @@ PreservedAnalyses AliasAccessPass::run(Function &F,
     Type *PtrTy = PointerType::getUnqual(F.getContext());
 
     AllocaInst *AliasSlot = EntryBuilder.CreateAlloca(
-        PtrTy, nullptr, Slot.Allocation->getName() + ".alias.slot");
+        PtrTy, nullptr, Twine(Slot.Allocation->getName()) + ".alias.slot");
     StoreInst *Init = EntryBuilder.CreateStore(Slot.Allocation, AliasSlot);
     Init->setDebugLoc(Slot.Allocation->getDebugLoc());
 
@@ -130,7 +130,7 @@ PreservedAnalyses AliasAccessPass::run(Function &F,
         continue;
       IRBuilder<> B(Access);
       LoadInst *Alias = B.CreateLoad(
-          PtrTy, AliasSlot, Slot.Allocation->getName() + ".alias.ptr");
+          PtrTy, AliasSlot, Twine(Slot.Allocation->getName()) + ".alias.ptr");
       Alias->setDebugLoc(Access->getDebugLoc());
       if (auto *LI = dyn_cast<LoadInst>(Access))
         LI->setOperand(0, Alias);
