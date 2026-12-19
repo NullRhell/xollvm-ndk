@@ -750,8 +750,7 @@ pay for one resolver call and an atomic acquire load.
 `mode=table` selects the legacy encrypted pointer table. It supports
 `scope=function` or `scope=module`; resolver mode requires
 `scope=function`. External declarations such as libc and Android APIs are
-left as direct imports by default. `external=include` only routes them through
-the resolver; it does **not** hide their names or remove ELF dependencies.
+left as direct imports by default. `external=include` routes them through the selected indirection mode; it does **not** hide their names or remove ELF dependencies.
 This pass does not use `dlopen`/`dlsym` to mask imports.
 
 Skipped: intrinsics, inline asm, `musttail`, varargs, `llvm.*` helpers, and
