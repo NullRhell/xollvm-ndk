@@ -916,6 +916,18 @@ MBAConfig MBAConfig::fromPassConfig(const PassConfig& pc) {
 	MBAConfig cfg;
 	cfg.enable = pc.enabled;
 	try {
+		// strategy=linear selects pure linear MBA identities for AND/OR/XOR.
+		// strategy=advanced retains the existing recursive/inflated pipeline.
+		if (pc.params.count("strategy")) {
+			const std::string& Strategy = pc.params.at("strategy");
+			if (Strategy == "linear")
+				cfg.linearOnly = true;
+			else if (Strategy == "advanced" || Strategy == "default")
+				cfg.linearOnly = false;
+			else
+				throw std::runtime_error("strategy must be linear or advanced");
+		}
+
 		// preset=<light|medium|high|max>: shortcut bundle applied BEFORE the
 		// explicit knobs below, so any explicit param in the annotation overrides
 		// the preset (same convention as the vm pass).
