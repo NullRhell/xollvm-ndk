@@ -48,6 +48,10 @@ jobs:
           clang-21 watermark-fixture.c -o watermark-fixture
           python utils/binary_watermark.py --objcopy "$(command -v llvm-objcopy-21)" embed watermark-fixture --id "ci-smoke-llvm21" --project "xOLLVM CI"
           python utils/binary_watermark.py --objcopy "$(command -v llvm-objcopy-21)" verify watermark-fixture | grep -q "ci-smoke-llvm21"
+          if python utils/binary_watermark.py --objcopy "$(command -v llvm-objcopy-21)" embed watermark-fixture --id "duplicate"; then
+            echo "watermark duplicado foi aceito indevidamente"
+            exit 1
+          fi
 
       - name: Smoke test do allow-list exato
         run: |
