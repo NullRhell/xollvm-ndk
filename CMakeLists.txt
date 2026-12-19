@@ -102,6 +102,7 @@ set(OBF_SOURCES
   FunctionMerging.cpp
   StringEncryption.cpp
   VirtualCall.cpp
+  FunctionWrapper.cpp
   EncryptedPtrTable.cpp
   IndirectBranch.cpp
   IndirectCall.cpp
