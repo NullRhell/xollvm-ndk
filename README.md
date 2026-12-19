@@ -312,6 +312,31 @@ clang.exe MD5: 732644D5FCF5E9878C2E0DDD58ED80D0
 
 ---
 
+---
+
+## Perfis de compilação e seleção inteligente
+
+O repositório inclui perfis prontos em `profiles/compilation-profiles.json`:
+
+- `fast`: menor custo;
+- `balanced`: equilíbrio recomendado;
+- `hardened`: maior intensidade em funções selecionadas;
+- `vm-diverse`: diversificação da VM para poucas funções críticas.
+
+Para gerar métricas de uma unidade de tradução:
+
+```bash
+clang++ -O1 -emit-llvm -S src.cpp -o build/src.ll
+opt -passes=obf-metrics -disable-output build/src.ll > build/src.metrics.jsonl
+python utils/obf_profile.py --profile balanced --metrics build/src.metrics.jsonl
+```
+
+O seletor gera argumentos para `-obf-default` e `-obf-include`. O segundo aplica o perfil somente aos nomes de ligação exatos escolhidos pelas métricas. No Windows PowerShell, acrescente `--format powershell` para gerar o array de argumentos.
+
+Guia completo: [Perfis de compilação e seleção inteligente](docs/PERFIS.md).
+
+**Nota sobre particionamento:** o pass atual `split` divide blocos básicos dentro de uma função. Ele não realiza outlining em funções auxiliares. O particionamento real de funções permanece como desenvolvimento separado.
+
 ## Licença
 
 Apache-2.0 WITH LLVM-exception. Veja [`LICENSE`](LICENSE).
