@@ -91,6 +91,7 @@ set(OBF_SOURCES
   ArchaicWatermark.cpp
   ObfuscationPipeline.cpp
   Substitution.cpp
+  ShuffleOperations.cpp
   BogusControlFlow.cpp
   SplitBasicBlock.cpp
   FunctionPartitioning.cpp
