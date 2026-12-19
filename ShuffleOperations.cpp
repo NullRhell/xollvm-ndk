@@ -22,40 +22,7 @@ STATISTIC(NumShuffleSwaps, "Number of independent instruction swaps");
 
 namespace {
 
-struct ShuffleOperationsConfig {
-  bool Enable = false;
-  unsigned Prob = 35;
-  unsigned MaxSites = 32; // 0 = unlimited
 
-  static ShuffleOperationsConfig fromPassConfig(const PassConfig &PC) {
-    ShuffleOperationsConfig C;
-    C.Enable = PC.enabled;
-    try {
-      for (const auto &KV : PC.params) {
-        std::string Key = KV.first;
-        std::transform(Key.begin(), Key.end(), Key.begin(),
-                       [](unsigned char Ch) { return (char)std::tolower(Ch); });
-        size_t Used = 0;
-        if (Key == "prob") {
-          unsigned long V = std::stoul(KV.second, &Used, 10);
-          if (Used != KV.second.size() || V > 100)
-            throw std::out_of_range("prob must be in 0..100");
-          C.Prob = (unsigned)V;
-        } else if (Key == "maxsites") {
-          unsigned long V = std::stoul(KV.second, &Used, 10);
-          if (Used != KV.second.size() || V > 10000)
-            throw std::out_of_range("maxSites must be in 0..10000");
-          C.MaxSites = (unsigned)V;
-        }
-      }
-    } catch (const std::exception &E) {
-      errs() << "[shuffle] invalid parameter: " << E.what()
-             << "; disabling pass for this function\n";
-      C.Enable = false;
-    }
-    return C;
-  }
-};
 
 static bool isShuffleCandidate(const Instruction &I) {
   if (I.isTerminator() || isa<PHINode>(I) || isa<AllocaInst>(I) ||
@@ -109,7 +76,7 @@ PreservedAnalyses ShuffleOperationsPass::run(Function &F,
 
   ShuffleOperationsConfig Cfg =
       ShuffleOperationsConfig::fromPassConfig(*PC);
-  if (!Cfg.Enable || Cfg.Prob == 0)
+  if (!Cfg.validate() || !Cfg.enable || Cfg.prob == 0)
     return PreservedAnalyses::all();
 
   auto &FOC = *AM.getResult<FunctionObfContextAnalysis>(F);
@@ -149,7 +116,7 @@ PreservedAnalyses ShuffleOperationsPass::run(Function &F,
       }
 
       HadCandidate = true;
-      if (SelectRng.range(100) >= Cfg.Prob) {
+      if (SelectRng.range(100) >= Cfg.prob) {
         ++I;
         continue;
       }
@@ -161,7 +128,7 @@ PreservedAnalyses ShuffleOperationsPass::run(Function &F,
       ++Swaps;
       I += 2;
 
-      if (Cfg.MaxSites != 0 && Swaps >= Cfg.MaxSites)
+      if (Cfg.maxSites != 0 && Swaps >= Cfg.maxSites)
         break;
     }
 
