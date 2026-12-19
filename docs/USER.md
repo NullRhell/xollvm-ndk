@@ -1,7 +1,6 @@
-# USER GUIDE
+# Guia do usuário
 
-This guide explains how to **enable and tune** the obfuscation pipeline, how to generate
-**JSON/HTML reports**, and how to troubleshoot correctness and performance issues.
+Este guia explica como ativar e configurar a pipeline de ofuscação, gerar relatórios JSON/HTML e investigar problemas de compatibilidade, correção e desempenho.
 
 ## Table of contents
 
@@ -208,6 +207,30 @@ opt -passes=obf-metrics -S test.ll -o /dev/null > metrics.jsonl
 ```
 
 ---
+
+## Ocultação de chamadas (Call Hiding)
+
+O Archaic oferece duas estratégias por função:
+
+- **`callhiding` / `icall`:** substitui chamadas diretas elegíveis por chamadas indiretas. O destino é recuperado de uma tabela de ponteiros criptografados.
+- **`vcall`:** virtualiza chamadas elegíveis usando thunks e tabelas de despacho.
+
+A opção `callhiding` é um alias de `icall`; não cria um segundo passe nem executa a transformação duas vezes. Os parâmetros e limites são os mesmos.
+
+Exemplo de configuração individual:
+
+```cpp
+#define OBF(spec) __attribute__((annotate("obf: " spec)))
+
+OBF("callhiding(prob=100,maxSites=16,scope=function)")
+int calcular(int x) {
+    return etapa_a(x) + etapa_b(x);
+}
+```
+
+O passe ignora, entre outros casos, intrinsics, chamadas variádicas, `musttail`, assembly inline e funções auxiliares geradas pelo ofuscador. Chamadas elegíveis preservam a convenção de chamada; `invoke` mantém os destinos normal e de exceção. A cobertura deve ser confirmada nos testes de cada alvo.
+
+Para combinar estratégias sem duplicar o trabalho, use `callhiding` ou `icall` para a tabela indireta e `vcall` somente quando desejar a estratégia de virtualização de chamadas.
 
 ## Global command-line options
 
