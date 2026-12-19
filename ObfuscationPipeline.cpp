@@ -13,6 +13,7 @@
 #include "llvm/Transforms/Obfuscator/SemanticDiffusion.h"
 #include "llvm/Transforms/Obfuscator/StringEncryption.h"
 #include "llvm/Transforms/Obfuscator/VirtualCall.h"
+#include "llvm/Transforms/Obfuscator/FunctionWrapper.h"
 #include "llvm/Transforms/Obfuscator/IndirectBranch.h"
 #include "llvm/Transforms/Obfuscator/IndirectCall.h"
 #include "llvm/Transforms/Obfuscator/IndirectGlobal.h"
@@ -41,7 +42,7 @@ ObfuscationPipeline::getOrderingRules() {
 	// merged super-functions get amplified by everything that follows.
 	rules["fmerge"] = PassOrderingRules{
 		{},  // before: nothing (runs first)
-		{"mba","substitution","split","sdiff","bcf","vcall","icall","indbr","indgv","flattening","shield","adec","strenc"},
+		{"mba","substitution","split","sdiff","bcf","fw","vcall","icall","indbr","indgv","flattening","shield","adec","strenc"},
 		{}
 	};
 
@@ -49,7 +50,7 @@ ObfuscationPipeline::getOrderingRules() {
 	// other pass rewrites the arithmetic around them).
 	rules["constenc"] = PassOrderingRules{
 		{},
-		{"mba", "substitution", "vcall", "icall", "indbr", "indgv", "split", "sdiff", "bcf", "flattening", "shield"},
+		{"mba", "substitution", "fw", "vcall", "icall", "indbr", "indgv", "split", "sdiff", "bcf", "flattening", "shield"},
 		{}
 	};
 
@@ -75,8 +76,17 @@ ObfuscationPipeline::getOrderingRules() {
 	// default). Sequencing flattening first lets both passes coexist
 	// in combo pipelines under strict-skip enforcement.
 	rules["vcall"] = PassOrderingRules{
-		{"mba", "split", "sdiff", "bcf", "flattening"},
+		{"mba", "split", "sdiff", "bcf", "flattening", "fw"},
 		{},
+		{}
+	};
+
+	// FunctionWrapper creates per-call-site forwarding thunks. Run it after
+	// CFG shaping but before icall/vcall so those passes can optionally operate
+	// on the outer call to the generated wrapper.
+	rules["fw"] = PassOrderingRules{
+		{"mba", "substitution", "split", "sdiff", "bcf", "flattening", "vm"},
+		{"icall", "vcall", "shield", "adec"},
 		{}
 	};
 
@@ -151,7 +161,7 @@ ObfuscationPipeline::getOrderingRules() {
 	// icall hides direct callees. vm (and flattening) must run first, while
 	// calls are still direct — same reason vcall is sequenced here.
 	rules["icall"] = PassOrderingRules{
-		{"mba", "substitution", "split", "sdiff", "bcf", "flattening", "vm", "indbr"},
+		{"mba", "substitution", "split", "sdiff", "bcf", "flattening", "vm", "indbr", "fw"},
 		{"vcall", "shield", "adec"},
 		{}
 	};
@@ -420,6 +430,9 @@ void ObfuscationPipeline::buildPipeline(FunctionPassManager& FPM,
 		else if (passName == "substitution") {
 			add(SubstitutionPass(), passName, false);
 		}
+		else if (passName == "fw") {
+			add(FunctionWrapperPass(), passName, false);
+		}
 		else if (passName == "vcall") {
 			add(VirtualCallPass(), passName, false);
 		}
@@ -498,6 +511,11 @@ std::vector<ObfPassEntry> ObfuscationPipeline::getPassEntries(
 		else if (passName == "substitution") {
 			E.Run = [](Function& F, FunctionAnalysisManager& AM) {
 				return SubstitutionPass().run(F, AM);
+				};
+		}
+		else if (passName == "fw") {
+			E.Run = [](Function& F, FunctionAnalysisManager& AM) {
+				return FunctionWrapperPass().run(F, AM);
 				};
 		}
 		else if (passName == "vcall") {
