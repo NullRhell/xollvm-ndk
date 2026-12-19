@@ -11,9 +11,10 @@ from ._common import (
 
 
 # `vm` conflicts with `flattening` and with `indbr` (enforceConflicts fatal).
-# Strip vm from combos that include flattening so rt_combo_all and
-# rt_kitchen_sink can actually run end-to-end. Dedicated vm tests live in
-# cases/vm.py; indbr/icall/indgv IR checks live in cases/indirect.py.
+# Keep the two new experimental passes out of broad strict combos: shuffle
+# and structaccess have dedicated fixtures so a missing eligible site in an
+# unrelated function does not become a false strict-skip failure. Dedicated
+# vm tests live in cases/vm.py; indirect IR checks live in cases/indirect.py.
 _COMBO_PASSES         = [p for p in PASSES if p not in ("vm", "shuffle", "structaccess")]
 _COMBO_PASSES_W_ADEC  = [p for p in ALL_PASSES_WITH_ADEC if p not in ("vm", "shuffle", "structaccess")]
 
