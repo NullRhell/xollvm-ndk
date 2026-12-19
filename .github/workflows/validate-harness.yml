@@ -1,0 +1,53 @@
+name: Validar harness de testes do xOLLVM
+
+on:
+  push:
+    branches:
+      - feature/phase-1-core-stabilization
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validar-harness:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Baixar repositório
+        uses: actions/checkout@v4
+
+      - name: Configurar Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Verificar sintaxe Python
+        run: python -m compileall -q utils
+
+      - name: Carregar catálogo de testes e gates
+        run: python utils/obf_runtime_tests.py --list
+
+      - name: Validar modelo de regressão do indgv
+        working-directory: utils
+        run: |
+          python - <<'PY'
+          import programs
+          source = programs.render(
+              "indirect.globals_atomic_volatile",
+              annotation='__attribute__((annotate("obf: indgv(prob=100)")))',
+          )
+          required = (
+              "g_volatile",
+              "g_atomic",
+              "__atomic_fetch_add",
+              "g_tls",
+              "obf_target",
+          )
+          missing = [token for token in required if token not in source]
+          if missing:
+              raise SystemExit(f"modelo indgv incompleto: {missing}")
+          print("Modelo atomic/volatile/TLS carregado corretamente.")
+          PY
