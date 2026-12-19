@@ -21,6 +21,10 @@ Opções: `prob=0..100` (padrão 35) e `maxSites=0..10000` (padrão 32; 0 = sem 
 
 O pass `structaccess` converte GEPs diretos e constantes de campos de structs em GEPs de byte-offset calculados pelo `DataLayout`. Exemplo de configuração: `structaccess(prob=70,maxSites=24)`. A primeira versão só altera GEPs `inbounds` com índices `{0, field}` constantes em address space 0; não altera layout ou ABI. Consulte [o guia completo](STRUCT_ACCESS.md).
 
+## Basic Block Duplication
+
+O pass experimental `bbdup` duplica blocos com branch simples e operações inteiras puras, redirecionando uma aresta de predecessor e replicando as entradas PHI necessárias nos sucessores. Exemplo: `bbdup(prob=25,maxSites=4)`. A primeira versão rejeita PHIs no bloco original, loops próprios, chamadas, stores, atomics, volatile, EH, indirectbr e usos externos arbitrários. Consulte [o guia completo](BASIC_BLOCK_DUPLICATION.md).
+
 ## Alias Access
 
 O pass `aliasaccess` adiciona um slot de ponteiro local para redirecionar loads/stores diretos de allocas elegíveis. Exemplo: `aliasaccess(prob=60,maxSites=16)`. A primeira versão ignora ponteiros escapados, GEPs, intrínsecos de lifetime, acessos volatile/atomic e allocas dinâmicas. Consulte [o guia completo](ALIAS_ACCESS.md).
