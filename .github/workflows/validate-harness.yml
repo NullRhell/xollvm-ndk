@@ -30,6 +30,9 @@ jobs:
       - name: Carregar catálogo de testes e gates
         run: python utils/obf_runtime_tests.py --list
 
+      - name: Testar seletor de perfis e seleção de funções
+        run: python utils/obf_profile.py --self-test
+
       - name: Validar modelo de regressão do indgv
         working-directory: utils
         run: |
