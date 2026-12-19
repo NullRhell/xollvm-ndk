@@ -25,8 +25,9 @@ namespace {
 
 
 static bool isShuffleCandidate(const Instruction &I) {
-  if (I.isTerminator() || isa<PHINode>(I) || isa<AllocaInst>(I) ||
-      isa<CallBase>(I) || I.isEHPad() || I.mayReadOrWriteMemory() ||
+  if (I.isTerminator() || isa<DbgInfoIntrinsic>(I) || isa<PHINode>(I) ||
+      isa<AllocaInst>(I) || isa<CallBase>(I) || I.isEHPad() ||
+      I.mayReadOrWriteMemory() ||
       I.mayHaveSideEffects())
     return false;
 
@@ -97,8 +98,7 @@ PreservedAnalyses ShuffleOperationsPass::run(Function &F,
 
     SmallVector<Instruction *, 32> Snapshot;
     for (Instruction &I : BB)
-      if (!isa<DbgInfoIntrinsic>(I))
-        Snapshot.push_back(&I);
+      Snapshot.push_back(&I);
 
     for (size_t I = 0; I + 1 < Snapshot.size();) {
       Instruction *A = Snapshot[I];
