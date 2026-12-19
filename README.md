@@ -158,10 +158,11 @@ São **16 passes**. Os parâmetros entre parênteses são opcionais.
 | `shield` | Anti-optimization shield | Barreiras voláteis e identidades opacas para impedir que o otimizador desfaça a ofuscação. |
 | `vm` | Code virtualization | Compila o corpo da função para um bytecode privado executado por uma VM. |
 | `indbr` 🆕 | Indirect branch | Troca `br` diretos por `indirectbr` via tabela criptografada de `blockaddress`. Seguro com `-fPIC`. |
+| `fw` 🆕 | Function Wrapper | Cria cadeias de funções intermediárias por call site, com profundidade e probabilidade configuráveis por função. |
 | `icall` 🆕 | Indirect call | Troca chamadas diretas por chamadas indiretas via resolver runtime por função, com cache atômico por destino. `mode=table` mantém a tabela criptografada legada. |
 | `indgv` 🆕 | Indirect global | Troca usos diretos de variáveis globais por cargas de uma tabela criptografada de endereços. Seguro com `-fPIC`. |
 
-`indbr` e `indgv` aceitam `prob`, `maxSites`, `level` (0–3) e `scope=function|module`. `icall` também aceita `mode=resolver|table`, `cache=0|1` e `external=include|skip`; no modo resolver, cada função recebe resolver/cache próprios e `scope=function` é obrigatório. `icall` não oculta nomes de APIs importadas. Detalhes em [`docs/INDIRECT.md`](docs/INDIRECT.md).
+`indbr` e `indgv` aceitam `prob`, `maxSites`, `level` (0–3) e `scope=function|module`. `fw` aceita `prob`, `depth`/`times`, `maxSites` e `external`; `icall` também aceita `mode=resolver|table`, `cache=0|1` e `external=include|skip`; no modo resolver, cada função recebe resolver/cache próprios e `scope=function` é obrigatório. `icall` não oculta nomes de APIs importadas. Detalhes em [`docs/INDIRECT.md`](docs/INDIRECT.md).
 
 ### Parâmetros do `strenc`
 
