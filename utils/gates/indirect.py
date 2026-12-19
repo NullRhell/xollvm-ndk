@@ -66,6 +66,14 @@ def icall_transformed(obf_ir: str) -> Optional[str]:
         return f"icall table is not a zeroinitializer: {line.strip()}"
     if "@callee_a" not in obf_ir and "@atoi" not in obf_ir:
         return "icall initializer does not reference the original callees"
+    if ".guard" not in obf_ir:
+        return "missing EncryptedPtrTable initialization guard"
+    if "cmpxchg" not in obf_ir:
+        return "initializer has no atomic claim operation"
+    if "load atomic" not in obf_ir:
+        return "initializer has no acquire load for the ready/wait state"
+    if "store atomic" not in obf_ir:
+        return "initializer has no release publication store"
     return None
 
 
