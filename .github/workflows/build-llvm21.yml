@@ -1,6 +1,7 @@
 name: "Build 0.1"
 
 # Windows x64, Linux x86_64 e macOS ARM64.
+# Execução solicitada pelo usuário: rebuild completo Build 0.1.
 on:
   push:
     branches: [Archaic]
