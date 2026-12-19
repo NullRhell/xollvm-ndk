@@ -54,28 +54,78 @@ def icall_transformed(obf_ir: str) -> Optional[str]:
         return "direct call to @callee_a survived in obf_target"
     if re.search(r"call\b[^\n]*@callee_b\b", body):
         return "direct call to @callee_b survived in obf_target"
-    if re.search(r"call\b[^\n]*@atoi\b", body):
-        return "direct call to external @atoi survived in obf_target"
-    # vararg must stay a direct call.
+    if not re.search(r"call\b[^\n]*@atoi\b", body):
+        return "external @atoi should remain direct by default"
     if not re.search(r"call\b[^\n]*@printf\b", body):
-        return "vararg @printf was rewritten or dropped; icall should have left it direct"
+        return "vararg @printf was rewritten or dropped"
+    if "__obf_icall_resolver_" in obf_ir:
+        if not re.search(r"call\b[^\n]*@__obf_icall_resolver_", body):
+            return "obf_target does not call its runtime resolver"
+        if not re.search(r"switch i32", obf_ir):
+            return "runtime resolver has no ID dispatch switch"
+        if ".cache" not in obf_ir:
+            return "default resolver cache global is missing"
+        if not re.search(r"load atomic ptr,[^\n]*acquire", obf_ir):
+            return "resolver cache has no acquire load"
+        if not re.search(r"store atomic ptr[^\n]*release", obf_ir):
+            return "resolver cache has no release store"
+        return None
     line = _global_line(obf_ir, ".obf.icall.")
     if line is None:
-        return "missing .obf.icall.* function-pointer table"
+        return "missing runtime resolver or legacy pointer table"
     if "zeroinitializer" not in line:
         return f"icall table is not a zeroinitializer: {line.strip()}"
-    if "@callee_a" not in obf_ir and "@atoi" not in obf_ir:
-        return "icall initializer does not reference the original callees"
-    if ".guard" not in obf_ir:
-        return "missing EncryptedPtrTable initialization guard"
-    if "cmpxchg" not in obf_ir:
-        return "initializer has no atomic claim operation"
-    if "load atomic" not in obf_ir:
-        return "initializer has no acquire load for the ready/wait state"
-    if "store atomic" not in obf_ir:
-        return "initializer has no release publication store"
+    if "@callee_a" not in obf_ir or "@callee_b" not in obf_ir:
+        return "legacy table does not reference both internal callees"
+    if ".guard" not in obf_ir or "cmpxchg" not in obf_ir:
+        return "legacy table has no atomic initialization guard"
+    if "load atomic" not in obf_ir or "store atomic" not in obf_ir:
+        return "legacy table has no acquire/release initialization"
     return None
 
+
+@register("icall_resolver_cached", needs="ir")
+def icall_resolver_cached(obf_ir: str) -> Optional[str]:
+    if "__obf_icall_resolver_" not in obf_ir:
+        return "runtime resolver is missing"
+    if ".cache" not in obf_ir:
+        return "resolver cache global is missing"
+    if not re.search(r"load atomic ptr,[^\n]*acquire", obf_ir):
+        return "resolver cache has no acquire load"
+    if not re.search(r"store atomic ptr[^\n]*release", obf_ir):
+        return "resolver cache has no release store"
+    return None
+
+
+@register("icall_resolver_uncached", needs="ir")
+def icall_resolver_uncached(obf_ir: str) -> Optional[str]:
+    if "__obf_icall_resolver_" not in obf_ir:
+        return "runtime resolver is missing"
+    if ".cache" in obf_ir:
+        return "cache=0 unexpectedly emitted a cache global"
+    if not re.search(r"switch i32", obf_ir):
+        return "runtime resolver has no ID dispatch switch"
+    return None
+
+
+@register("icall_per_function_isolation", needs="ir")
+def icall_per_function_isolation(obf_ir: str) -> Optional[str]:
+    primary = _body(obf_ir, "obf_target")
+    secondary = _body(obf_ir, "obf_target_secondary")
+    if not primary or not secondary:
+        return "both annotated callers must remain defined"
+    resolvers = re.findall(r"^define private [^\n]*@(__obf_icall_resolver_[^(]+)\(", obf_ir, re.MULTILINE)
+    if len(resolvers) < 2:
+        return f"expected two private resolvers, found {len(resolvers)}"
+    if not re.search(r"call\b[^\n]*@__obf_icall_resolver_obf_target\b", primary):
+        return "primary function does not call its own resolver"
+    if not re.search(r"call\b[^\n]*@__obf_icall_resolver_obf_target_secondary\b", secondary):
+        return "secondary function does not call its own resolver"
+    if "__obf_icall_resolver_obf_target.cache" not in obf_ir:
+        return "primary function cache is missing"
+    if "__obf_icall_resolver_obf_target_secondary.cache" in obf_ir:
+        return "secondary cache should be absent for cache=0"
+    return None
 
 @register("indgv_transformed", needs="ir")
 def indgv_transformed(obf_ir: str) -> Optional[str]:
@@ -128,7 +178,7 @@ def indirect_combo_markers(obf_ir: str) -> Optional[str]:
     missing = []
     if ".obf.indbr." not in obf_ir and "indirectbr" not in obf_ir:
         missing.append("indbr")
-    if ".obf.icall." not in obf_ir:
+    if ".obf.icall." not in obf_ir and "__obf_icall_resolver_" not in obf_ir:
         missing.append("icall")
     if ".obf.indgv." not in obf_ir:
         missing.append("indgv")
