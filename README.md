@@ -14,6 +14,7 @@ Consulte [`docs/CALLS.md`](docs/CALLS.md) para a arquitetura dos passes de chama
 | Usar anotações e parâmetros | [Guia do usuário](docs/USER.md) |
 | Escolher perfis e selecionar funções | [Perfis](docs/PERFIS.md) |
 | Particionar loops individualmente | [Function Partitioning](docs/FUNCTION_PARTITIONING.md) |
+| Embaralhar operações independentes | [Shuffle Operations](docs/SHUFFLE_OPERATIONS.md) |
 | Marcar/verificar o binário final | [Binary Watermarking](docs/BINARY_WATERMARKING.md) |
 | Executar regressões | [Testes](docs/TESTS.md) |
 | Entender o código | [Índice técnico](docs/README.md) |
@@ -21,7 +22,7 @@ Consulte [`docs/CALLS.md`](docs/CALLS.md) para a arquitetura dos passes de chama
 
 ## Recursos principais
 
-- `constenc`, `substitution` e `mba`: proteção de constantes e operações.
+- `constenc`, `substitution`, `mba` e `shuffle`: proteção de constantes/operações e reordenação local de instruções independentes.
 - `bcf`, `flattening`, `split`: transformações de fluxo de controle.
 - `fpart`: extrai loops naturais elegíveis para funções auxiliares.
 - `strenc`: criptografia de strings literais elegíveis.
