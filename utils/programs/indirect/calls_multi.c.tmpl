@@ -1,0 +1,23 @@
+#include <stdint.h>
+
+static __attribute__((noinline)) uint32_t callee_a(uint32_t x) {{
+    return (x * 7u) + 5u;
+}}
+
+static __attribute__((noinline)) uint32_t callee_b(uint32_t x) {{
+    return (x ^ 0x3C3C3C3Cu) - 2u;
+}}
+
+__attribute__((noinline, annotate("{annotation}")))
+uint32_t obf_target(uint32_t x) {{
+    return callee_a(x) + callee_b(x + 1u);
+}}
+
+__attribute__((noinline, annotate("{annotation_secondary}")))
+uint32_t obf_target_secondary(uint32_t x) {{
+    return callee_b(x) ^ callee_a(x + 2u);
+}}
+
+int main(void) {{
+    return (int)(obf_target(19u) ^ obf_target_secondary(23u));
+}}
