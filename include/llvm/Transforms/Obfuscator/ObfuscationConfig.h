@@ -120,6 +120,19 @@ namespace llvm {
 
 	// Per-caller forwarding wrappers. Each function gets its own selection
 	// budget and wrapper chain; external declarations are skipped by default.
+	// Extract selected non-entry basic blocks into private helper functions.
+	// This is distinct from fpart, which outlines natural loops.
+	struct FunctionOutlineConfig {
+		bool enable = false;
+		int prob = 25;
+		unsigned maxSites = 2; // 0 = unlimited per function
+		unsigned minInsts = 4;
+		unsigned maxInsts = 96;
+
+		static FunctionOutlineConfig fromPassConfig(const PassConfig& pc);
+		bool validate() const;
+	};
+
 	struct FunctionWrapperConfig {
 		bool enable = false;
 		int prob = 30;
