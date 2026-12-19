@@ -41,6 +41,8 @@
 | `utils/runner/` | Execução, comparação e geração de relatórios |
 | `.github/workflows/` | Compilação e validação automatizadas; `validate-harness.yml` verifica sintaxe Python, catálogo de testes e o novo modelo de regressão do `indgv` |
 | `docs/` | Documentação técnica e guias |
+| `profiles/` | Perfis versionados de compilação e critérios de seleção de funções |
+| `utils/obf_profile.py` | Seletor determinístico baseado nas métricas JSONL do LLVM |
 
 ## Convenções
 
