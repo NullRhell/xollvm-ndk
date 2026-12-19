@@ -55,6 +55,19 @@ call, or `mode=table,scope=module` to select the legacy module-wide table.
 
 `external=include` (default) routes calls to external declarations through that function's resolver. It does **not** conceal the imported symbol: the resolver still contains a reference to the external function, and the symbol/relocation remains statically discoverable. `external=skip` leaves calls to external declarations as ordinary direct calls. API hiding/name hashing for imports such as `dlopen` and `dlsym` is not part of this pass.
 
+## Function Wrapper pass (`fw`)
+
+The separate `fw` pass is inspired by Hikari's FunctionWrapper. For each
+selected call site it creates a chain of private, non-inlined forwarding
+functions. The chain depth is configurable per annotated function. The wrapper
+functions keep the original function type, calling convention, and ABI-relevant
+return/parameter attributes. Varargs, `musttail`, inline assembly, intrinsics,
+and calls with operand bundles are skipped.
+
+`fw` is ordered after CFG-shaping passes and before `icall` / `vcall`. It does
+not perform `dlopen`/`dlsym` lookup and does not hide imported API names;
+external symbols remain ordinary linker-visible references.
+
 ## What each pass rewrites
 
 | Pass | Rewrites | Leaves alone |
