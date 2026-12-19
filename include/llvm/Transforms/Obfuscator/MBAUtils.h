@@ -174,6 +174,11 @@ namespace llvm::obf {
 		Value* applyMBARecursive(IRBuilder<>& B, BinaryOperator* BO,
 			unsigned depth, Rng& RecRng);
 
+		/// Rewrite bitwise AND/OR/XOR with a selected linear-MBA identity.
+		/// This mode deliberately does not add runtime-zero terms or allocate
+		/// the per-function noise slot.
+		Value* applyLinearMBA(IRBuilder<>& B, BinaryOperator* BO, unsigned Variant);
+
 		// =========================================================================
 		// Advanced inflation helpers
 		// =========================================================================
