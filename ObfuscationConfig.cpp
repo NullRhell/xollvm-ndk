@@ -617,7 +617,7 @@ FunctionWrapperConfig::fromPassConfig(const PassConfig &pc) {
     }
   } catch (const std::exception &E) {
     errs() << "[fw] invalid parameter: " << E.what()
-           << "; disabling pass for this function\\n";
+           << "; disabling pass for this function\n";
     cfg.enable = false;
   }
 
@@ -628,15 +628,15 @@ bool FunctionWrapperConfig::validate() const {
   if (!enable)
     return true;
   if (prob < 0 || prob > 100) {
-    errs() << "[fw] prob must be in range 0..100\\n";
+    errs() << "[fw] prob must be in range 0..100\n";
     return false;
   }
   if (maxSites > 100000) {
-    errs() << "[fw] maxSites must be in range 0..100000\\n";
+    errs() << "[fw] maxSites must be in range 0..100000\n";
     return false;
   }
   if (depth < 1 || depth > 4) {
-    errs() << "[fw] depth must be in range 1..4\\n";
+    errs() << "[fw] depth must be in range 1..4\n";
     return false;
   }
   return true;
