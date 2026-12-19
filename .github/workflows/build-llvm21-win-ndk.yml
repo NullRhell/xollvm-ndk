@@ -1,4 +1,4 @@
-name: Build LLVM 21 Windows NDK (GNU default triple)
+name: "Build 0.1 — Windows NDK r30"
 
 # Windows-only rebuild of the xollvm LLVM 21.1.8 toolchain for the Android NDK r30.
 # Mirrors the windows-2022 "toolchain" job of build.yml, with ONE change:
@@ -12,6 +12,11 @@ on:
     branches:
       - Archaic
   workflow_dispatch:
+
+# Mantém somente a execução mais recente deste fluxo por branch.
+concurrency:
+  group: build-0-1-windows-ndk-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   toolchain-windows:
