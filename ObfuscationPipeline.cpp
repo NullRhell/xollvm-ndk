@@ -11,6 +11,7 @@
 #include "llvm/Transforms/Obfuscator/Substitution.h"
 #include "llvm/Transforms/Obfuscator/ShuffleOperations.h"
 #include "llvm/Transforms/Obfuscator/StructAccess.h"
+#include "llvm/Transforms/Obfuscator/AliasAccess.h"
 #include "llvm/Transforms/Obfuscator/MBAObfuscation.h"
 #include "llvm/Transforms/Obfuscator/ConstantEncryption.h"
 #include "llvm/Transforms/Obfuscator/SemanticDiffusion.h"
@@ -45,7 +46,7 @@ ObfuscationPipeline::getOrderingRules() {
 	// merged super-functions get amplified by everything that follows.
 	rules["fmerge"] = PassOrderingRules{
 		{},  // before: nothing (runs first)
-		{"mba","substitution","shuffle","structaccess","split","sdiff","bcf","vcall","icall","indbr","indgv","flattening","fw","shield","adec","strenc"},
+		{"mba","substitution","shuffle","structaccess","aliasaccess","split","sdiff","bcf","vcall","icall","indbr","indgv","flattening","fw","shield","adec","strenc"},
 		{}
 	};
 
@@ -53,7 +54,7 @@ ObfuscationPipeline::getOrderingRules() {
 	// other pass rewrites the arithmetic around them).
 	rules["constenc"] = PassOrderingRules{
 		{},
-		{"mba", "substitution", "shuffle", "structaccess", "fw", "vcall", "icall", "indbr", "indgv", "split", "sdiff", "bcf", "flattening", "shield"},
+		{"mba", "substitution", "shuffle", "structaccess", "aliasaccess", "fw", "vcall", "icall", "indbr", "indgv", "split", "sdiff", "bcf", "flattening", "shield"},
 		{}
 	};
 
@@ -84,6 +85,14 @@ ObfuscationPipeline::getOrderingRules() {
 	// in the default address space are eligible.
 	rules["structaccess"] = PassOrderingRules{
 		{"mba", "substitution", "shuffle"},
+		{"split", "bcf", "flattening"},
+		{}
+	};
+
+	// AliasAccess introduces local pointer-slot loads. Run after struct field
+	// rewriting and local instruction shuffling, before CFG-heavy passes.
+	rules["aliasaccess"] = PassOrderingRules{
+		{"mba", "substitution", "shuffle", "structaccess"},
 		{"split", "bcf", "flattening"},
 		{}
 	};
@@ -473,6 +482,9 @@ void ObfuscationPipeline::buildPipeline(FunctionPassManager& FPM,
 		else if (passName == "structaccess") {
 			add(StructAccessPass(), passName, false);
 		}
+		else if (passName == "aliasaccess") {
+			add(AliasAccessPass(), passName, false);
+		}
 		else if (passName == "fw") {
 			add(FunctionWrapperPass(), passName, false);
 		}
@@ -568,6 +580,11 @@ std::vector<ObfPassEntry> ObfuscationPipeline::getPassEntries(
 			E.Run = [](Function& F, FunctionAnalysisManager& AM) {
 				return StructAccessPass().run(F, AM);
 				};
+		}
+		else if (passName == "aliasaccess") {
+			E.Run = [](Function& F, FunctionAnalysisManager& AM) {
+				return AliasAccessPass().run(F, AM);
+			};
 		}
 		else if (passName == "fw") {
 			E.Run = [](Function& F, FunctionAnalysisManager& AM) {
