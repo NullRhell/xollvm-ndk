@@ -88,3 +88,16 @@ def strenc_percent_literal(obf_ir: str) -> Optional[str]:
     if "%s" not in obf_ir:
         return "printf format string was unexpectedly encrypted by default"
     return None
+
+
+@register("strenc_format_optin")
+def strenc_format_optin(obf_ir: str) -> Optional[str]:
+    # encfmt=1 should encrypt both the format directive and ordinary
+    # percent-containing text in this isolated fixture.
+    if "100% complete" in obf_ir:
+        return "ordinary percent-containing text remained plaintext with encfmt=1"
+    if "%s" in obf_ir:
+        return "printf format directive remained plaintext despite encfmt=1"
+    if "__strenc_chacha_decrypt" not in obf_ir:
+        return "ChaCha20 decrypt helper missing for encfmt=1 fixture"
+    return None
