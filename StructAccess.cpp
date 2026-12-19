@@ -110,9 +110,9 @@ PreservedAnalyses StructAccessPass::run(Function &F,
   }
 
   if (Rewritten == 0) {
-    llvm::obf::recordObfPassSkip(
-        FOC, "structaccess",
-        Candidates.empty() ? "no_eligible_struct_fields" : "probability_rejected");
+    if (Candidates.empty())
+      llvm::obf::recordObfPassSkip(FOC, "structaccess",
+                                   "no_eligible_struct_fields");
     return PreservedAnalyses::all();
   }
 
