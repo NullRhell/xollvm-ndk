@@ -1,166 +1,112 @@
-# Compilar o xOLLVM
+# Compilação do xOLLVM
 
-Este guia descreve os caminhos de compilação existentes neste repositório. A referência de desenvolvimento da branch Archaic é **LLVM 21.1.8**.
+Este guia cobre a linha **LLVM 21.1.8** da branch `Archaic`, incluindo builds de host, integração com Android NDK r30 e execução no Termux.
 
-## 1. Qual build usar?
+## 1. Matriz de toolchains
 
-| Necessidade | Caminho |
-|---|---|
-| Testar passes com opt no Linux | Plugin Obfuscator.so compilado contra LLVM 21.1.8 |
-| Usar Clang integrado ao Android NDK r30 no Windows | Workflow Windows com extensão estática |
-| Compilar/testar IR no telefone Android | Plugin nativo do Termux, com LLVM compatível |
-| Toolchain completo LLVM 21.1.8 | Workflow multiplataforma: Windows x64, Linux x86_64 e macOS ARM64 |
-| Toolchain Android NDK r30 no Windows | Workflow Windows dedicado com triple GNU para compatibilidade com Android Studio |
-| Plugin para Linux/macOS | Artefatos separados gerados pelo workflow multiplataforma |
-| Criar toolchain para outra plataforma/ABI | Exige build dedicada e validação própria |
+| Plataforma | Workflow | Artefato |
+|---|---|---|
+| Windows x64 | [Build LLVM 21](../.github/workflows/build-llvm21.yml) | Clang + opt + llvm-objcopy com xOLLVM integrado |
+| Linux x86_64 | [Build LLVM 21](../.github/workflows/build-llvm21.yml) | Clang + opt + llvm-objcopy com xOLLVM integrado |
+| macOS ARM64 | [Build LLVM 21](../.github/workflows/build-llvm21.yml) | Clang + opt + llvm-objcopy com xOLLVM integrado |
+| Windows / Android NDK r30 | [Build Windows NDK](../.github/workflows/build-llvm21-win-ndk.yml) | Toolchain Windows com triple padrão GNU |
+| Termux / Android ARM64 | [Script local](../scripts/build-termux.sh) | Build para o LLVM instalado no Termux; não é um NDK completo |
 
-## 2. Pré-requisitos do plugin LLVM 21.1.8
+O workflow LLVM 21 roda em push e pull request para `Archaic`, além de aceitar execução manual. Cada sistema é um job independente. O workflow NDK é separado porque usa configurações específicas para o host Windows e integração Android Studio.
 
-No Ubuntu 24.04, instale CMake, Ninja, Python 3 e os pacotes LLVM/Clang:
+## 2. Baixar os artefatos
 
-~~~bash
+1. Abra [GitHub Actions](https://github.com/YanRhell/xollvm-ndk/actions/workflows/build-llvm21.yml).
+2. Escolha uma execução concluída.
+3. Abra o job da plataforma desejada e baixe o artefato correspondente.
+4. Extraia o pacote e confira os executáveis em `bin/`: `clang`, `opt` e `llvm-objcopy`.
+
+Para Android Studio no Windows, execute também o workflow NDK r30 e baixe `xollvm-windows-llvm21-ndk-gnu-triple`. Mantenha uma cópia original do NDK para rollback.
+
+## 3. Compilar o plugin carregável no Linux
+
+No Ubuntu 24.04:
+
+```bash
 sudo apt-get update
 sudo apt-get install -y wget cmake ninja-build python3
 wget -qO llvm.sh https://apt.llvm.org/llvm.sh
 chmod +x llvm.sh
 sudo ./llvm.sh 21
-sudo apt-get install -y llvm-21-dev clang-21
-~~~
-
-Confirme a versão:
-
-~~~bash
+sudo apt-get install -y llvm-21-dev clang-21 llvm-21-tools
 llvm-config-21 --version
-clang-21 --version
-opt-21 --version
-~~~
+```
 
-O CI verifica se llvm-config-21 --version retorna exatamente 21.1.8. Compile o plugin contra a mesma versão de LLVM que será usada para carregá-lo.
+Confirme LLVM 21.1.8. Na raiz do repositório:
 
-## 3. Compilar o plugin no Linux
-
-Na raiz do repositório:
-
-~~~bash
+```bash
 cmake -S . -B build -G Ninja \
   -DLLVM_DIR="$(llvm-config-21 --cmakedir)" \
   -DCMAKE_C_COMPILER=clang-21 \
   -DCMAKE_CXX_COMPILER=clang++-21 \
   -DCMAKE_BUILD_TYPE=Release
+cmake --build build --target Obfuscator --parallel 2
+```
 
-cmake --build build --target Obfuscator -- -j2
-~~~
+O resultado esperado é `build/Obfuscator.so`. Carregue o plugin somente com ferramentas LLVM da mesma versão e arquitetura.
 
-O artefato esperado é:
+## 4. Smoke test do plugin
 
-~~~text
-build/Obfuscator.so
-~~~
-
-### Smoke test
-
-~~~bash
-cat > teste.c <<'EOF'
+```bash
+cat > sample.c <<'EOF'
 __attribute__((annotate("obf: constenc(prob=50),substitution(loop=1)")))
-int calcular(int x) {
-    int total = 0;
+int calculate(int x) {
+    int result = 0;
     for (int i = 0; i < x; ++i)
-        total += (i * 3) ^ 7;
-    return total;
+        result += (i * 3) ^ 7;
+    return result;
 }
 EOF
-
-clang-21 -O0 -emit-llvm -S teste.c -o teste.ll
+clang-21 -O0 -emit-llvm -S sample.c -o sample.ll
 opt-21 -load-pass-plugin=./build/Obfuscator.so \
-  -passes=obfuscation -obf-verify \
-  -S teste.ll -o teste.obf.ll
-opt-21 -passes=verify teste.obf.ll -disable-output
-~~~
+  -passes=obfuscation -obf-verify -S sample.ll -o sample.obf.ll
+opt-21 -passes=verify sample.obf.ll -disable-output
+```
 
-### Testar Function Partitioning
+## 5. Binary Watermarking
 
-~~~bash
-cat > fpart.c <<'EOF'
-__attribute__((annotate("obf: fpart(minBlocks=2,minInsts=1,maxBlocks=32,maxInsts=1000)")))
-int alvo(int n) {
-    int value = 0;
-    for (int i = 0; i < n; ++i)
-        value += (i & 1) ? i * 3 + 1 : i + 7;
-    return value;
-}
-EOF
+Depois de compilar e linkar o executável ou biblioteca:
 
-clang-21 -O0 -emit-llvm -S fpart.c -o fpart.ll
-opt-21 -load-pass-plugin=./build/Obfuscator.so \
-  -passes=obfuscation -obf-verify \
-  -S fpart.ll -o fpart.obf.ll
-grep -n 'alvo.fpart' fpart.obf.ll
-opt-21 -passes=verify fpart.obf.ll -disable-output
-~~~
+```bash
+python3 utils/binary_watermark.py embed build/libapp.so \
+  --id "com.exemplo.app:1.0.0:build-42" \
+  --project "MeuAplicativo" --version "1.0.0"
+python3 utils/binary_watermark.py verify build/libapp.so
+```
 
-O helper só é criado quando um loop passa nos critérios de elegibilidade e nos limites. A ausência do helper pode ser uma decisão conservadora do passe. Consulte [Function Partitioning](FUNCTION_PARTITIONING.md).
+No Windows, informe o caminho do executável `llvm-objcopy.exe` com `--objcopy`. Faça isso depois do link e antes de assinar/empacotar. Consulte [Binary Watermarking](BINARY_WATERMARKING.md).
 
-## 4. Android NDK r30 no Windows
+## 6. Termux (Android ARM64)
 
-Para integrar o passe ao Clang do NDK, use o workflow [build-llvm21-win-ndk.yml](../.github/workflows/build-llvm21-win-ndk.yml), que compila a extensão estática no toolchain Windows.
+O Termux usa Android/Bionic. Um plugin Linux/glibc não substitui um plugin nativo para Termux.
 
-1. Abra a aba Actions do repositório.
-2. Execute o workflow de build Windows/NDK na branch desejada.
-3. Baixe o artefato da execução concluída.
-4. Extraia para uma cópia do NDK r30, mantendo o original como backup.
-5. Configure o projeto Android para usar a cópia por meio de ndkPath.
-6. Remova a pasta .cxx do projeto antes da primeira compilação.
-
-Exemplo em Gradle Kotlin:
-
-~~~kotlin
-android {
-    ndkPath = "C:/ndk/xollvm-ndk-r30/android-ndk-r30"
-}
-~~~
-
-Exemplo no CMake:
-
-~~~cmake
-target_compile_options(minha_lib PRIVATE
-    "SHELL:-mllvm -enable-obfuscation"
-    "SHELL:-mllvm -obf-default=constenc(prob=50),substitution(loop=1)"
-)
-~~~
-
-**Atenção:** a compilação do toolchain Windows não prova que todas as ABIs Android, projetos CMake ou combinações de passes funcionem. Valide cada ABI usada no aplicativo e execute testes funcionais do APK e das bibliotecas .so.
-
-## 5. Compilar no Termux (Android ARM64)
-
-O Termux executa em Android/Bionic. Um plugin compilado para Linux/glibc não é um substituto para um plugin nativo do Termux.
-
-~~~bash
+```bash
 pkg update
 pkg install clang llvm cmake ninja python git
-llvm-config --version
-~~~
-
-A versão de llvm-config deve corresponder à versão com a qual o plugin será carregado. Para usar o script incluído:
-
-~~~bash
 git clone https://github.com/YanRhell/xollvm-ndk.git
 cd xollvm-ndk
 bash scripts/build-termux.sh
-~~~
+```
 
-O script salva os resultados em dist/termux-aarch64/. Esse caminho serve para testar e transformar LLVM IR com o LLVM instalado no Termux; não gera um NDK completo nem substitui automaticamente o compilador do Android Studio.
+O resultado fica em `dist/termux-aarch64/`. Esse fluxo serve para testar IR no LLVM do Termux; não gera um NDK completo para Android Studio.
 
-## 6. Problemas comuns
+## 7. Problemas comuns
 
 | Sintoma | Verificação |
 |---|---|
-| Plugin não carrega | Confira versão do opt, versão do plugin, arquitetura e caminho. |
-| Símbolos duplicados ao carregar | Não vincule uma segunda cópia estática de LLVM ao plugin carregável. |
-| aes_stub_bc.inc ausente | Reconfigure o CMake e confira a geração do alvo aes_stub_inc. |
-| CMake Android não encaminha -mllvm | Use um item SHELL:-mllvm <opção> separado por flag. |
-| fpart não cria helper | Confira preheader/latch, limites e exclusões de EH, varargs, musttail, callbr, indirectbr e alloca dentro da região. |
-| Build Windows consome muita memória | Use o workflow mantido e limite jobs de link; não eleve o paralelismo sem medir a RAM. |
+| Plugin não carrega | Versão, arquitetura e caminho de LLVM/Clang/opt. |
+| `aes_stub_bc.inc` ausente | Reconfigure CMake e confira o alvo `aes_stub_inc`. |
+| CMake não encaminha `-mllvm` | Use um item `SHELL:-mllvm <opção>` por flag. |
+| `fpart` não cria helper | Confira elegibilidade, limites e exclusões no guia de Function Partitioning. |
+| `llvm-objcopy` não encontrado | Passe o caminho completo em `--objcopy`. |
+| Watermark já existe | A ferramenta recusa duplicar a seção `.xollvm`; verifique o binário antes de tentar novamente. |
+| Build Windows consome muita RAM | Use o workflow oficial e não aumente o paralelismo de link sem medir a memória. |
 
-## 7. O que registrar na validação
+## 8. Evidências de validação
 
-Registre commit SHA, versão LLVM, sistema operacional, compilador host, comando CMake, target, ABI, workflow/run e resultado. Diferencie compilação, verificação de IR, teste de runtime e benchmark. Não marque uma etapa como validada se não foi executada.
+Registre commit SHA, versão LLVM, sistema, arquitetura, workflow/run, target/ABI e resultado. Diferencie compilação do toolchain, compilação do plugin, verificação de IR, runtime, watermark e benchmark. Um build host não valida automaticamente as ABIs Android.
