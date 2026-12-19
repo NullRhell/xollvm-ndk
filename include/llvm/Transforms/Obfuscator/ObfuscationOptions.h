@@ -14,6 +14,9 @@ namespace llvm {
 
 	extern llvm::cl::opt<bool> ObfSeedManifest;
 	extern llvm::cl::opt<bool> ObfSeedManifestMD;
+
+	// Optional Obfusheader-style visible watermark embedded in the module.
+	extern llvm::cl::opt<std::string> ObfWatermark;
 	extern llvm::cl::opt<bool> ObfVerify;
 
 
