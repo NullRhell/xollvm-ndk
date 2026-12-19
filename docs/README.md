@@ -9,6 +9,7 @@
 - [Compilação](BUILD.md) — dependências, configuração CMake e geração do compilador/plugin.
 - [Notas para desenvolvimento](DEV.md) — arquitetura interna, registro dos passes, pipeline, sementes, orçamento de IR e como adicionar um pass.
 - [Suíte de testes](TESTS.md) — testes de regressão, execução local, alvos cruzados e relatórios.
+- [Perfis de compilação e seleção inteligente](PERFIS.md) — perfis `fast`, `balanced`, `hardened`, `vm-diverse` e seleção determinística por métricas LLVM.
 
 ## Passes e mecanismos
 
