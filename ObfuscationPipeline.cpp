@@ -140,7 +140,7 @@ ObfuscationPipeline::getOrderingRules() {
 	// replace the structured CFG with dispatchers or indirect branches.
 	rules["fpart"] = PassOrderingRules{
 		{"mba", "substitution", "split", "sdiff"},
-		{"bcf", "flattening", "vcall", "icall", "indbr", "indgv", "vm", "shield", "adec"},
+		{"bbdup", "bcf", "flattening", "vcall", "icall", "indbr", "indgv", "vm", "shield", "adec"},
 		{}
 	};
 
@@ -153,7 +153,7 @@ ObfuscationPipeline::getOrderingRules() {
 
 	// BCF can run independently but better before flattening
 	rules["bcf"] = PassOrderingRules{
-		{"mba", "substitution", "split", "sdiff"},
+		{"mba", "substitution", "split", "sdiff", "bbdup"},
 		{"flattening"},
 		{}
 	};
@@ -165,14 +165,14 @@ ObfuscationPipeline::getOrderingRules() {
 	// the check only reports when the pass that owns the conflict list sorts
 	// before the other name.
 	rules["flattening"] = PassOrderingRules{
-		{"mba", "substitution", "split","sdiff", "bcf"},
+		{"mba", "substitution", "split","sdiff", "bbdup", "bcf"},
 		{"vcall", "icall", "indbr", "indgv", "adec"},
 		{"vm"}
 	};
 
 	// Shield runs after all obfuscation but before adec.
 	rules["shield"] = PassOrderingRules{
-		{"mba", "substitution", "split", "sdiff", "bcf", "vcall", "icall", "indbr", "indgv", "flattening"},
+		{"mba", "substitution", "split", "sdiff", "bbdup", "bcf", "vcall", "icall", "indbr", "indgv", "flattening"},
 		{"adec"},
 		{}
 	};
