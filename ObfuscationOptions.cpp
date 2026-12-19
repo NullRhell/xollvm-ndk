@@ -26,6 +26,11 @@ cl::opt<bool> llvm::ObfSeedManifestMD(
 	llvm::cl::desc("Also emit seed manifest into IR metadata"),
 	llvm::cl::init(false));
 
+cl::opt<std::string> llvm::ObfWatermark(
+	"obf-watermark",
+	cl::desc("Embed an Obfusheader-style ASCII watermark in the module (max 4096 bytes)"),
+	cl::init(""));
+
 cl::opt<bool> llvm::ObfVerify(
 	"obf-verify",
 	llvm::cl::desc("Verify IR after each obfuscation pass (fatal on failure)."),
