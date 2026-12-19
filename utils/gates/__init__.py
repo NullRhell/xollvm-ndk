@@ -72,3 +72,4 @@ from . import vm, vm_engine, vm_hardened, vm_regenc                 # noqa: E402
 from . import function_wrapper                                  # noqa: E402, F401
 from . import structaccess                                       # noqa: E402, F401
 from . import aliasaccess                                        # noqa: E402, F401
+from . import bbdup                                             # noqa: E402, F401
