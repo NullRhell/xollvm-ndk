@@ -928,9 +928,14 @@ namespace {
             else
                 J = Digits;
 
-            // Flags.
-            while (J < S.size() && IsOneOf(S[J], "-+ #0'I"))
+            // Flags. The space flag is valid only for signed integer and
+            // floating-point conversions; treating "% c" as a directive would
+            // incorrectly classify ordinary text such as "100% complete".
+            bool HasSpaceFlag = false;
+            while (J < S.size() && IsOneOf(S[J], "-+ #0'I")) {
+                HasSpaceFlag |= S[J] == ' ';
                 ++J;
+            }
 
             // Width, including positional '*' arguments.
             if (J < S.size() && S[J] == '*') {
@@ -975,8 +980,12 @@ namespace {
             }
 
             // Standard conversions plus common GNU/POSIX extensions.
-            if (J < S.size() && IsOneOf(S[J], "diouxXfFeEgGaAcspnCSm"))
-                return true;
+            if (J < S.size() && IsOneOf(S[J], "diouxXfFeEgGaAcspnCSm")) {
+                const char Conversion = S[J];
+                if (!HasSpaceFlag ||
+                    IsOneOf(Conversion, "di fFeEgGaA"))
+                    return true;
+            }
         }
         return false;
     }
