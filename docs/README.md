@@ -28,6 +28,7 @@ Este índice organiza os guias por tarefa. Identificadores de passes, flags e AP
 - [Compatibilidade LLVM](llvm-compatibility.md)
 - [Auditoria técnica](PHASE1_AUDIT.md)
 - [Auditoria Hikari e branch de teste](HIKARI_AUDIT.md)
+- [Auditoria de outros projetos OLLVM](OTHER_OLLVM_AUDIT.md)
 - [rdtscStretch opcional](optional-rdtsc.md)
 
 ## Mapa do repositório
