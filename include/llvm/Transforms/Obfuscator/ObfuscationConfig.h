@@ -168,6 +168,15 @@ namespace llvm {
 		bool validate() const;
 	};
 
+	// Duplicates only pure integer blocks with safe predecessor/PHI updates.
+	struct BasicBlockDuplicationConfig {
+		bool enable = false;
+		unsigned prob = 25;
+		unsigned maxSites = 4; // 0 = unlimited
+		static BasicBlockDuplicationConfig fromPassConfig(const PassConfig& pc);
+		bool validate() const;
+	};
+
 	struct ConstEncConfig {
 		bool     enable   = false;
 		int      prob     = 60;   // per-site %
