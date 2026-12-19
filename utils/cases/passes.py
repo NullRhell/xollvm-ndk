@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import programs
+
 from ._common import (
     ALL_PASSES_WITH_ADEC, PASSES, Registry, TestCase, ann_extra, ann_specs,
     pass_spec,
@@ -37,6 +39,19 @@ def register(reg: Registry, **_opts) -> None:
             ann_override=ann_specs([pass_spec("vcall", {"prob": 100, "encTable": 1})]),
             gates=["seed_determinism"], category="pass")
 
+    # StructAccess uses a real aggregate with direct constant field GEPs.
+    _structaccess_ann = ann_specs([
+        pass_spec("structaccess", {"prob": 100, "maxSites": 64})
+    ])
+    reg.add(
+        name="rt_structaccess_struct_value",
+        passes=["structaccess"],
+        ann_override=_structaccess_ann,
+        src_override=programs.render(
+            "edge.struct_value", annotation=_structaccess_ann),
+        category="pass",
+    )
+
     # ── Combos ────────────────────────────────────────────────────────
     # Combo pipelines stack MBA + Substitution + flattening + bcf etc.,
     # each of which can multiply IR independently. The default 50x IR
@@ -53,7 +68,7 @@ def register(reg: Registry, **_opts) -> None:
         ann_override=ann_extra("kitchen_sink"),
         extra_opts=_COMBO_BUDGET,
         expect_enabled=["mba", "substitution", "vcall", "split", "bcf",
-                        "sdiff", "flattening", "shield", "strenc", "adec", "shuffle"],
+                        "sdiff", "flattening", "shield", "strenc", "adec", "shuffle", "structaccess"],
         category="pass",
     )
 
