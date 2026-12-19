@@ -1,0 +1,28 @@
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+__attribute__((noinline, annotate("{annotation}")))
+uint32_t obf_target(uint32_t a, uint32_t b, uint32_t c) {
+    uint32_t value = a + b;
+    if ((a & 1u) != 0u) {
+        if (b > 7u)
+            value += c;
+    } else {
+        if (b < 7u)
+            value ^= c;
+    }
+
+    if ((c & 1u) != 0u)
+        return value + c;
+    return value ^ b;
+}
+
+int main(int argc, char **argv) {
+    uint32_t a = argc > 1 ? (uint32_t)strtoul(argv[1], 0, 0) : 0x12345678u;
+    uint32_t b = argc > 2 ? (uint32_t)strtoul(argv[2], 0, 0) : 0xA5A5A5A5u;
+    uint32_t c = argc > 3 ? (uint32_t)strtoul(argv[3], 0, 0) : 0x31415926u;
+    uint32_t result = obf_target(a, b, c);
+    printf("R=%u\n", result);
+    return (int)(result & 0xFFu);
+}
