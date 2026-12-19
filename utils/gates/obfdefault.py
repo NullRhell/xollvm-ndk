@@ -39,3 +39,20 @@ def obf_default_excluded(obf_ir: str) -> Optional[str]:
     if "indirectbr" in opted:
         return "skipped_target is noobf but was still rewritten"
     return None
+
+@register("obf_default_include", needs="ir")
+def obf_default_include(obf_ir: str) -> Optional[str]:
+    """Only the exact linkage name in -obf-include receives the global default."""
+    selected = _body(obf_ir, "obf_target")
+    unselected = _body(obf_ir, "skip_me_worker")
+    opted_out = _body(obf_ir, "skipped_target")
+    if not selected or not unselected or not opted_out:
+        return "missing one of the selector fixture functions"
+    if "indirectbr" not in selected:
+        return "exactly selected obf_target did not receive the global default"
+    if "indirectbr" in unselected:
+        return "unselected skip_me_worker received the global default"
+    if "indirectbr" in opted_out:
+        return "noobf skipped_target was transformed despite selector allow-list"
+    return None
+
