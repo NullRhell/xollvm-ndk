@@ -13,7 +13,7 @@ site invokes that resolver and then calls the returned pointer. With the
 default `cache=1`, the resolver checks a per-callee cache using an atomic
 acquire load; on a miss it selects the target and publishes it with an atomic
 release store. Concurrent misses are safe because a given ID always maps to
-the same immutable function address. The resolver call and atomic load remain
+the same immutable function address. Each transformed function owns its resolver, local ID map, and cache; no cache is shared between functions. The resolver call and atomic load remain
 on cache hits; `cache=0` disables the cache and uses the switch on every call.
 `scope=module` is not supported in resolver mode yet; use
 `mode=table,scope=module` for the legacy module table.
@@ -48,6 +48,12 @@ uint32_t dispatch(uint32_t x);
 
 Use `cache=0` to force the resolver to execute its target switch on every
 call, or `mode=table,scope=module` to select the legacy module-wide table.
+
+## Function-level isolation and external symbols
+
+`icall` runs as a function pass. Every function is selected and configured independently; resolver mode creates a separate private resolver and cache for each transformed function. A function can use its own annotation to override `prob`, `maxSites`, `cache`, and `external` without changing sibling functions.
+
+`external=include` (default) routes calls to external declarations through that function's resolver. It does **not** conceal the imported symbol: the resolver still contains a reference to the external function, and the symbol/relocation remains statically discoverable. `external=skip` leaves calls to external declarations as ordinary direct calls. API hiding/name hashing for imports such as `dlopen` and `dlsym` is not part of this pass.
 
 ## What each pass rewrites
 
