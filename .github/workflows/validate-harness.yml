@@ -39,6 +39,19 @@ jobs:
             -DCMAKE_BUILD_TYPE=Release
           cmake --build build --target Obfuscator -- -j2
 
+      - name: Smoke test do watermark visível no IR e no binário
+        run: |
+          printf 'int main(void) { return 0; }\n' > archaic-watermark.c
+          clang-21 -O0 -emit-llvm -S archaic-watermark.c -o archaic-watermark.ll
+          opt-21 -load-pass-plugin="$PWD/build/Obfuscator.so" \
+            -passes=obfuscation \
+            -obf-watermark=ARCHAIC_WATERMARK_CI \
+            -S archaic-watermark.ll -o archaic-watermark.obf.ll
+          grep -F '@__archaic_watermark' archaic-watermark.obf.ll
+          grep -F '@llvm.global_ctors' archaic-watermark.obf.ll
+          grep -F 'load volatile i8' archaic-watermark.obf.ll
+          clang-21 -O2 archaic-watermark.obf.ll -o archaic-watermark
+          strings archaic-watermark | grep -F 'ARCHAIC_WATERMARK_CI'
       - name: Testes unitários do Binary Watermarking
         run: python -m unittest utils.test_binary_watermark
 
