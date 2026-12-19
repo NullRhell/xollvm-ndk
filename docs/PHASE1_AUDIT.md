@@ -80,3 +80,32 @@ The Windows NDK build configures `LLVM_ENABLE_ASSERTIONS=OFF`, `LLVM_INCLUDE_TES
 7. Compare performance before and after each correction.
 
 No item is considered fixed until a corresponding test passes on a real build.
+
+
+## Implementation progress — EncryptedPtrTable
+
+**Branch:** `feature/phase-1-core-stabilization`
+
+The initial implementation now contains a per-table i8 initialization guard with these states:
+
+- `0`: uninitialized
+- `1`: one thread owns initialization
+- `2`: initialization completed
+
+The generated initializer uses an acquire load for the fast path, a strong compare-exchange (acquire-release on success, acquire on failure) to claim initialization, and a release store after all pointer slots are populated. Contending callers wait using acquire loads. Pointer slots remain volatile for the existing anti-folding intent; volatile is not relied upon for synchronization.
+
+The runtime test harness was extended so the existing `icall` IR gate checks for the guard, atomic claim, acquire loads, and release publication. A separate module-scope `icall` case was added to exercise the shared-table path.
+
+**Files changed:**
+- `EncryptedPtrTable.cpp`
+- `include/llvm/Transforms/Obfuscator/EncryptedPtrTable.h`
+- `utils/gates/indirect.py`
+- `utils/cases/indirect.py`
+
+**Important limitations:**
+- The changes have been committed to the feature branch, but have not yet been compiled against LLVM 21.1.8.
+- The IR gate is a structural regression check; it does not prove runtime race-freedom.
+- No ThreadSanitizer or concurrent runtime stress test has been executed.
+- No performance benchmark has been run. Every call still enters the initializer and performs an acquire load; this is intentionally a small fast path, but must be measured.
+
+**Status:** Implementation draft committed; build and runtime validation pending.
