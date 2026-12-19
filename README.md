@@ -26,7 +26,7 @@ Esta versão inclui os passes indiretos **`indbr`**, **`icall`** e **`indgv`** (
 
 - **LLVM/Clang 21.1.8** com o ofuscador xOLLVM embutido no `clang`, `clang++`, `clang-cl` e `opt` (extensão estática, sem plugin separado).
 - **Target padrão `x86_64-w64-windows-gnu`**, igual ao `clang` original do NDK r30 para Windows. Isso evita que o Android Studio / CMake tratem o compilador como `clang-cl` e falhem com erros de `/TP` (flags no estilo MSVC passadas para o driver GNU).
-- **Android ARM64 com `-fPIC`**: `indbr`, `icall` e `indgv` usam tabelas de ponteiros criptografadas preenchidas em tempo de execução com offsets relativos à própria tabela, sem relocations de texto (`DT_TEXTREL`) em `lib*.so`.
+- **Android ARM64 com `-fPIC`**: `indbr` e `indgv` usam tabelas de endereços preenchidas em tempo de execução; `icall` usa por padrão um resolver por função com cache atômico (`mode=resolver,cache=1`) e mantém a tabela criptografada antiga em `mode=table`. A implementação foi projetada para PIC; a validação final em ARM64 ainda está pendente.
 - **Três formas de aplicar a ofuscação**:
   1. **Por função** — `__attribute__((annotate("obf: ...")))`
   2. **Por arquivo / trecho** — `#pragma clang attribute push (...)`
@@ -158,10 +158,10 @@ São **16 passes**. Os parâmetros entre parênteses são opcionais.
 | `shield` | Anti-optimization shield | Barreiras voláteis e identidades opacas para impedir que o otimizador desfaça a ofuscação. |
 | `vm` | Code virtualization | Compila o corpo da função para um bytecode privado executado por uma VM. |
 | `indbr` 🆕 | Indirect branch | Troca `br` diretos por `indirectbr` via tabela criptografada de `blockaddress`. Seguro com `-fPIC`. |
-| `icall` 🆕 | Indirect call | Troca chamadas diretas por chamadas indiretas via tabela criptografada de ponteiros de função. Seguro com `-fPIC`. |
+| `icall` 🆕 | Indirect call | Troca chamadas diretas por chamadas indiretas via resolver runtime por função, com cache atômico por destino. `mode=table` mantém a tabela criptografada legada. |
 | `indgv` 🆕 | Indirect global | Troca usos diretos de variáveis globais por cargas de uma tabela criptografada de endereços. Seguro com `-fPIC`. |
 
-Os passes indiretos aceitam `prob`, `maxSites`, `level` (0–3) e `scope=function|module`. Detalhes em [`docs/INDIRECT.md`](docs/INDIRECT.md).
+`indbr` e `indgv` aceitam `prob`, `maxSites`, `level` (0–3) e `scope=function|module`. `icall` também aceita `mode=resolver|table` e `cache=0|1`; no modo resolver, `scope=function` é obrigatório. Detalhes em [`docs/INDIRECT.md`](docs/INDIRECT.md).
 
 ### Parâmetros do `strenc`
 
