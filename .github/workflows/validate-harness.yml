@@ -13,6 +13,64 @@ permissions:
   contents: read
 
 jobs:
+
+  build-llvm21:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Baixar repositório
+        uses: actions/checkout@v4
+
+      - name: Instalar LLVM 21
+        run: |
+          wget -qO llvm.sh https://apt.llvm.org/llvm.sh
+          chmod +x llvm.sh
+          sudo ./llvm.sh 21
+          sudo apt-get update
+          sudo apt-get install -y llvm-21-dev clang-21 cmake ninja-build python3
+          test "$(llvm-config-21 --version)" = "21.1.8"
+
+      - name: Compilar plugin xOLLVM
+        run: |
+          cmake -S . -B build -G Ninja \
+            -DLLVM_DIR="$(llvm-config-21 --cmakedir)" \
+            -DCMAKE_C_COMPILER=clang-21 \
+            -DCMAKE_CXX_COMPILER=clang++-21 \
+            -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --target Obfuscator -- -j2
+
+      - name: Smoke test do allow-list exato
+        run: |
+          cat > selector-smoke.c <<'EOF'
+          __attribute__((noinline)) int selected_fn(int x) {
+            if (x & 1) return x + 3;
+            return x - 5;
+          }
+          __attribute__((noinline)) int unselected_fn(int x) {
+            if (x & 1) return x + 7;
+            return x - 9;
+          }
+          EOF
+          clang-21 -O0 -emit-llvm -S selector-smoke.c -o selector-smoke.ll
+          opt-21 -load-pass-plugin="$PWD/build/Obfuscator.so" \
+            -passes=obfuscation \
+            -obf-default='indbr(prob=100)' \
+            -obf-include=selected_fn \
+            -S selector-smoke.ll -o selector-smoke.obf.ll
+          python - <<'PY'
+          from pathlib import Path
+          import re
+          ir = Path("selector-smoke.obf.ll").read_text()
+          def body(name):
+              match = re.search(r"define\\b[^@]*@" + re.escape(name) + r"\\([^)]*\\)[^{]*\\{(.*?)^\\}", ir, re.M | re.S)
+              if not match:
+                  raise SystemExit(f"função ausente: {name}")
+              return match.group(1)
+          if "indirectbr" not in body("selected_fn"):
+              raise SystemExit("selected_fn não recebeu o perfil")
+          if "indirectbr" in body("unselected_fn"):
+              raise SystemExit("unselected_fn recebeu o perfil indevidamente")
+          print("OK: -obf-include seleciona somente nomes exatos.")
+          PY
   validar-harness:
     runs-on: ubuntu-latest
     steps:
