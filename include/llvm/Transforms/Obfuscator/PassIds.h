@@ -12,7 +12,7 @@ namespace llvm::obf {
 		static constexpr llvm::StringRef Ids[] = {
 			"flattening", "bcf", "split", "fpart", "substitution", "mba", "fw", "vcall",
 			"strenc", "aes_stub", "sdiff", "adec", "shield", "vm", "constenc",
-			"fmerge", "indbr", "icall", "indgv"
+			"fmerge", "indbr", "icall", "indgv", "shuffle"
 		};
 		return Ids;
 	}
@@ -25,6 +25,8 @@ namespace llvm::obf {
 			return "flattening";
 		if (S == "substitution" || S == "sub")
 			return "substitution";
+		if (S == "shuffle" || S == "shuffleops" || S == "shuffle-ops")
+			return "shuffle";
 		if (S == "mba")
 			return "mba";
 		if (S == "bcf")
