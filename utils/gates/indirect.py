@@ -65,6 +65,23 @@ def fw_per_function_wrapped(obf_ir: str) -> Optional[str]:
     return None
 
 
+@register("fw_external_skip", needs="ir")
+def fw_external_skip(obf_ir: str) -> Optional[str]:
+    main_body = _body(obf_ir, "obf_target")
+    secondary_body = _body(obf_ir, "obf_target_secondary")
+    if not main_body or not secondary_body:
+        return "both annotated functions must be present"
+    if not re.search(r"call\b[^\n]*@atoi\b", main_body):
+        return "external @atoi call was wrapped despite external=skip"
+    if not re.search(r"call\b[^\n]*@atoi\b", secondary_body):
+        return "external @atoi call in secondary function was wrapped despite external=skip"
+    for body in (main_body, secondary_body):
+        for callee in ("callee_a", "callee_b"):
+            if re.search(rf"call\b[^\n]*@{callee}\b", body):
+                return f"internal @{callee} call was not wrapped"
+    return None
+
+
 @register("fw_icall_composed", needs="ir")
 def fw_icall_composed(obf_ir: str) -> Optional[str]:
     main_body = _body(obf_ir, "obf_target")
