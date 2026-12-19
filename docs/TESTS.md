@@ -61,6 +61,7 @@ python llvm/utils/obfuscator/obf_runtime_tests.py \
 - `rt_aliasaccess` e `rt_aliasaccess_local_scalar`: exercitam allocas locais; o gate verifica o slot de ponteiro e o load indireto.
 - `rt_bbdup_diamond`: constrói um fluxo de decisão com bloco de junção; o gate confirma que o bloco duplicado foi emitido.
 - `strenc_percent_literal` e `strenc_percent_format_optin`: verificam que texto comum com `%` é cifrado, formatos printf são preservados por padrão e `encfmt=1` os cifra explicitamente.
+- `rt_mba_linear_only`: verifica a transformação linear de AND/OR/XOR sem alocar noise slot nem injetar os componentes avançados.
 - Os dois passes ficam fora dos combos estritos gerais até a validação de build e testes AArch64; cada um tem fixture dedicado.
 
 ### Useful flags
