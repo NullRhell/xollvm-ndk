@@ -230,7 +230,8 @@
 /*----------------------------------------------------------------------------
  * fw                             alias: functionwrapper   Function Wrapper
  *   Wraps each selected direct call/invoke in a chain of private forwarding
- *   functions. Runs after CFG shaping and before icall/vcall.
+ *   functions. Special stack-bound ABI parameters are skipped. Runs after CFG
+ *   shaping and before icall/vcall.
  *
  *   prob       [0-100]   (30)  % of eligible call sites
  *   depth|times [1-8]     (2)  number of wrapper layers per call site
