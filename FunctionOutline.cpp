@@ -184,14 +184,14 @@ PreservedAnalyses FunctionOutlinePass::run(Function &F,
       continue;
 
     CodeExtractorAnalysisCache CEAC(F);
-    Function *Outlined = Extractor.extractCodeRegion(CEAC);
-    if (!Outlined)
+    Function *OutlinedFn = Extractor.extractCodeRegion(CEAC);
+    if (!OutlinedFn)
       continue;
 
     std::string HelperName =
         F.getName().str() + ".foutline." + std::to_string(Outlined + 1);
-    Outlined->setName(HelperName);
-    Outlined->addFnAttr(Attribute::NoInline);
+    OutlinedFn->setName(HelperName);
+    OutlinedFn->addFnAttr(Attribute::NoInline);
 
     ++OutlinedBasicBlocks;
     ++Outlined;
