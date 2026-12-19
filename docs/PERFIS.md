@@ -19,10 +19,13 @@ Os perfis são definidos em profiles/compilation-profiles.json. O seletor utils/
 
 | Perfil | Objetivo | Limite superior de seleção |
 |---|---|---:|
+| basic | Proteção leve e baixo overhead | 160 funções |
 | fast | Menor custo de compilação e código | 160 funções |
 | balanced | Equilíbrio entre custo e cobertura; inclui fpart | 100 funções |
 | hardened | Mais transformações; inclui fpart | 64 funções |
+| strong | Proteção reforçada com BCF, flattening e passes indiretos | 64 funções |
 | vm-diverse | VM diversificada em um conjunto pequeno | 24 funções |
+| maximum | VM diversificada e proteção agressiva em poucas funções | 16 funções |
 
 Os valores são tetos, não metas garantidas. Cada função ainda precisa passar pelos filtros e alcançar a pontuação mínima.
 
@@ -42,6 +45,8 @@ As métricas são específicas de cada arquivo/objeto. Em projetos com vários a
 ~~~bash
 python utils/obf_profile.py --profiles
 python utils/obf_profile.py --profile balanced --metrics build/src.metrics.jsonl
+python utils/obf_profile.py --profile strong --metrics build/src.metrics.jsonl
+python utils/obf_profile.py --profile maximum --metrics build/src.metrics.jsonl
 ~~~
 
 Para inspecionar a seleção como JSON:
@@ -113,3 +118,10 @@ python utils/obf_profile.py --self-test
 ~~~
 
 O teste Python verifica cálculo, ordenação, limites e filtros. A validação de fpart é executada pelo workflow LLVM 21.1.8; autotestes Python não demonstram que a transformação do LLVM IR está correta.
+
+
+## 10. Diferença entre strong e maximum
+
+`strong` usa transformações de fluxo de controle e indirecionamento, sem ativar VM. `maximum` usa VM diversificada e não combina `flattening` nem `indbr`, que são incompatíveis com a virtualização no pipeline atual. `maximum` deve ser aplicado somente a poucas funções críticas e exige testes de desempenho, estabilidade e tamanho do binário no dispositivo-alvo.
+
+Os perfis são políticas de seleção, não garantias de proteção. A pontuação estrutural não conhece a criticidade semântica da função; revise a allow-list gerada. O projeto ainda não oferece uma verificação Anti-Tamper completa: watermark identifica o binário, mas não verifica sua integridade em runtime.
