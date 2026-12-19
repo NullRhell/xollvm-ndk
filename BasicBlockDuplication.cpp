@@ -42,7 +42,8 @@ static bool isPureDuplicableInstruction(const Instruction &I) {
     return BO->getType()->isIntegerTy();
 
   if (const auto *CI = dyn_cast<ICmpInst>(&I))
-    return CI->getType()->isIntegerTy();
+    return CI->getOperand(0)->getType()->isIntegerTy() &&
+           CI->getOperand(1)->getType()->isIntegerTy();
 
   if (const auto *CI = dyn_cast<CastInst>(&I))
     return CI->getType()->isIntegerTy() &&
