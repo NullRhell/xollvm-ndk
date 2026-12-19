@@ -21,7 +21,7 @@ A integração será seletiva. O Archaic já possui um conjunto grande de passes
 | Basic-block split | `split` existe. | Manter; expandir cobertura de EH/PHI e testes de casos-limite. |
 | Basic-block duplicate | Não há pass independente equivalente confirmado. BCF pode duplicar/introduzir blocos em cenários específicos, mas não é a mesma política. | Candidato de adição, com seleção por função, probabilidade, limite de blocos e proteção contra duplicação de blocos com efeitos não reproduzíveis. |
 | Function outline | `fpart` particiona loops elegíveis, mas não equivale a outlining genérico de regiões. | Candidato de adição separado; exigir análise de dependências, dominância, PHI, EH, variadic, ABI e custo de chamadas. |
-| Struct access obfuscation | Não há pass genérico confirmado. | Candidato de adição, limitado a structs internas e acessos elegíveis. Não alterar layout, offsets ou ABI. |
+| Struct access obfuscation | `structaccess` foi implementado para GEPs diretos `{0, field}` constantes, `inbounds`, address space 0. | Primeira versão usa offsets do `DataLayout` sem alterar layout/ABI; GEPs dinâmicos/aninhados e address spaces especiais são ignorados. |
 | Variable access obfuscation | `indgv` trata referências a globais, mas não é equivalente a variável local/field access. | Candidato de adição com escopo restrito; excluir volatile, atomic, TLS, addrspace especial, escape/aliasing desconhecido e objetos ABI. |
 | Shuffle operations | `shuffle` foi implementado como pass independente para troca adjacente de operações inteiras puras e independentes. | Primeira versão conservadora adicionada ao pipeline, com `prob`, `maxSites`, seed determinística e skip reasons. Não move operações através de memória/efeitos colaterais. |
 | Anti-hooking | Não existe pass dedicado equivalente. | Não portar como mecanismo de evasão/anti-instrumentação. Priorizar hardening verificável e compatível com ferramentas de diagnóstico e segurança. |
@@ -52,7 +52,7 @@ A integração será seletiva. O Archaic já possui um conjunto grande de passes
 ### Adicionar em camadas
 
 1. **IR / baixo risco:** basic-block duplication controlada e shuffle de operações independentes.
-2. **IR / médio risco:** Alias Access para allocas locais elegíveis; opaque field/variable access somente para layouts internos.
+2. **IR / médio risco:** `structaccess` foi implementado em escopo restrito; Alias Access para allocas locais e opaque variable access continuam pendentes.
 3. **IR / médio-alto risco:** Function outlining genérico, separado de `fpart`.
 4. **MBA:** estratégia Linear MBA opcional dentro de `mba`, não um pass concorrente.
 5. **MIR AArch64:** projeto independente para function splitting e substitution; dirty bytes/junk ficam bloqueados até existir prova de segurança de execução e compatibilidade com ferramentas.
@@ -91,4 +91,4 @@ Todo recurso novo deve:
 
 ## Limitações desta etapa
 
-Esta matriz foi baseada nos recursos e interfaces documentados dos projetos e na inspeção da estrutura atual do Archaic. O pass `shuffle` foi adicionado desde a auditoria inicial; os demais itens classificados como candidatos ainda não estão implementados. A adição do pass não equivale a compatibilidade de build validada. Nenhuma GitHub Action, CI ou build foi executada.
+Esta matriz foi baseada nos recursos e interfaces documentados dos projetos e na inspeção da estrutura atual do Archaic. O passes `shuffle` e `structaccess` foram adicionados desde a auditoria inicial; os demais itens classificados como candidatos ainda não estão implementados. A adição do pass não equivale a compatibilidade de build validada. Nenhuma GitHub Action, CI ou build foi executada.
