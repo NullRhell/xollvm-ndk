@@ -1,0 +1,261 @@
+#include "llvm/Transforms/Obfuscator/BasicBlockDuplication.h"
+
+#include "llvm/ADT/Statistic.h"
+#include "llvm/ADT/SmallPtrSet.h"
+#include "llvm/ADT/SmallVector.h"
+#include "llvm/IR/BasicBlock.h"
+#include "llvm/IR/Function.h"
+#include "llvm/IR/Instructions.h"
+#include "llvm/IR/IntrinsicInst.h"
+#include "llvm/Transforms/Utils/Cloning.h"
+#include "llvm/Transforms/Utils/ValueMapper.h"
+#include "llvm/Transforms/Obfuscator/FunctionObfContextAnalysis.h"
+#include "llvm/Transforms/Obfuscator/ObfuscationConfig.h"
+#include "llvm/Transforms/Obfuscator/PassCtx.h"
+#include "llvm/Transforms/Obfuscator/Utils.h"
+
+#include <algorithm>
+
+using namespace llvm;
+
+#define DEBUG_TYPE "obf-bb-duplication"
+
+STATISTIC(NumDuplicatedBlocks, "Number of duplicated basic blocks");
+
+namespace {
+
+static bool isPureDuplicableInstruction(const Instruction &I) {
+  if (I.isTerminator() || I.isEHPad() || isa<PHINode>(I) ||
+      isa<DbgInfoIntrinsic>(I) || I.mayReadOrWriteMemory() ||
+      I.mayHaveSideEffects())
+    return false;
+
+  if (const auto *BO = dyn_cast<BinaryOperator>(&I))
+    return BO->getType()->isIntegerTy();
+
+  if (const auto *CI = dyn_cast<ICmpInst>(&I))
+    return CI->getType()->isIntegerTy();
+
+  if (const auto *CI = dyn_cast<CastInst>(&I))
+    return CI->getType()->isIntegerTy() &&
+           CI->getOperand(0)->getType()->isIntegerTy();
+
+  if (const auto *SI = dyn_cast<SelectInst>(&I))
+    return SI->getType()->isIntegerTy();
+
+  if (const auto *FI = dyn_cast<FreezeInst>(&I))
+    return FI->getType()->isIntegerTy();
+
+  return false;
+}
+
+static bool hasOnlyLocalOrSuccessorPhiUses(
+    BasicBlock &BB, const SmallPtrSetImpl<BasicBlock *> &Successors) {
+  for (Instruction &I : BB) {
+    if (I.isTerminator())
+      continue;
+    for (User *U : I.users()) {
+      auto *UserI = dyn_cast<Instruction>(U);
+      if (!UserI)
+        return false;
+      if (UserI->getParent() == &BB)
+        continue;
+      auto *PN = dyn_cast<PHINode>(UserI);
+      if (!PN || !Successors.contains(PN->getParent()))
+        return false;
+      int Idx = PN->getBasicBlockIndex(&BB);
+      if (Idx < 0 || PN->getIncomingValue(Idx) != &I)
+        return false;
+    }
+  }
+  return true;
+}
+
+static bool collectSuccessorPhis(
+    BasicBlock &BB, SmallPtrSetImpl<BasicBlock *> &Successors) {
+  auto *BI = dyn_cast<BranchInst>(BB.getTerminator());
+  if (!BI)
+    return false;
+
+  for (unsigned I = 0; I < BI->getNumSuccessors(); ++I) {
+    BasicBlock *Succ = BI->getSuccessor(I);
+    if (Succ == &BB)
+      return false; // Avoid remapping self-loop PHIs in the first version.
+    Successors.insert(Succ);
+  }
+
+  for (BasicBlock *Succ : Successors) {
+    for (PHINode &PN : Succ->phis()) {
+      if (PN.getBasicBlockIndex(&BB) < 0)
+        return false;
+    }
+  }
+  return true;
+}
+
+static bool isEligibleBlock(BasicBlock &BB,
+                            SmallPtrSetImpl<BasicBlock *> &Successors) {
+  if (BB.isEHPad() || BB.size() < 2 ||
+      !isa<BranchInst>(BB.getTerminator()))
+    return false;
+
+  // The initial implementation deliberately excludes PHIs in the source
+  // block, exceptional control flow, and all memory/call instructions.
+  if (BB.begin() != BB.end() && isa<PHINode>(BB.front()))
+    return false;
+
+  for (Instruction &I : BB) {
+    if (I.isTerminator())
+      continue;
+    if (!isPureDuplicableInstruction(I))
+      return false;
+  }
+
+  if (!collectSuccessorPhis(BB, Successors))
+    return false;
+  return hasOnlyLocalOrSuccessorPhiUses(BB, Successors);
+}
+
+static bool hasSingleEdgeTo(BasicBlock &Pred, BasicBlock &Target,
+                            unsigned &SuccessorIndex) {
+  auto *BI = dyn_cast<BranchInst>(Pred.getTerminator());
+  if (!BI)
+    return false;
+  unsigned Matches = 0;
+  for (unsigned I = 0; I < BI->getNumSuccessors(); ++I) {
+    if (BI->getSuccessor(I) == &Target) {
+      SuccessorIndex = I;
+      ++Matches;
+    }
+  }
+  return Matches == 1;
+}
+
+} // namespace
+
+PreservedAnalyses BasicBlockDuplicationPass::run(
+    Function &F, FunctionAnalysisManager &AM) {
+  if (F.isDeclaration() || F.size() < 3)
+    return PreservedAnalyses::all();
+
+  llvm::obf::FuncPassCtx PassCtx(F, AM, "bbdup");
+  auto PC = PassCtx.OC.getPassConfig("bbdup");
+  if (!PC)
+    return PreservedAnalyses::all();
+
+  BasicBlockDuplicationConfig Cfg =
+      BasicBlockDuplicationConfig::fromPassConfig(*PC);
+  if (!Cfg.validate() || !Cfg.enable || Cfg.prob == 0)
+    return PreservedAnalyses::all();
+
+  auto &FOC = *AM.getResult<FunctionObfContextAnalysis>(F);
+  if (F.hasFnAttribute(Attribute::Naked) ||
+      F.hasFnAttribute(Attribute::ReturnsTwice) ||
+      F.hasFnAttribute("presplitcoroutine") ||
+      F.hasFnAttribute("interrupt") || FOC.HasEHPad || FOC.HasCallBr ||
+      FOC.HasMustTail || FOC.HasIndirectBr) {
+    llvm::obf::recordObfPassSkip(FOC, "bbdup",
+                                 "unsupported_function_shape");
+    return PreservedAnalyses::all();
+  }
+
+  SmallVector<BasicBlock *, 32> Candidates;
+  for (BasicBlock &BB : F) {
+    SmallPtrSet<BasicBlock *, 8> Successors;
+    if (!isEligibleBlock(BB, Successors))
+      continue;
+
+    SmallPtrSet<BasicBlock *, 8> UniquePreds;
+    for (BasicBlock *Pred : predecessors(&BB))
+      UniquePreds.insert(Pred);
+    if (UniquePreds.size() < 2)
+      continue;
+
+    bool HasEligiblePred = false;
+    for (BasicBlock *Pred : UniquePreds) {
+      unsigned SuccIndex = 0;
+      if (Pred != &BB && hasSingleEdgeTo(*Pred, BB, SuccIndex)) {
+        HasEligiblePred = true;
+        break;
+      }
+    }
+    if (HasEligiblePred)
+      Candidates.push_back(&BB);
+  }
+
+  auto SelectRng = PassCtx.R.fork("block-selection");
+  unsigned Duplicated = 0;
+  for (BasicBlock *BB : Candidates) {
+    if (Cfg.maxSites != 0 && Duplicated >= Cfg.maxSites)
+      break;
+    if (!BB->getParent())
+      continue;
+    if (SelectRng.range(100) >= Cfg.prob)
+      continue;
+
+    SmallPtrSet<BasicBlock *, 8> Successors;
+    if (!isEligibleBlock(*BB, Successors))
+      continue;
+
+    SmallVector<BasicBlock *, 8> Preds;
+    SmallPtrSet<BasicBlock *, 8> SeenPreds;
+    for (BasicBlock *Pred : predecessors(BB)) {
+      unsigned SuccIndex = 0;
+      if (Pred != BB && SeenPreds.insert(Pred).second &&
+          hasSingleEdgeTo(*Pred, *BB, SuccIndex))
+        Preds.push_back(Pred);
+    }
+    if (Preds.size() < 2)
+      continue;
+
+    auto PredRng = PassCtx.R.fork("predecessor");
+    BasicBlock *ChosenPred = Preds[PredRng.range(
+        static_cast<uint32_t>(Preds.size()))];
+    unsigned ChosenSuccIndex = 0;
+    if (!hasSingleEdgeTo(*ChosenPred, *BB, ChosenSuccIndex))
+      continue;
+
+    ValueToValueMapTy VMap;
+    BasicBlock *Clone =
+        CloneBasicBlock(BB, VMap, ".bbdup", &F);
+    for (Instruction &I : *Clone)
+      RemapInstruction(&I, VMap, RF_IgnoreMissingLocals);
+
+    // Each successor PHI gets the value produced by the cloned block.
+    bool PhiUpdateOK = true;
+    for (BasicBlock *Succ : Successors) {
+      for (PHINode &PN : Succ->phis()) {
+        int Idx = PN.getBasicBlockIndex(BB);
+        if (Idx < 0) {
+          PhiUpdateOK = false;
+          break;
+        }
+        Value *Incoming = PN.getIncomingValue(Idx);
+        if (Value *Mapped = VMap.lookup(Incoming))
+          Incoming = Mapped;
+        PN.addIncoming(Incoming, Clone);
+      }
+      if (!PhiUpdateOK)
+        break;
+    }
+
+    if (!PhiUpdateOK) {
+      Clone->eraseFromParent();
+      continue;
+    }
+
+    auto *PredBranch = cast<BranchInst>(ChosenPred->getTerminator());
+    PredBranch->setSuccessor(ChosenSuccIndex, Clone);
+    ++NumDuplicatedBlocks;
+    ++Duplicated;
+  }
+
+  if (Duplicated == 0) {
+    if (Candidates.empty())
+      llvm::obf::recordObfPassSkip(FOC, "bbdup",
+                                   "no_safe_multi_predecessor_blocks");
+    return PreservedAnalyses::all();
+  }
+
+  return PreservedAnalyses::none();
+}
