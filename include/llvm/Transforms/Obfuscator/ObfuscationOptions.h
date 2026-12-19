@@ -14,9 +14,6 @@ namespace llvm {
 
 	extern llvm::cl::opt<bool> ObfSeedManifest;
 	extern llvm::cl::opt<bool> ObfSeedManifestMD;
-
-	// Optional printable provenance marker embedded in the linked binary.
-	extern llvm::cl::opt<std::string> ObfWatermark;
 	extern llvm::cl::opt<bool> ObfVerify;
 
 
