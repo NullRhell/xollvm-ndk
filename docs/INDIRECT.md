@@ -1,5 +1,7 @@
 # Passes indiretos: `indbr`, `icall` e `indgv`
 
+O recurso **Call Hiding** é disponibilizado pelo passe `icall` e pelos aliases `callhiding`, `call-hiding` e `callhide`. Ele substitui chamadas diretas elegíveis por chamadas indiretas resolvidas por uma tabela de ponteiros criptografados. A transformação é configurada individualmente em cada função, por meio da anotação `obf:`.
+
 Os três passes ocultam referências diretas usando uma tabela de ponteiros criptografados. Eles compartilham a implementação `EncryptedPtrTable` e as opções de anotação `prob`, `maxSites`, `level` e `scope`.
 
 ## Compatibilidade com PIC e Android
