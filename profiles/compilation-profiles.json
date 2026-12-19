@@ -1,0 +1,77 @@
+{
+  "schema_version": 1,
+  "description": "Perfis de compilação do xOLLVM. O seletor usa métricas JSONL de -passes=obf-metrics e gera uma allow-list exata para -obf-include.",
+  "scoring": {
+    "weights": {
+      "insts": 0.2,
+      "blocks": 0.15,
+      "cyclomatic": 0.25,
+      "branches": 0.15,
+      "calls": 0.1,
+      "memory": 0.1,
+      "switches": 0.05
+    },
+    "normalizers": {
+      "insts": 250,
+      "blocks": 40,
+      "cyclomatic": 20,
+      "branches": 30,
+      "calls": 20,
+      "memory": 40,
+      "switches": 8
+    },
+    "exclude_eh": true,
+    "exclude_callbr": true,
+    "exclude_generated_prefixes": [
+      "llvm.",
+      "__obf_",
+      "__vm_",
+      "__strenc",
+      "__cxx_global",
+      "_GLOBAL__",
+      "adec."
+    ]
+  },
+  "profiles": {
+    "fast": {
+      "description": "Baixo impacto e compilação rápida; protege constantes e substitui instruções em poucas posições.",
+      "default_spec": "constenc(prob=25,maxSites=32,minAbs=4,encInt=1,encFP=0),substitution(loop=1,maxSites=24)",
+      "budget_multiplier": 8,
+      "budget_max": 12000,
+      "max_function_insts": 1200,
+      "max_function_blocks": 80,
+      "max_selected": 160,
+      "min_score": 0.2
+    },
+    "balanced": {
+      "description": "Equilíbrio entre proteção, custo de compilação e tamanho final.",
+      "default_spec": "constenc(prob=50,maxSites=96,minAbs=3,encInt=1,encFP=1,wrapMBA=0),substitution(loop=1,maxSites=64),split(num=2),indbr(prob=45,maxSites=16),icall(prob=45,maxSites=16),indgv(prob=45,maxSites=16)",
+      "budget_multiplier": 12,
+      "budget_max": 24000,
+      "max_function_insts": 1800,
+      "max_function_blocks": 120,
+      "max_selected": 100,
+      "min_score": 0.32
+    },
+    "hardened": {
+      "description": "Maior intensidade para funções complexas selecionadas; não recomendado para aplicar indiscriminadamente.",
+      "default_spec": "constenc(prob=70,maxSites=160,minAbs=2,encInt=1,encFP=1,wrapMBA=1),substitution(loop=2,maxSites=128),split(num=3),bcf(prob=35,loop=1),flattening(minBlocks=3,maxBlocks=160),indbr(prob=70,maxSites=32),icall(prob=70,maxSites=32),indgv(prob=70,maxSites=32)",
+      "budget_multiplier": 20,
+      "budget_max": 48000,
+      "max_function_insts": 2200,
+      "max_function_blocks": 160,
+      "max_selected": 64,
+      "min_score": 0.46
+    },
+    "vm-diverse": {
+      "description": "VM diversificada para um conjunto pequeno de funções críticas; exclui automaticamente funções EH não suportadas pelo seletor.",
+      "default_spec": "constenc(prob=55,maxSites=96,minAbs=3),substitution(loop=1,maxSites=64),vm(handlerVariants=4,enginePoolSize=2,metamorphicEngines=1,randISA=1,encDispatch=1,encBytecode=1,strongBytecode=1,blindTargets=1)",
+      "budget_multiplier": 24,
+      "budget_max": 64000,
+      "max_function_insts": 1400,
+      "max_function_blocks": 100,
+      "max_selected": 24,
+      "min_score": 0.55
+    }
+  }
+}
