@@ -983,7 +983,7 @@ namespace {
             if (J < S.size() && IsOneOf(S[J], "diouxXfFeEgGaAcspnCSm")) {
                 const char Conversion = S[J];
                 if (!HasSpaceFlag ||
-                    IsOneOf(Conversion, "di fFeEgGaA"))
+                    IsOneOf(Conversion, "difFeEgGaA"))
                     return true;
             }
         }
