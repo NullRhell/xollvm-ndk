@@ -51,7 +51,7 @@ A integração será seletiva. O Archaic já possui um conjunto grande de passes
 
 ### Adicionar em camadas
 
-1. **IR / baixo risco:** basic-block duplication controlada e shuffle de operações independentes.
+1. **IR / baixo risco:** `shuffle` implementado; basic-block duplication controlada continua pendente.
 2. **IR / médio risco:** `structaccess` foi implementado em escopo restrito; Alias Access para allocas locais e opaque variable access continuam pendentes.
 3. **IR / médio-alto risco:** Function outlining genérico, separado de `fpart`.
 4. **MBA:** estratégia Linear MBA opcional dentro de `mba`, não um pass concorrente.
@@ -70,8 +70,8 @@ Todo recurso novo deve:
 
 ## Plano de implementação recomendado
 
-**Lote 1:** auditoria de compatibilidade dos passes atuais; melhorar métricas e relatórios; basic-block duplication e shuffle de operações com opt-in.  
-**Lote 2:** Alias Access e struct/variable access restritos a casos provadamente seguros.  
+**Lote 1:** auditoria de compatibilidade dos passes atuais; melhorar métricas e relatórios; implementar basic-block duplication com seleção de blocos seguros.  
+**Lote 2:** Alias Access e opaque variable access restritos a casos provadamente seguros; `structaccess` já tem uma primeira versão.  
 **Lote 3:** function outlining genérico e Linear MBA como estratégia selecionável de `mba`.  
 **Lote 4:** MIR AArch64 em projeto isolado, sem misturar com o pipeline IR até completar testes de backend.
 
@@ -91,4 +91,4 @@ Todo recurso novo deve:
 
 ## Limitações desta etapa
 
-Esta matriz foi baseada nos recursos e interfaces documentados dos projetos e na inspeção da estrutura atual do Archaic. O passes `shuffle` e `structaccess` foram adicionados desde a auditoria inicial; os demais itens classificados como candidatos ainda não estão implementados. A adição do pass não equivale a compatibilidade de build validada. Nenhuma GitHub Action, CI ou build foi executada.
+Esta matriz foi baseada nos recursos e interfaces documentados dos projetos e na inspeção da estrutura atual do Archaic. Os passes `shuffle` e `structaccess` foram adicionados desde a auditoria inicial; os demais itens classificados como candidatos ainda não estão implementados. A adição do pass não equivale a compatibilidade de build validada. Nenhuma GitHub Action, CI ou build foi executada.
