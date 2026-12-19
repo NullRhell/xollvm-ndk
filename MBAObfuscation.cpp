@@ -78,6 +78,22 @@ namespace {
 		}
 	}
 
+	static bool isLinearMbaOpcode(unsigned Opcode) {
+		return Opcode == Instruction::And || Opcode == Instruction::Or ||
+			Opcode == Instruction::Xor;
+	}
+
+	static void collectLinearFromBlock(BasicBlock& BB, int probability,
+		SmallVectorImpl<BinaryOperator*>& Output, llvm::obf::Rng& R) {
+		for (Instruction& I : BB) {
+			auto* BO = dyn_cast<BinaryOperator>(&I);
+			if (!BO || !isLinearMbaOpcode(BO->getOpcode()))
+				continue;
+			if (shouldTransform(I, probability, R))
+				Output.push_back(BO);
+		}
+	}
+
 	static MBAConfig getMBAConfig(Function& F, FunctionAnalysisManager& AM) {
 		const ObfuscationConfig obfConfig = getObfConfig(F, AM);
 		auto passConfig = obfConfig.getPassConfig("mba");
@@ -256,7 +272,7 @@ namespace {
 		// Budget-aware site cap: estimate ~15-40 insts per site depending on
 		// depth.  This is the *initial* estimate; the live cap below tightens
 		// it dynamically once we observe actual per-site growth.
-		unsigned InstsPerSiteEst = 10 * (1 + depth);
+		unsigned InstsPerSiteEst = PCtx.Cfg.linearOnly ? 8u : 10u * (1 + depth);
 		if (Ctx.BudgetRemaining != UINT_MAX) {
 			unsigned budgetSites = Ctx.BudgetRemaining / std::max(1u, InstsPerSiteEst);
 			budgetSites = std::max(1u, budgetSites);
@@ -285,9 +301,13 @@ namespace {
 
 		SmallVector<BinaryOperator*, 32> toTransform;
 
-		// Collect candidates from all basic blocks
+		// The Polaris-style Linear MBA strategy is deliberately limited to
+		// bitwise operators. The advanced strategy retains the five-opcode set.
 		for (BasicBlock& BB : F) {
-			collectFromBlock(BB, probability, toTransform, PCtx.SelectRng);
+			if (PCtx.Cfg.linearOnly)
+				collectLinearFromBlock(BB, probability, toTransform, PCtx.SelectRng);
+			else
+				collectFromBlock(BB, probability, toTransform, PCtx.SelectRng);
 		}
 
 		bool Changed = false;
@@ -324,13 +344,16 @@ namespace {
 			if (PCtx.SelectRng.range(100) >= (uint32_t)LocalProb)
 				continue;
 
-			Value* NewV = PCtx.MBA.applyMBARecursive(B, BO, LocalDepth, PCtx.RecRng);
+			Value* NewV = PCtx.Cfg.linearOnly
+				? PCtx.MBA.applyLinearMBA(B, BO, PCtx.RecRng.range(3))
+				: PCtx.MBA.applyMBARecursive(B, BO, LocalDepth, PCtx.RecRng);
 
 
 			if (!NewV || NewV == BO)
 				continue;
 
 
+			if (!PCtx.Cfg.linearOnly) {
 			// --- Advanced MBA: context-aware selection ---
 			SiteInfo SI = analyzeSite(PCtx, *BO);
 
@@ -409,6 +432,7 @@ namespace {
 			AllocaInst* NSlot = PCtx.MBA.getOrCreateNoiseSlot(B);
 			NewV = llvm::obf::xorWithRuntimeZero(B, NewV, NSlot, PCtx.NoiseRng,
 				"mba.noise", /*Prob=*/15);
+			}
 
 			BO->replaceAllUsesWith(NewV);
 			BO->eraseFromParent();
