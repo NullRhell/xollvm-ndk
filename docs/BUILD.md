@@ -1,260 +1,163 @@
-# Building xollvm
+# Compilar o xOLLVM
 
-xollvm ships three ways from one source tree, with **no edits to any LLVM file**:
+Este guia descreve os caminhos de compilação existentes neste repositório. A referência de desenvolvimento da branch Archaic é **LLVM 21.1.8**.
 
-| Target | How | Platforms |
-|---|---|---|
-| **clang/opt toolchain** (obfuscator built in) | LLVM static extension (`LLVM_EXTERNAL_PROJECTS` + `LINK_INTO_TOOLS`) | Linux, Windows, macOS |
-| **loadable plugin** `Obfuscator.so` | standalone build against an installed LLVM (`-fpass-plugin`) | Linux, macOS |
+## 1. Qual build usar?
 
-> **Windows note:** loadable pass plugins need the host LLVM built with
-> `-DLLVM_EXPORT_SYMBOLS_FOR_PLUGINS=ON`, which the prebuilt toolchains don't ship. On Windows use
-> the **static extension** (Option A) — the pass is compiled straight into `clang`/`opt`.
-
-If you just want binaries, skip building: grab a [release](../../releases).
-
----
-
-## 1. Prerequisites
-
-Common to every build:
-
-- **CMake ≥ 3.20**
-- **Ninja** (recommended generator)
-- **Python 3** (generates the AES stub bitcode header)
-- A **C++17** compiler
-- **git**
-
-Mode-specific:
-
-| Build | Also needs |
+| Necessidade | Caminho |
 |---|---|
-| Static extension (toolchain) | A checkout of **stock LLVM** (`release/22.x` **or** `release/23.x`) and an **external `clang`** on `PATH` (see the cycle note below) |
-| Loadable plugin | An **installed LLVM 22 or 23** with CMake config + dev headers (`llvm-22-dev` / `llvm-23-dev`) and `clang-22` / `clang-23` |
+| Testar passes com opt no Linux | Plugin Obfuscator.so compilado contra LLVM 21.1.8 |
+| Usar Clang integrado ao Android NDK r30 no Windows | Workflow Windows com extensão estática |
+| Compilar/testar IR no telefone Android | Plugin nativo do Termux, com LLVM compatível |
+| Criar toolchain para outra plataforma | Exige build dedicada e validação própria |
 
-> [!NOTE]
-> xollvm supports **LLVM 22 and 23** from the same sources — the version is detected at compile
-> time (`LLVM_VERSION_MAJOR`), no flags to set. Every command below that pins `release/22.x`
-> works identically with `release/23.x`. Changes are validated against both before merge.
+## 2. Pré-requisitos do plugin LLVM 21.1.8
 
-### The external-clang requirement (static extension only)
+No Ubuntu 24.04, instale CMake, Ninja, Python 3 e os pacotes LLVM/Clang:
 
-The AES runtime stub is compiled to LLVM bitcode by `clang`. When the obfuscator is linked *into*
-the tools (`LINK_INTO_TOOLS`), it **cannot** use the in-tree `clang` being built — that would form a
-dependency cycle (`clang` → `LLVMExtensions` → `Obfuscator` → aes → `clang`). So the build uses a
-**separate, already-installed `clang`** found on `PATH`. Any reasonably recent clang works; its
-bitcode is read by the LLVM 22/23 you're building (LLVM reads older bitcode).
+~~~bash
+sudo apt-get update
+sudo apt-get install -y wget cmake ninja-build python3
+wget -qO llvm.sh https://apt.llvm.org/llvm.sh
+chmod +x llvm.sh
+sudo ./llvm.sh 21
+sudo apt-get install -y llvm-21-dev clang-21
+~~~
 
-- **Linux:** `sudo apt-get install -y clang` (or `clang-NN`)
-- **Windows:** `choco install llvm` (provides `C:\Program Files\LLVM\bin\clang.exe`)
-- **macOS:** the Xcode/Homebrew `clang` on `PATH`
+Confirme a versão:
 
----
+~~~bash
+llvm-config-21 --version
+clang-21 --version
+opt-21 --version
+~~~
 
-## 2. Static extension — full toolchain (Linux / macOS)
+O CI verifica se llvm-config-21 --version retorna exatamente 21.1.8. Compile o plugin contra a mesma versão de LLVM que será usada para carregá-lo.
 
-Builds `clang`, `opt`, etc. with the obfuscator compiled in.
+## 3. Compilar o plugin no Linux
 
-```bash
-# stock LLVM + xollvm side by side
-git clone --depth 1 --branch release/22.x https://github.com/llvm/llvm-project
-git clone https://github.com/und3ath/xollvm
+Na raiz do repositório:
 
-sudo apt-get install -y ninja-build cmake python3 clang    # external clang for the aes stub
-
-cmake -S llvm-project/llvm -B build -G Ninja \
-  -DCMAKE_BUILD_TYPE=Release \
-  -DLLVM_ENABLE_PROJECTS="llvm;clang" \
-  -DLLVM_ENABLE_RTTI=ON -DLLVM_ENABLE_EH=ON \
-  -DLLVM_TARGETS_TO_BUILD="X86;AArch64;ARM;RISCV" \
-  -DLLVM_INCLUDE_TESTS=OFF -DLLVM_BUILD_TESTS=OFF \
-  -DLLVM_INCLUDE_BENCHMARKS=OFF -DLLVM_BUILD_BENCHMARKS=OFF \
-  -DLLVM_INCLUDE_EXAMPLES=OFF \
-  -DCLANG_INCLUDE_TESTS=OFF -DCLANG_ENABLE_STATIC_ANALYZER=OFF -DCLANG_ENABLE_ARCMT=OFF \
-  -DLLVM_ENABLE_ASSERTIONS=OFF \
-  -DLLVM_DISTRIBUTION_COMPONENTS="clang;clang-resource-headers;opt" \
-  -DLLVM_EXTERNAL_PROJECTS=Obfuscator \
-  -DLLVM_EXTERNAL_OBFUSCATOR_SOURCE_DIR="$PWD/xollvm" \
-  -DLLVM_OBFUSCATOR_LINK_INTO_TOOLS=ON \
-  -DCMAKE_INSTALL_PREFIX="$PWD/install"
-
-# install-distribution builds ONLY the shipped components (clang, opt + their
-# libs), not the ~40 other standalone llvm-* tools — a big time saving.
-cmake --build build --target install-distribution
-```
-
-> Want the full toolchain (`llvm-*` tools, `lld`, …)? Drop `LLVM_DISTRIBUTION_COMPONENTS`
-> and build `--target install` instead — slower and much larger.
-
-The three obfuscator flags are the whole integration:
-
-- `LLVM_EXTERNAL_PROJECTS=Obfuscator` — register xollvm as an external LLVM project
-- `LLVM_EXTERNAL_OBFUSCATOR_SOURCE_DIR=<xollvm dir>` — where its `CMakeLists.txt` lives
-- `LLVM_OBFUSCATOR_LINK_INTO_TOOLS=ON` — statically link it into clang/opt
-
-Trim `LLVM_TARGETS_TO_BUILD` to what you need (e.g. just `X86`) for a much faster build.
-
-### Static extension on Windows (MSVC)
-
-From an **x64 Native Tools** developer prompt (or after `choco install llvm ninja`):
-
-```bat
-git clone --depth 1 --branch release/22.x https://github.com/llvm/llvm-project
-git clone https://github.com/und3ath/xollvm
-
-cmake -S llvm-project\llvm -B build -G Ninja ^
-  -DCMAKE_BUILD_TYPE=Release ^
-  -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreadedDLL ^
-  -DLLVM_ENABLE_PROJECTS="llvm;clang" ^
-  -DLLVM_ENABLE_RTTI=ON -DLLVM_ENABLE_EH=ON ^
-  -DLLVM_TARGETS_TO_BUILD="X86;AArch64;ARM;RISCV" ^
-  -DLLVM_INCLUDE_TESTS=OFF -DLLVM_BUILD_TESTS=OFF ^
-  -DLLVM_INCLUDE_BENCHMARKS=OFF -DLLVM_BUILD_BENCHMARKS=OFF ^
-  -DLLVM_INCLUDE_EXAMPLES=OFF ^
-  -DCLANG_INCLUDE_TESTS=OFF -DCLANG_ENABLE_STATIC_ANALYZER=OFF -DCLANG_ENABLE_ARCMT=OFF ^
-  -DLLVM_ENABLE_ASSERTIONS=OFF ^
-  -DLLVM_PARALLEL_LINK_JOBS=1 ^
-  -DLLVM_DISTRIBUTION_COMPONENTS="clang;clang-resource-headers;opt" ^
-  -DLLVM_EXTERNAL_PROJECTS=Obfuscator ^
-  -DLLVM_EXTERNAL_OBFUSCATOR_SOURCE_DIR=%CD%\xollvm ^
-  -DLLVM_OBFUSCATOR_LINK_INTO_TOOLS=ON ^
-  -DCMAKE_INSTALL_PREFIX=%CD%\install
-
-cmake --build build --target install-distribution
-```
-
-`LLVM_PARALLEL_LINK_JOBS=1` keeps peak RAM sane during the big links.
-
----
-
-## 3. Loadable plugin — `Obfuscator.so` (Linux / macOS)
-
-Builds only the pass, against an **installed** LLVM 22 or 23. No LLVM source build needed — fast.
-
-```bash
-# Ubuntu 24.04 has no clang-22/llvm-22 in its default repos; add apt.llvm.org:
-wget -qO llvm.sh https://apt.llvm.org/llvm.sh && chmod +x llvm.sh && sudo ./llvm.sh 22
-sudo apt-get install -y ninja-build clang-22 llvm-22 llvm-22-dev
-
-git clone https://github.com/und3ath/xollvm
-cmake -S xollvm -B build -G Ninja \
-  -DLLVM_DIR=/usr/lib/llvm-22/lib/cmake/llvm \
-  -DCMAKE_C_COMPILER=clang-22 -DCMAKE_CXX_COMPILER=clang++-22 \
+~~~bash
+cmake -S . -B build -G Ninja \
+  -DLLVM_DIR="$(llvm-config-21 --cmakedir)" \
+  -DCMAKE_C_COMPILER=clang-21 \
+  -DCMAKE_CXX_COMPILER=clang++-21 \
   -DCMAKE_BUILD_TYPE=Release
-ninja -C build Obfuscator            # -> build/Obfuscator.so
-```
 
-> On distros that already ship LLVM 22 (e.g. Ubuntu 26.04), the `llvm.sh` step is unnecessary —
-> just `apt-get install llvm-22-dev clang-22`.
+cmake --build build --target Obfuscator -- -j2
+~~~
 
----
+O artefato esperado é:
 
-## 4. Verify the build
+~~~text
+build/Obfuscator.so
+~~~
 
-```bash
-cat > ann.c <<'EOF'
-#define OBF(spec) __attribute__((annotate("obf: " spec)))
-OBF("mba, bcf, split")
-int secret(int x){ int a=x*3+7; for(int i=0;i<x;i++) a+=(i^a); return a; }
+### Smoke test
+
+~~~bash
+cat > teste.c <<'EOF'
+__attribute__((annotate("obf: constenc(prob=50),substitution(loop=1)")))
+int calcular(int x) {
+    int total = 0;
+    for (int i = 0; i < x; ++i)
+        total += (i * 3) ^ 7;
+    return total;
+}
 EOF
 
-# emit IR (any clang)
-clang -O0 -emit-llvm -S ann.c -o ann.ll
-```
+clang-21 -O0 -emit-llvm -S teste.c -o teste.ll
+opt-21 -load-pass-plugin=./build/Obfuscator.so \
+  -passes=obfuscation -obf-verify \
+  -S teste.ll -o teste.obf.ll
+opt-21 -passes=verify teste.obf.ll -disable-output
+~~~
 
-**Static-extension toolchain** — the pass is built in, no plugin flag:
+### Testar Function Partitioning
 
-```bash
-./install/bin/opt -passes=obfuscation ann.ll -S -o ann.obf.ll
-./install/bin/opt -passes=verify ann.obf.ll -disable-output && echo OK
-```
+~~~bash
+cat > fpart.c <<'EOF'
+__attribute__((annotate("obf: fpart(minBlocks=2,minInsts=1,maxBlocks=32,maxInsts=1000)")))
+int alvo(int n) {
+    int value = 0;
+    for (int i = 0; i < n; ++i)
+        value += (i & 1) ? i * 3 + 1 : i + 7;
+    return value;
+}
+EOF
 
-**Loadable plugin** — load the `.so`:
+clang-21 -O0 -emit-llvm -S fpart.c -o fpart.ll
+opt-21 -load-pass-plugin=./build/Obfuscator.so \
+  -passes=obfuscation -obf-verify \
+  -S fpart.ll -o fpart.obf.ll
+grep -n 'alvo.fpart' fpart.obf.ll
+opt-21 -passes=verify fpart.obf.ll -disable-output
+~~~
 
-```bash
-opt-22 -load-pass-plugin=./build/Obfuscator.so -passes=obfuscation ann.ll -S -o ann.obf.ll
-```
+O helper só é criado quando um loop passa nos critérios de elegibilidade e nos limites. A ausência do helper pode ser uma decisão conservadora do passe. Consulte [Function Partitioning](FUNCTION_PARTITIONING.md).
 
-`@secret` should grow substantially; an unannotated function is left untouched.
+## 4. Android NDK r30 no Windows
 
----
+Para integrar o passe ao Clang do NDK, use o workflow [build-llvm21-win-ndk.yml](../.github/workflows/build-llvm21-win-ndk.yml), que compila a extensão estática no toolchain Windows.
 
-## 5. Troubleshooting
+1. Abra a aba Actions do repositório.
+2. Execute o workflow de build Windows/NDK na branch desejada.
+3. Baixe o artefato da execução concluída.
+4. Extraia para uma cópia do NDK r30, mantendo o original como backup.
+5. Configure o projeto Android para usar a cópia por meio de ndkPath.
+6. Remova a pasta .cxx do projeto antes da primeira compilação.
 
-| Symptom | Cause / fix |
-|---|---|
-| `Unable to locate package clang-22 / llvm-22-dev` | Ubuntu 24.04 default repos lack LLVM 22. Add apt.llvm.org: `sudo ./llvm.sh 22` (see §3). |
-| `fatal error: aes_stub_bc.inc: No such file` | The AES stub header wasn't generated before compile. Make sure you built with the current `CMakeLists.txt` (the dependency ordering is handled by `add_dependencies(obj.Obfuscator aes_stub_inc)`). Reconfigure from clean. |
-| `aes stub: external clang not found` | No `clang` on `PATH` for the stub. Install one (§1) — the in-tree clang can't be used under `LINK_INTO_TOOLS`. |
-| dependency-cycle error at configure | The aes stub picked the in-tree clang. Ensure an **external** clang is found first, or that `LLVM_OBFUSCATOR_LINK_INTO_TOOLS=ON` is set so xollvm switches to the external clang automatically. |
-| `-load-pass-plugin` aborts on Windows | Loadable plugins aren't supported on Windows. Use the static extension (Option A). |
-| `Option '…' registered more than once` | A second copy of LLVM's global state. Don't pass `LINK_COMPONENTS` to the plugin / don't static-link LLVM into the `.so`. |
+Exemplo em Gradle Kotlin:
 
----
+~~~kotlin
+android {
+    ndkPath = "C:/ndk/xollvm-ndk-r30/android-ndk-r30"
+}
+~~~
 
-## 6. CI
+Exemplo no CMake:
 
-`.github/workflows/release.yml` runs the same recipes on GitHub-hosted runners (manual trigger):
-a `toolchain` matrix (Linux + Windows static-extension builds) and a `plugin` job (Linux `.so`),
-then attaches all artifacts to a **draft** release. See the workflow for the exact, reproducible
-flags.
+~~~cmake
+target_compile_options(minha_lib PRIVATE
+    "SHELL:-mllvm -enable-obfuscation"
+    "SHELL:-mllvm -obf-default=constenc(prob=50),substitution(loop=1)"
+)
+~~~
 
+**Atenção:** a compilação do toolchain Windows não prova que todas as ABIs Android, projetos CMake ou combinações de passes funcionem. Valide cada ABI usada no aplicativo e execute testes funcionais do APK e das bibliotecas .so.
 
-## Build nativo no Termux (Android ARM64)
+## 5. Compilar no Termux (Android ARM64)
 
-O Termux usa **Android/Bionic**, não Linux/glibc. Para compilar e executar o xOLLVM diretamente no telefone, use o LLVM do próprio Termux e gere o plugin nativo `Obfuscator.so`. Não use os artefatos Linux ARM64/glibc neste ambiente.
+O Termux executa em Android/Bionic. Um plugin compilado para Linux/glibc não é um substituto para um plugin nativo do Termux.
 
-O pacote oficial do Termux disponibiliza LLVM **21.1.8**. O plugin deve ser compilado contra a mesma versão do `opt` que irá carregá-lo.
-
-### 1. Instalar dependências no POCO / Termux
-
-Abra o Termux e execute:
-
-```bash
-pkg update && pkg upgrade
+~~~bash
+pkg update
 pkg install clang llvm cmake ninja python git
-```
-
-Confirme que o LLVM é 21.1.8:
-
-```bash
 llvm-config --version
-clang --version
-opt --version
-```
+~~~
 
-Se `llvm-config --version` não retornar `21.1.8`, não carregue um plugin compilado para outra versão do LLVM.
+A versão de llvm-config deve corresponder à versão com a qual o plugin será carregado. Para usar o script incluído:
 
-### 2. Baixar e compilar o xOLLVM
-
-```bash
+~~~bash
 git clone https://github.com/YanRhell/xollvm-ndk.git
 cd xollvm-ndk
 bash scripts/build-termux.sh
-```
+~~~
 
-O script configura CMake/Ninja usando o LLVM instalado no Termux, compila somente o pass `Obfuscator`, executa um smoke test com `opt` e salva o resultado em:
+O script salva os resultados em dist/termux-aarch64/. Esse caminho serve para testar e transformar LLVM IR com o LLVM instalado no Termux; não gera um NDK completo nem substitui automaticamente o compilador do Android Studio.
 
-```
-dist/termux-aarch64/Obfuscator.so
-```
+## 6. Problemas comuns
 
-O build usa paralelismo padrão de 2 tarefas para reduzir pressão de memória. Se o telefone tiver memória livre suficiente, você pode ajustar:
+| Sintoma | Verificação |
+|---|---|
+| Plugin não carrega | Confira versão do opt, versão do plugin, arquitetura e caminho. |
+| Símbolos duplicados ao carregar | Não vincule uma segunda cópia estática de LLVM ao plugin carregável. |
+| aes_stub_bc.inc ausente | Reconfigure o CMake e confira a geração do alvo aes_stub_inc. |
+| CMake Android não encaminha -mllvm | Use um item SHELL:-mllvm <opção> separado por flag. |
+| fpart não cria helper | Confira preheader/latch, limites e exclusões de EH, varargs, musttail, callbr, indirectbr e alloca dentro da região. |
+| Build Windows consome muita memória | Use o workflow mantido e limite jobs de link; não eleve o paralelismo sem medir a RAM. |
 
-```bash
-JOBS=3 bash scripts/build-termux.sh
-```
+## 7. O que registrar na validação
 
-### 3. Usar o plugin
-
-Gere LLVM IR com o clang do Termux e carregue o plugin com o `opt` correspondente:
-
-```bash
-clang -O0 -emit-llvm -S arquivo.c -o arquivo.ll
-opt -load-pass-plugin="$PWD/dist/termux-aarch64/Obfuscator.so" \\
-  -passes=obfuscation arquivo.ll -S -o arquivo-obf.ll
-opt -passes=verify arquivo-obf.ll -disable-output
-```
-
-**Limite importante:** esta opção fornece o pass xOLLVM para o LLVM/Clang do Termux via plugin. Ela não substitui o compilador do Android NDK nem instala um NDK completo. Para compilar APKs, continue usando o NDK r30 como compilador de destino; o plugin Termux é útil para executar `opt` e testar/transformar IR no próprio telefone. Para integrar o pass diretamente ao clang do NDK, será necessária uma build separada do toolchain Android com o pass ligado estaticamente.
-
+Registre commit SHA, versão LLVM, sistema operacional, compilador host, comando CMake, target, ABI, workflow/run e resultado. Diferencie compilação, verificação de IR, teste de runtime e benchmark. Não marque uma etapa como validada se não foi executada.
