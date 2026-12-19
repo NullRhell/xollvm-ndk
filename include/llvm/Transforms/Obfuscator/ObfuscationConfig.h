@@ -118,6 +118,19 @@ namespace llvm {
 		bool validate() const;
 	};
 
+	// Per-caller forwarding wrappers. Each function gets its own selection
+	// budget and wrapper chain; external declarations are skipped by default.
+	struct FunctionWrapperConfig {
+		bool enable = false;
+		int prob = 30;
+		unsigned maxSites = 0; // 0 = unlimited per function
+		unsigned depth = 1;    // forwarding layers per selected call site
+		bool includeExternal = false;
+
+		static FunctionWrapperConfig fromPassConfig(const PassConfig& pc);
+		bool validate() const;
+	};
+
 	struct SubstitutionConfig {
 		bool enable = false;
 		int loop = 1;
