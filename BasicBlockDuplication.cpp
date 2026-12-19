@@ -33,7 +33,7 @@ static bool isPureDuplicableInstruction(const Instruction &I) {
   // Ordinary non-volatile, non-atomic integer loads are safe here: the clone
   // replaces one predecessor edge rather than speculating an extra execution.
   if (const auto *LI = dyn_cast<LoadInst>(&I))
-    return LI->isSimple() && LI->getType()->isIntegerTy(); 
+    return LI->isSimple() && LI->getType()->isIntegerTy();
 
   if (I.mayReadOrWriteMemory())
     return false;
@@ -87,8 +87,8 @@ static bool collectSuccessorPhis(
 
   for (unsigned I = 0; I < BI->getNumSuccessors(); ++I) {
     BasicBlock *Succ = BI->getSuccessor(I);
-    if (Succ == &BB)
-      return false; // Avoid remapping self-loop PHIs in the first version.
+    if (Succ == &BB || Successors.contains(Succ))
+      return false; // Avoid self-loops and duplicate successor edges.
     Successors.insert(Succ);
   }
 
@@ -108,7 +108,7 @@ static bool isEligibleBlock(BasicBlock &BB,
     return false;
 
   // The initial implementation deliberately excludes PHIs in the source
-  // block, exceptional control flow, and all memory/call instructions.
+  // block, exceptional control flow, calls, stores, and non-simple memory ops.
   if (BB.begin() != BB.end() && isa<PHINode>(BB.front()))
     return false;
 
@@ -192,6 +192,7 @@ PreservedAnalyses BasicBlockDuplicationPass::run(
   }
 
   auto SelectRng = PassCtx.R.fork("block-selection");
+  auto PredRng = PassCtx.R.fork("predecessor-selection");
   unsigned Duplicated = 0;
   for (BasicBlock *BB : Candidates) {
     if (Cfg.maxSites != 0 && Duplicated >= Cfg.maxSites)
@@ -218,7 +219,6 @@ PreservedAnalyses BasicBlockDuplicationPass::run(
     if (Preds.size() < 2)
       continue;
 
-    auto PredRng = PassCtx.R.fork("predecessor");
     BasicBlock *ChosenPred = Preds[PredRng.range(
         static_cast<uint32_t>(Preds.size()))];
     unsigned ChosenSuccIndex = 0;
