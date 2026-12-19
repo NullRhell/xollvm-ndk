@@ -153,3 +153,41 @@ Foi adicionado `.github/workflows/validate-harness.yml`, que valida em runner Ub
 - renderização do novo modelo `indirect.globals_atomic_volatile` e presença dos elementos de teste.
 
 Esse workflow não substitui a compilação LLVM nem os testes diferenciais com o compilador construído. No momento do registro desta atualização, ainda não há execução do workflow associada ao commit; portanto, o CI permanece aguardando confirmação do GitHub Actions.
+
+
+# Fundação dos perfis e seleção inteligente (Fase 3 — incremento inicial)
+
+Foi iniciado um incremento de arquitetura para perfis de compilação e seleção automática de funções, mantendo esta branch.
+
+## Implementado nesta etapa
+
+- `profiles/compilation-profiles.json`: perfis `fast`, `balanced`, `hardened` e `vm-diverse`, com especificação de passes, orçamento de IR, limites de tamanho, pontuação mínima e quantidade máxima de funções.
+- `utils/obf_profile.py`: lê JSONL do pass `obf-metrics`, calcula pontuação determinística com métricas de CFG/código e gera argumentos Clang para o perfil.
+- `-obf-include`: novo allow-list por nome de ligação exato. Quando usado com `-obf-default`, somente funções selecionadas recebem o perfil global. Anotações explícitas e `noobf` mantêm a precedência documentada; `-obf-all` continua sendo uma política de substituição independente.
+- Teste de regressão `obf_default_include_exact` e gate `obf_default_include`.
+- Autoteste do seletor incluído em `.github/workflows/validate-harness.yml`.
+- `docs/PERFIS.md` e links no README/índice de documentação.
+
+## Reutilização de funcionalidades existentes
+
+A auditoria confirmou que o código já contém:
+- `constenc` para proteção de constantes;
+- `substitution` para substituição de instruções;
+- `vm` com variantes de handlers, ISA aleatória, pool e engines metamórficas.
+
+Os perfis configuram essas implementações existentes em vez de criar duplicatas com nomes diferentes.
+
+## Limite explícito: Function Partitioning
+
+O pass `split` atual divide blocos básicos dentro da mesma função. Não é outlining e não cria funções auxiliares. O pass real de Function Partitioning ainda não foi implementado; fazê-lo requer extração segura de regiões, captura de valores, reconstrução de SSA/PHI, preservação de atributos e tratamento explícito de EH, varargs, musttail, recursão e endereços de função. Não será ativado por alias ou documentação enganosa.
+
+## Validação pendente
+
+- Compilar a extensão com LLVM 21.1.8 e verificar a nova opção `-obf-include`.
+- Executar o caso `obf_default_include_exact` com o compilador real.
+- Executar `utils/obf_profile.py --self-test` no GitHub Actions.
+- Verificar que a linha de comando gerada não excede os limites práticos do ambiente de build.
+- Medir custo/benefício dos perfis em workloads Android reais.
+- Revisar os nomes e parâmetros de VM contra os parsers de configuração em build/testes LLVM 21.1.8.
+
+Este incremento adiciona a infraestrutura e os perfis; não declara novos algoritmos de transformação concluídos nem considera a Fase 3 finalizada.
