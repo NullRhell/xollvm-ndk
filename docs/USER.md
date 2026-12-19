@@ -651,10 +651,12 @@ uint32_t decode(uint32_t x, uint32_t y);
 ### icall
 
 Replaces a direct call or `invoke` whose callee is a known function with an
-indirect call through the same kind of encrypted pointer table. Internal and
-external symbols both work: the initializer lowers a local function with
-PC-relative addressing and an external one through the GOT, so a shared library
-does not gain a text relocation.
+indirect call. The default `mode=resolver` generates a private per-function
+runtime resolver: each call site passes a compact callee ID, the resolver
+selects the target, and the call uses the returned function pointer. This avoids
+a mutable table and its repeated initializer stores, but adds resolver-call
+overhead and currently does not cache results. `mode=table` keeps the legacy
+encrypted pointer-table path, including its PIC-safe runtime pointer materialization.
 
 Skipped, because rewriting them is unsafe or meaningless: intrinsics, inline
 asm, `musttail`, vararg calls, `llvm.*` / `__obf_*` / `__strenc*` / `__vm_*`
@@ -670,7 +672,8 @@ cannot see through an indirect call), and before `vcall`.
 | `prob` | 100 | 0–100 | Probability (%) of converting an eligible call. |
 | `maxSites` / `max` / `sites` | 0 | 0–100000 | Cap on converted calls (0 = no cap). |
 | `level` | 0 | 0–3 | Same presets as `indbr`. |
-| `scope` | `function` | `function` / `module` | Per-function table, or one module table. |
+| `mode` | `resolver` | `resolver` / `table` | Runtime resolver (default), or legacy encrypted pointer table. |
+| `scope` | `function` | `function` / `module` | Resolver mode currently requires `function`; table mode supports both scopes. |
 
 ```c
 __attribute__((annotate("obf: icall(prob=100,scope=function)")))
