@@ -53,7 +53,8 @@ PreservedAnalyses StructAccessPass::run(Function &F,
         continue;
 
       auto *ST = dyn_cast<StructType>(GEP->getSourceElementType());
-      if (!ST || ST->isOpaque() || ST->getNumElements() == 0)
+      if (!ST || ST->isOpaque() || !ST->isSized() ||
+          DL.getTypeAllocSize(ST).isScalable() || ST->getNumElements() == 0)
         continue;
 
       auto *ZeroIndex = dyn_cast<ConstantInt>(GEP->getOperand(1));
