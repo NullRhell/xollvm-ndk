@@ -523,9 +523,19 @@ Value* MbaUtils::applyLinearMBA(IRBuilder<>& B, BinaryOperator* BO,
 		BO->setOperand(I, Stable);
 	}
 
-	return applyByIndex(
+	Value* Result = applyByIndex(
 		B, static_cast<Instruction::BinaryOps>(BO->getOpcode()),
 		BO->getOperand(0), BO->getOperand(1), Variant);
+	if (!Result)
+		return nullptr;
+
+	switch (BO->getOpcode()) {
+	case Instruction::And: ++MBAAnd; break;
+	case Instruction::Or:  ++MBAOr; break;
+	case Instruction::Xor: ++MBAXor; break;
+	default: break;
+	}
+	return Result;
 }
 
 Value* MbaUtils::inflateLinear(IRBuilder<>& B, Value* Base, unsigned DepthHint) {
