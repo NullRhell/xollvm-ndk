@@ -16,6 +16,7 @@ This guide explains how to **enable and tune** the obfuscation pipeline, how to 
   - [Using clang](#using-clang)
   - [Diagnostic passes](#diagnostic-passes)
 - [Global command-line options](#global-command-line-options)
+- [Binary watermark](#binary-watermark)
 - [Obfuscation reports](#obfuscation-reports)
   - [Enable report generation](#enable-report-generation)
   - [Generate the HTML viewer](#generate-the-html-viewer)
@@ -218,6 +219,7 @@ opt -passes=obf-metrics -S test.ll -o /dev/null > metrics.jsonl
 | `-obf-deterministic` | off | When seed is 0: derive module seed from module identifier hash (otherwise uses `random_device`). |
 | `-obf-verify` | off | Run IR verification before/after each obfuscation stage. |
 | `-obf-verbose` | off | Print extra info (parsing, skips, budgets, pipeline order, etc.). |
+| `-obf-watermark=<text>` | empty | Embed a decompiler-visible ASCII watermark in the module; empty disables it. |
 | `-obf-max-function-insts=<N>` | 0 (off) | Skip functions larger than N instructions. |
 | `-obf-max-function-blocks=<N>` | 0 (off) | Skip functions larger than N basic blocks. |
 | `-obf-max-loop-depth=<N>` | 0 (off) | Skip functions whose loop nesting depth exceeds N. |
@@ -376,6 +378,18 @@ A ferramenta usa `llvm-objcopy` (preferencial) ou `objcopy` compatível. Não ex
 
 ---
 
+## Binary watermark
+
+Adicione uma mensagem visível ao binário durante o passe de módulo:
+
+```bash
+clang app.cpp -O2 \
+  -mllvm -enable-obfuscation \
+  -mllvm -obf-watermark="ARCHAIC | MeuProduto | Build 42" \
+  -o app
+```
+
+O valor aceita até 4096 bytes ASCII imprimíveis, tabulações e quebras de linha. A mensagem é referenciada por uma função âncora preservada e por um construtor de módulo. Isso cria uma referência útil em ferramentas de análise, mas adiciona uma chamada e uma leitura de byte na inicialização. Não é uma assinatura digital. Para o modo pós-link, veja [Binary Watermarking](BINARY_WATERMARKING.md).
 ## Obfuscation reports
 
 The report system is designed for **debugging and troubleshooting**: it helps you understand
