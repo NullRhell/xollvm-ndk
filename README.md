@@ -4,6 +4,8 @@ O **xOLLVM** estende LLVM/Clang com passes de obfuscação para C/C++. A linha d
 
 > **Referência:** LLVM 21.1.8. Consulte as execuções do CI para identificar exatamente quais plataformas e formatos foram compilados. Um build host não comprova compatibilidade de todas as ABIs Android.
 
+Consulte [`docs/CALLS.md`](docs/CALLS.md) para a arquitetura dos passes de chamadas.
+
 ## Comece por aqui
 
 | Objetivo | Guia |
