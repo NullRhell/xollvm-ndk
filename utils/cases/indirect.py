@@ -46,6 +46,11 @@ def register(reg: Registry, **_opts) -> None:
             ann_override=ann_call_nocache, src_override=calls(ann_call_nocache),
             gates=["icall_transformed", "icall_resolver_uncached"], category="pass")
 
+    ann_call_external_skip = ann_specs([pass_spec("icall", {"prob": 100, "external": "skip"})])
+    reg.add(name="rt_icall_external_skip", passes=["icall"],
+            ann_override=ann_call_external_skip, src_override=calls(ann_call_external_skip),
+            gates=["icall_external_skip"], category="pass")
+
     ann_call_table = ann_specs([pass_spec("icall", {"prob": 100, "mode": "table"})])
     reg.add(name="rt_icall_table_legacy", passes=["icall"],
             ann_override=ann_call_table, src_override=calls(ann_call_table),
