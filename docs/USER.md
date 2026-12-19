@@ -648,6 +648,41 @@ uint32_t decode(uint32_t x, uint32_t y);
 
 ---
 
+### fw
+
+Function Wrapper, inspired by Hikari's `FunctionWrapper`. Each selected direct
+call or `invoke` is routed through a chain of private forwarding functions.
+For example, `depth=3` creates three wrapper layers before the original callee.
+The configuration is evaluated independently for each annotated function.
+
+The wrapper forwards the original function type, calling convention, return
+and parameter ABI attributes. Calls with operand bundles, inline assembly,
+intrinsics, `musttail`, and varargs are left unchanged. `external=skip` leaves
+calls to external declarations (for example libc imports) untouched.
+
+| Key | Default | Range | Meaning |
+|---|---:|---:|---|
+| `prob` | 30 | 0–100 | Probability (%) of wrapping an eligible call site. |
+| `depth` / `times` | 2 | 1–8 | Number of forwarding wrapper layers per selected call site. |
+| `maxSites` / `max` | 0 | 0–100000 | Maximum wrapped call sites per function (0 = no cap). |
+| `external` | `include` | `include` / `skip` | Include external declarations in the wrapper transformation. |
+
+Runs after CFG-shaping passes and before `icall` / `vcall`. When combined
+with `icall`, the outer call to the generated wrapper can be routed through the
+Runtime Resolver too.
+
+Function wrappers do not rename or dynamically resolve imported API symbols;
+an external target remains a normal linker-visible reference.
+
+Example:
+
+```c
+__attribute__((annotate("obf: fw(prob=100,depth=3,external=skip)")))
+uint32_t protected_dispatch(uint32_t x);
+```
+
+---
+
 ### icall
 
 Replaces a direct call or `invoke` whose callee is a known function with an
