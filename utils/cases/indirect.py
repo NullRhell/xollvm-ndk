@@ -37,6 +37,10 @@ def register(reg: Registry, **_opts) -> None:
     reg.add(name="rt_icall_ir", passes=["icall"], ann_override=ann_call,
             src_override=calls(ann_call), gates=["icall_transformed"],
             category="pass")
+    ann_call_module = ann_specs([pass_spec("icall", {"prob": 100, "scope": "module"})])
+    reg.add(name="rt_icall_module_scope", passes=["icall"],
+            ann_override=ann_call_module, src_override=calls(ann_call_module),
+            gates=["icall_transformed"], category="pass")
     reg.add(name="rt_icall_eh", passes=["icall"],
             ann_override=ann_call, category="cpp", expect_no_skips=False)
 
