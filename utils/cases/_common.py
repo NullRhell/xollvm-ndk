@@ -26,6 +26,7 @@ from gates.strenc import SECRET_A, SECRET_B, SECRET_C, SHORT
 PASSES: List[str] = [
     "mba",
     "substitution",
+    "shuffle",
     "fw",
     "vcall",
     "indbr",
@@ -48,6 +49,7 @@ PASS_ANN: Dict[str, str] = {
     "bcf":          "bcf(prob=100,loop=1)",
     "split":        "split(num=3)",
     "substitution": "substitution(loop=1)",
+    "shuffle":      "shuffle(prob=100,maxSites=64)",
     "mba":          "mba(prob=100,depth=2,maxSites=200)",
     "sdiff":        "sdiff(prob=100,slots=2,maxSites=40)",
     "shield":       "shield(maxSites=200,volatile=1,identity=1,dse=1,cfg=1)",
@@ -102,6 +104,7 @@ EXTRA_ANN: Dict[str, str] = {
     "kitchen_sink": (
         "mba(prob=80,depth=2,maxSites=150), "
         "substitution(loop=1), "
+        "shuffle(prob=100,maxSites=64), "
         "vcall(prob=50), "
         "split(num=2), "
         "bcf(prob=60,loop=1), "
