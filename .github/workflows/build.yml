@@ -35,6 +35,8 @@ jobs:
             runner: windows-2022
           - os: linux
             runner: ubuntu-24.04
+          - os: macos-arm64
+            runner: macos-15
     env:
       SCCACHE_IDLE_TIMEOUT: 0
       # Local-disk sccache backend. We deliberately do NOT use SCCACHE_GHA_ENABLED:
@@ -74,6 +76,22 @@ jobs:
           # bitcode -- the in-tree clang can't be used under LINK_INTO_TOOLS
           # (it would form a dependency cycle).
           sudo apt-get install -y ninja-build ccache python3 zstd clang
+
+      # ---------- macOS ARM64 prep ----------
+      - name: Install deps (macOS ARM64)
+        if: runner.os == 'macOS'
+        run: |
+          brew install ninja ccache zstd
+          echo "CCACHE_DIR=$HOME/.ccache" >> "$GITHUB_ENV"
+
+      - name: Cache ccache (macOS ARM64)
+        if: runner.os == 'macOS'
+        uses: actions/cache@v4
+        with:
+          path: ~/.ccache
+          key: ccache-macos-arm64-release-llvm${{ inputs.llvm_major }}-${{ github.sha }}
+          restore-keys: |
+            ccache-macos-arm64-release-llvm${{ inputs.llvm_major }}-
 
       # ---------- Windows prep ----------
       - name: Setup MSVC (Windows)
@@ -180,6 +198,39 @@ jobs:
             -DCMAKE_INSTALL_PREFIX=$GITHUB_WORKSPACE/install \
             ../llvm-src/llvm
 
+      # ---------- Configure (macOS ARM64) ----------
+      - name: Configure (macOS ARM64)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          mkdir build && cd build
+          cmake -G Ninja \\
+            -DCMAKE_BUILD_TYPE=Release \\
+            -DCMAKE_OSX_ARCHITECTURES=arm64 \\
+            -DLLVM_ENABLE_PROJECTS="llvm;clang" \\
+            -DLLVM_ENABLE_RTTI=ON \\
+            -DLLVM_ENABLE_EH=ON \\
+            -DLLVM_TARGETS_TO_BUILD="AArch64;ARM;X86;RISCV" \\
+            -DLLVM_INCLUDE_TESTS=OFF \\
+            -DLLVM_BUILD_TESTS=OFF \\
+            -DLLVM_INCLUDE_BENCHMARKS=OFF \\
+            -DLLVM_BUILD_BENCHMARKS=OFF \\
+            -DLLVM_INCLUDE_EXAMPLES=OFF \\
+            -DCLANG_INCLUDE_TESTS=OFF \\
+            -DCLANG_ENABLE_STATIC_ANALYZER=OFF \\
+            -DCLANG_ENABLE_ARCMT=OFF \\
+            -DLLVM_DISTRIBUTION_COMPONENTS="clang;clang-resource-headers;opt" \\
+            -DLLVM_ENABLE_ASSERTIONS=OFF \\
+            -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \\
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache \\
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \\
+            -DLLVM_PARALLEL_LINK_JOBS=1 \\
+            -DLLVM_EXTERNAL_PROJECTS=Obfuscator \\
+            -DLLVM_EXTERNAL_OBFUSCATOR_SOURCE_DIR=$GITHUB_WORKSPACE/xollvm \\
+            -DLLVM_OBFUSCATOR_LINK_INTO_TOOLS=ON \\
+            -DCMAKE_INSTALL_PREFIX=$GITHUB_WORKSPACE/install \\
+            ../llvm-src/llvm
+
       # ---------- Build ----------
       # install-distribution builds ONLY the shipped components (clang, opt +
       # their libs), not the ~40 other standalone llvm-* tools. Big time cut and
@@ -241,6 +292,12 @@ jobs:
         run: |
           cd install
           tar --zstd -cf ../xollvm-linux-llvm${{ inputs.llvm_major }}-Release.tar.zst .
+
+      - name: Package (macOS ARM64)
+        if: runner.os == 'macOS'
+        run: |
+          cd install
+          tar --zstd -cf ../xollvm-macos-arm64-llvm${{ inputs.llvm_major }}-Release.tar.zst .
 
       - name: Package (Windows)
         if: runner.os == 'Windows'
