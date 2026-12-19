@@ -1,79 +1,94 @@
-# Auditoria de outros projetos OLLVM
+# Auditoria e plano de integração: O-MVLL + Polaris
 
 Data: 2026-12-19  
-Branch auditada: `Archaic`  
-Alvo do projeto: LLVM 21.1.8 / Android NDK r30 / AArch64.
+Branch: `Archaic`  
+Alvo: LLVM 21.1.8 / Android NDK r30 / AArch64.
 
-## Resumo
+## Decisão executiva
 
-Foram revisados os projetos OLLVM clássico, Hikari, Pluto, Polaris, O-MVLL e o xollvm moderno de und3ath. A conclusão é que Archaic já incorpora boa parte das técnicas clássicas e várias ideias de arquitetura modernas. As lacunas mais interessantes estão no backend/MIR, anti-hooking configurável e transformação de acesso a estruturas. Nenhuma dessas deve ser copiada sem uma implementação específica para LLVM 21 e validação de ABI/Android.
+A integração será seletiva. O Archaic já possui um conjunto grande de passes próprios; importar um pass com nome diferente que faz a mesma coisa aumentaria manutenção sem melhorar a proteção. O critério é substituir somente quando houver ganho técnico demonstrável, adicionar recursos realmente ausentes e manter cada transformação desligada por padrão até passar por testes de semântica, ABI e performance.
 
-## Comparativo
+## Matriz O-MVLL
 
-| Projeto / técnica | Situação no Archaic | Decisão |
+| Recurso documentado no O-MVLL | Situação no Archaic | Decisão |
 |---|---|---|
-| OLLVM clássico: BCF, split, substitution, flattening | Cobertos por `bcf`, `split`, `substitution`, `flattening`. | Não duplicar passes. |
-| Hikari: FunctionWrapper, IndirectBranching, StringEncryption | Cobertos por `fw`, `indbr`, `strenc`. | Manter versões Archaic; não copiar código legado. |
-| Pluto / Polaris: MBA | `mba` já existe, com configuração e controles próprios. | Comparar expressividade/qualidade, não adicionar um alias sem ganho mensurável. |
-| Polaris: Alias Access | Cobertura parcial: flattening já tem opções de indireção/alias do estado do dispatcher; não há pass genérico de alias access para variáveis locais. | Candidato de pesquisa; precisa limitar a casos sem escape/volatile/atomic/aliasing complexo. |
-| Polaris: Linear MBA | `mba` existe, mas equivalência exata com o algoritmo Linear MBA do Polaris não foi confirmada nesta revisão. | Fazer análise de algoritmo antes de integrar; não declarar compatibilidade. |
-| Polaris: Globals Encryption | Coberto parcialmente por `strenc` para strings e `constenc` para constantes numéricas; não equivale necessariamente à criptografia geral de globais mutáveis. | Não criptografar globais mutáveis sem análise de inicialização, TLS, relocations e concorrência. |
-| Polaris: MIR/backend obfuscation | Não existe pass equivalente no Archaic atual. Polaris atua também no Machine IR e descreve dirty-byte insertion, function splitting, junk instructions e substitution. | Principal lacuna de pesquisa; exige backend AArch64 próprio, análise de MC/relocations/unwind/debug e forte suíte de validação. Não portar código LLVM 16 diretamente. |
-| Pluto/Polaris: Enhanced Flattening / Random Control Flow | `flattening` e `bcf` já cobrem a família clássica; algoritmo enhanced/random específico não foi confirmado como equivalente. | Possível evolução futura, primeiro comparar algoritmo e overhead. |
-| Pluto: Variable Substitution | Não há pass com esse nome identificado; `substitution` e `mba` não são automaticamente equivalentes. | Candidato futuro, desde que preservadas semântica de tipos, overflow e flags LLVM. |
-| Pluto: Trap Angr | Não há equivalente identificado. | Não portar sem análise de falso positivo, suporte AArch64 e impacto em execução/debug. |
-| O-MVLL: Python policy API | Archaic usa anotações `obf:`, aliases, defaults e configuração por função; não oferece API Python de callbacks no mesmo formato. | A API Python pode ser um frontend futuro, mas não é um pass novo e aumenta dependências/complexidade. |
-| O-MVLL: anti-hooking | Não há pass dedicado com esse nome. | Candidato de alto risco; requer definição clara de threat model, arquitetura e compatibilidade com Frida/PLT/GOT, sem quebrar instrumentação legítima. |
-| O-MVLL: struct access obfuscation | Não há callback/pass genérico equivalente identificado. | Candidato futuro restrito a structs elegíveis; evitar layouts ABI públicos, JNI tables, atomics, volatile e structs compartilhadas. |
-| xollvm moderno: deterministic seeding / seed manifest | Já existe no Archaic. | Não duplicar. |
-| xollvm moderno: IR budget / gates / runtime test harness | Já existe no Archaic, incluindo métricas JSONL e runner. | Não duplicar; ampliar cobertura de validação. |
-| xollvm moderno: config dump / metrics | Já existem `obf-dump-config` e `obf-metrics`. | Não duplicar. |
-| xollvm moderno: JSON reports / CFG snapshots / HTML viewer | Não confirmado como conjunto equivalente completo no Archaic nesta revisão. | Melhor melhoria de engenharia: relatório de transformações por função/pass e snapshots reproduzíveis. |
+| String encoding: global/local/stack/replace | `strenc` existe, com cifras e formatos próprios. | Manter o pass Archaic. Comparar estratégias de armazenamento/decodificação; não substituir sem benchmark. |
+| Control-flow flattening | `flattening` existe. | Manter; comparar robustez e compatibilidade EH/PHI antes de qualquer troca. |
+| Break control flow / opaque predicates | `bcf` existe. | Manter; adicionar somente variantes com prova de equivalência e limites de crescimento. |
+| Arithmetic obfuscation | `mba` e `substitution` existem. | Melhorar seleção de padrões/rodadas; não criar alias redundante. |
+| Opaque constants | `constenc` existe. | Manter e comparar políticas de seleção/exclusão. |
+| Indirect branch / indirect call | `indbr` / `icall` existem; `vcall` também existe. | Manter implementações Archaic e seus controles de escopo. |
+| Basic-block split | `split` existe. | Manter; expandir cobertura de EH/PHI e testes de casos-limite. |
+| Basic-block duplicate | Não há pass independente equivalente confirmado. BCF pode duplicar/introduzir blocos em cenários específicos, mas não é a mesma política. | Candidato de adição, com seleção por função, probabilidade, limite de blocos e proteção contra duplicação de blocos com efeitos não reproduzíveis. |
+| Function outline | `fpart` particiona loops elegíveis, mas não equivale a outlining genérico de regiões. | Candidato de adição separado; exigir análise de dependências, dominância, PHI, EH, variadic, ABI e custo de chamadas. |
+| Struct access obfuscation | Não há pass genérico confirmado. | Candidato de adição, limitado a structs internas e acessos elegíveis. Não alterar layout, offsets ou ABI. |
+| Variable access obfuscation | `indgv` trata referências a globais, mas não é equivalente a variável local/field access. | Candidato de adição com escopo restrito; excluir volatile, atomic, TLS, addrspace especial, escape/aliasing desconhecido e objetos ABI. |
+| Shuffle operations | `substitution`/MBA cobrem parte da ideia, não necessariamente o embaralhamento seguro de operações independentes. | Candidato de baixo risco relativo, desde que MemorySSA/dependências e flags de overflow/fast-math sejam respeitadas. |
+| Anti-hooking | Não existe pass dedicado equivalente. | Não portar como mecanismo de evasão/anti-instrumentação. Priorizar hardening verificável e compatível com ferramentas de diagnóstico e segurança. |
+| Python policy API | Archaic usa CLI, perfis e anotações `obf:`. | Não adicionar CPython como dependência obrigatória. Se necessário, criar frontend externo que gere anotações/perfis, sem runtime Python no compilador. |
+| Report diff | Archaic já tem métricas/relatórios e harness, mas a equivalência com diff de pseudocódigo do O-MVLL não foi validada. | Melhorar relatórios de IR/CFG e contagem de sites; não depender de saída de decompilador. |
+| Inline JNI / ObjC cleaner / logger bind | Recursos específicos de integração/runtime e não equivalentes a um pass genérico de proteção C/C++ Android. | Não importar para o núcleo. Avaliar separadamente apenas se houver requisito real de produto. |
 
-## Recomendações por prioridade
+## Matriz Polaris
 
-### Prioridade 1 — baixo risco e alto retorno
+| Recurso documentado | Situação no Archaic | Decisão |
+|---|---|---|
+| Alias Access (ponteiros aliases para locais) | Não há pass genérico independente confirmado. | Adicionar protótipo IR conservador, apenas para allocas locais não escapadas, não volatile/atomic e sem aliasing ambíguo. |
+| Flattening / indirect branch / indirect call / string encryption / BCF / substitution / function merge | Já existem equivalentes Archaic. | Não substituir por código LLVM 16; comparar algoritmos em testes isolados antes de considerar melhorias. |
+| Linear MBA | `mba` existe, mas a equivalência algorítmica não foi comprovada. | Estudar gerador Linear MBA como backend/estratégia opcional do pass `mba`, com verificador de equivalência. |
+| Dirty Bytes Insertion (MIR) | Não existe. | Não importar assembly/bytes inválidos de forma direta. Qualquer experimento precisa ser um pass MachineFunction AArch64 isolado e preservar fluxo de execução, relocations, unwind, CFI e BTI/PAC. |
+| Function Splitting (MIR) | Não existe. `fpart` atua no IR e não é equivalente. | Projeto separado no backend; não simular com IR pass. |
+| Junk Instruction Insertion (MIR) | Não existe. | Não adicionar instruções com efeitos colaterais artificiais que possam alterar estado arquitetural, flags, memória ou exceções. Só considerar sequências semanticamente neutras e verificadas. |
+| Instruction Substitution (MIR) | `substitution` atua no IR; não equivale a MIR substitution. | Possível extensão futura de backend, com tabelas por subtarget e validação MC/MI. |
 
-1. Completar relatório de transformações por função/pass: pass aplicado, quantidade de sites alterados, motivos de skip e crescimento de IR.
-2. Expor snapshots/diffs de CFG por pass no runner, sem alterar o comportamento do compilador.
-3. Adicionar testes diferenciais para `-O0`, `-O2`, LTO, PIC e AArch64; medir tamanho, tempo e overhead.
+## O que deve ser mantido e o que deve mudar
 
-Parte da infraestrutura já existe (`obf-metrics`, seed manifest, IR gates e runtime runner), portanto a evolução deve reutilizar essa base.
+### Manter
+- `strenc`, `constenc`, `mba`, `substitution`, `bcf`, `split`, `flattening`.
+- `icall`, `vcall`, `indbr`, `indgv`, `fw`.
+- `fpart` como particionamento específico de loops.
+- Pipeline, métricas, seed manifest, IR budget, gates e runtime harness existentes.
 
-### Prioridade 2 — pesquisa e protótipo isolado
+### Adicionar em camadas
 
-1. Alias Access para variáveis locais elegíveis.
-2. Variable Substitution com regras formais para tipos inteiros/flags de overflow.
-3. Nova variante de flattening/RCF comparada contra a implementação atual por métricas e testes diferenciais.
+1. **IR / baixo risco:** basic-block duplication controlada e shuffle de operações independentes.
+2. **IR / médio risco:** Alias Access para allocas locais elegíveis; opaque field/variable access somente para layouts internos.
+3. **IR / médio-alto risco:** Function outlining genérico, separado de `fpart`.
+4. **MBA:** estratégia Linear MBA opcional dentro de `mba`, não um pass concorrente.
+5. **MIR AArch64:** projeto independente para function splitting e substitution; dirty bytes/junk ficam bloqueados até existir prova de segurança de execução e compatibilidade com ferramentas.
+6. **Ferramentas:** relatório por função/pass com sites alterados, skips e motivo, delta de IR/CFG e tempo; frontend Python opcional externo, sem dependência no clang.
 
-Cada protótipo deve ter opção individual por função, default desligado e budget de crescimento.
+## Regras de segurança semântica e compatibilidade
 
-### Prioridade 3 — backend AArch64 e runtime
+Todo recurso novo deve:
+- Ser opt-in e configurável por função, com parâmetros globais como defaults.
+- Ter probabilidade, limites de sites/blocos/rodadas e budget de crescimento.
+- Pular funções com atributos incompatíveis, naked, interrupt, returns-twice, musttail, coroutine, variadic ou ABI especial quando aplicável.
+- Preservar debug metadata quando possível e não corromper EH, PHI, dominância, SSA, atomics, volatile, TLS, relocations ou unwind.
+- Ter seed determinística e motivo explícito para cada skip.
+- Ser testado em LLVM 21.1.8, AArch64 Android, PIC/PIE, LTO e níveis -O0/-O2 antes de ser recomendado para produção.
 
-1. MIR/backend obfuscation inspirada em Polaris.
-2. Anti-hooking configurável inspirado em O-MVLL.
-3. Struct access obfuscation restrita a layouts internos e não ABI.
+## Plano de implementação recomendado
 
-Esses recursos não devem ser misturados no pipeline IR como se fossem simples passes comuns. Eles exigem pontos de extensão específicos e validação de relocations, unwind, CFI, PAC/BTI quando aplicável, linker e runtime Android.
+**Lote 1:** auditoria de compatibilidade dos passes atuais; melhorar métricas e relatórios; basic-block duplication e shuffle de operações com opt-in.  
+**Lote 2:** Alias Access e struct/variable access restritos a casos provadamente seguros.  
+**Lote 3:** function outlining genérico e Linear MBA como estratégia selecionável de `mba`.  
+**Lote 4:** MIR AArch64 em projeto isolado, sem misturar com o pipeline IR até completar testes de backend.
 
-## Não portar diretamente
+## Licenças e proveniência
 
-- Código de Pluto (LLVM 14), Polaris (LLVM 16), Hikari (LLVM 6–8) ou OLLVM clássico (LLVM 3–4) sem adaptação de APIs e revisão de semântica.
-- Dirty bytes/junk assembly sem controle preciso de disassembly, relocations, unwind e execução em AArch64.
-- Anti-hooking ou anti-debug genérico sem threat model e testes que provem que não quebra ferramentas de instrumentação/diagnóstico legítimas.
-- Transformações de memória que alterem layout de structs públicas, JNI, atomics, TLS ou objetos com aliasing complexo.
+- O-MVLL: Apache-2.0; preservar avisos e revisar dependências/código antes de portar.
+- Polaris: revisar a licença presente no snapshot exato antes de copiar qualquer código; o fato de ser público não autoriza remover avisos.
+- A análise de recursos documentados não equivale a uma auditoria linha a linha nem valida compatibilidade LLVM 21.
 
-## Referências consultadas
+## Referências
 
-- OLLVM clássico: https://github.com/obfuscator-llvm/obfuscator
-- Hikari (arquivado): https://github.com/HikariObfuscator/Hikari
-- Pluto: https://github.com/bluesadi/Pluto
-- Polaris: https://github.com/za233/Polaris-Obfuscator
 - O-MVLL: https://github.com/open-obfuscator/o-mvll
-- O-MVLL docs: https://obfuscator.re/omvll/
-- xollvm moderno: https://github.com/und3ath/xollvm
-- Catálogo comunitário OLLVM: https://github.com/lich4/awesome-ollvm
+- O-MVLL documentação: https://obfuscator.re/omvll/
+- O-MVLL passes/configuração: https://obfuscator.re/omvll/obfuscation/
+- Polaris: https://github.com/za233/Polaris-Obfuscator
+- Catálogo OLLVM: https://github.com/lich4/awesome-ollvm
 
-## Limites desta auditoria
+## Limitações desta etapa
 
-Esta é uma auditoria de capacidades documentadas e da arquitetura/fonte consultada; não é uma validação experimental dos algoritmos de terceiros. Nenhuma GitHub Action, CI ou build foi executada. A próxima etapa de implementação deve começar com protótipos isolados e testes de semântica/performance no LLVM 21.1.8 / NDK r30 / AArch64.
+Esta matriz foi baseada nos recursos e interfaces documentados dos projetos e na inspeção da estrutura atual do Archaic. Não declara passes novos como implementados nem afirma compatibilidade de build. Nenhuma GitHub Action, CI ou build foi executada.
