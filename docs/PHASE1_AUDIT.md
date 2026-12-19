@@ -109,3 +109,36 @@ The runtime test harness was extended so the existing `icall` IR gate checks for
 - No performance benchmark has been run. Every call still enters the initializer and performs an acquire load; this is intentionally a small fast path, but must be measured.
 
 **Status:** Implementation draft committed; build and runtime validation pending.
+
+
+## indgv — regressão adicional adicionada
+
+Foi criado o caso `rt_indgv_atomic_volatile`, com um modelo C dedicado a exercitar:
+
+- variável global acessada por operações `volatile`;
+- variável global atualizada por `__atomic_fetch_add`;
+- variável `__thread` que deve permanecer direta;
+- execução diferencial baseline/ofuscada pelo runner existente.
+
+O gate `indgv_atomic_volatile` verifica no LLVM IR que:
+- os acessos diretos a `g_volatile` e `g_atomic` foram substituídos dentro de `obf_target`;
+- a operação `atomicrmw` continua presente;
+- o qualificador `volatile` continua presente;
+- `g_tls` permanece referenciada diretamente;
+- a tabela indireta e o protocolo de inicialização atômica foram emitidos.
+
+**Arquivos adicionados/alterados nesta etapa:**
+- `utils/programs/indirect/globals_atomic_volatile.c.tmpl`
+- `utils/cases/indirect.py`
+- `utils/gates/indirect.py`
+- `docs/INDIRECT.md`
+- `docs/README.md`
+- `README.md`
+
+**Status:** teste registrado no harness; execução real ainda pendente. O gate é uma verificação estrutural do IR e não substitui execução diferencial, sanitizers ou validação em Android.
+
+## Organização e idioma
+
+O README principal já estava em português. Foi criado `docs/README.md` como índice central, com mapa das pastas e links para os guias. O guia `docs/INDIRECT.md` foi traduzido e atualizado para refletir o protocolo atômico.
+
+Os demais guias em inglês ainda não foram traduzidos; a tradução deve ser feita por documento, preservando comandos, nomes de opções, exemplos de código e links.
