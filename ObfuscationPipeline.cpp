@@ -9,6 +9,7 @@
 #include "llvm/Transforms/Obfuscator/SplitBasicBlock.h"
 #include "llvm/Transforms/Obfuscator/FunctionPartitioning.h"
 #include "llvm/Transforms/Obfuscator/Substitution.h"
+#include "llvm/Transforms/Obfuscator/ShuffleOperations.h"
 #include "llvm/Transforms/Obfuscator/MBAObfuscation.h"
 #include "llvm/Transforms/Obfuscator/ConstantEncryption.h"
 #include "llvm/Transforms/Obfuscator/SemanticDiffusion.h"
@@ -43,7 +44,7 @@ ObfuscationPipeline::getOrderingRules() {
 	// merged super-functions get amplified by everything that follows.
 	rules["fmerge"] = PassOrderingRules{
 		{},  // before: nothing (runs first)
-		{"mba","substitution","split","sdiff","bcf","vcall","icall","indbr","indgv","flattening","fw","shield","adec","strenc"},
+		{"mba","substitution","shuffle","split","sdiff","bcf","vcall","icall","indbr","indgv","flattening","fw","shield","adec","strenc"},
 		{}
 	};
 
@@ -51,7 +52,7 @@ ObfuscationPipeline::getOrderingRules() {
 	// other pass rewrites the arithmetic around them).
 	rules["constenc"] = PassOrderingRules{
 		{},
-		{"mba", "substitution", "fw", "vcall", "icall", "indbr", "indgv", "split", "sdiff", "bcf", "flattening", "shield"},
+		{"mba", "substitution", "shuffle", "fw", "vcall", "icall", "indbr", "indgv", "split", "sdiff", "bcf", "flattening", "shield"},
 		{}
 	};
 
@@ -65,6 +66,14 @@ ObfuscationPipeline::getOrderingRules() {
 	// Substitution should run early
 	rules["substitution"] = PassOrderingRules{
 		{"mba"},
+		{"split", "bcf", "flattening"},
+		{}
+	};
+
+	// Shuffle only adjacent independent operations. Run after arithmetic
+	// rewriting but before block/CFG transformations.
+	rules["shuffle"] = PassOrderingRules{
+		{"mba", "substitution"},
 		{"split", "bcf", "flattening"},
 		{}
 	};
@@ -448,6 +457,9 @@ void ObfuscationPipeline::buildPipeline(FunctionPassManager& FPM,
 		else if (passName == "substitution") {
 			add(SubstitutionPass(), passName, false);
 		}
+		else if (passName == "shuffle") {
+			add(ShuffleOperationsPass(), passName, false);
+		}
 		else if (passName == "fw") {
 			add(FunctionWrapperPass(), passName, false);
 		}
@@ -532,6 +544,11 @@ std::vector<ObfPassEntry> ObfuscationPipeline::getPassEntries(
 		else if (passName == "substitution") {
 			E.Run = [](Function& F, FunctionAnalysisManager& AM) {
 				return SubstitutionPass().run(F, AM);
+				};
+		}
+		else if (passName == "shuffle") {
+			E.Run = [](Function& F, FunctionAnalysisManager& AM) {
+				return ShuffleOperationsPass().run(F, AM);
 				};
 		}
 		else if (passName == "fw") {
