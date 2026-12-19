@@ -44,8 +44,8 @@
       "min_score": 0.2
     },
     "balanced": {
-      "description": "Equilíbrio entre proteção, custo de compilação e tamanho final.",
-      "default_spec": "constenc(prob=50,maxSites=96,minAbs=3,encInt=1,encFP=1,wrapMBA=0),substitution(loop=1,maxSites=64),split(num=2),indbr(prob=45,maxSites=16),icall(prob=45,maxSites=16),indgv(prob=45,maxSites=16)",
+      "description": "Equilíbrio entre proteção, custo de compilação e tamanho final. Inclui extração conservadora de um loop natural por função selecionada.",
+      "default_spec": "constenc(prob=50,maxSites=96,minAbs=3,encInt=1,encFP=1,wrapMBA=0),substitution(loop=1,maxSites=64),split(num=2),indbr(prob=45,maxSites=16),icall(prob=45,maxSites=16),indgv(prob=45,maxSites=16),fpart(minBlocks=2,minInsts=12,maxBlocks=16,maxInsts=160)",
       "budget_multiplier": 12,
       "budget_max": 24000,
       "max_function_insts": 1800,
@@ -54,8 +54,8 @@
       "min_score": 0.32
     },
     "hardened": {
-      "description": "Maior intensidade para funções complexas selecionadas; não recomendado para aplicar indiscriminadamente.",
-      "default_spec": "constenc(prob=70,maxSites=160,minAbs=2,encInt=1,encFP=1,wrapMBA=1),substitution(loop=2,maxSites=128),split(num=3),bcf(prob=35,loop=1),flattening(minBlocks=3,maxBlocks=160),indbr(prob=70,maxSites=32),icall(prob=70,maxSites=32),indgv(prob=70,maxSites=32)",
+      "description": "Maior intensidade para funções complexas selecionadas; não recomendado para aplicar indiscriminadamente. Inclui extração de loops com limites mais amplos.",
+      "default_spec": "constenc(prob=70,maxSites=160,minAbs=2,encInt=1,encFP=1,wrapMBA=1),substitution(loop=2,maxSites=128),split(num=3),bcf(prob=35,loop=1),flattening(minBlocks=3,maxBlocks=160),indbr(prob=70,maxSites=32),icall(prob=70,maxSites=32),indgv(prob=70,maxSites=32),fpart(minBlocks=2,minInsts=8,maxBlocks=32,maxInsts=256)",
       "budget_multiplier": 20,
       "budget_max": 48000,
       "max_function_insts": 2200,

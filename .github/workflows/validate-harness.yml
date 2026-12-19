@@ -72,6 +72,43 @@ jobs:
               raise SystemExit("unselected_fn recebeu o perfil indevidamente")
           print("OK: -obf-include seleciona somente nomes exatos.")
           PY
+
+      - name: Smoke test do Function Partitioning por função
+        run: |
+          cat > fpart-smoke.c <<'EOF'
+          __attribute__((noinline)) int partition_target(int n) {
+            int value = 0;
+            for (int i = 0; i < n; ++i) {
+              if (i & 1)
+                value += i * 3 + 1;
+              else
+                value ^= i + 7;
+            }
+            return value;
+          }
+          int main(void) { return partition_target(17) == 0; }
+          EOF
+          clang-21 -O0 -emit-llvm -S fpart-smoke.c -o fpart-smoke.ll
+          opt-21 -load-pass-plugin="$PWD/build/Obfuscator.so" \
+            -passes=obfuscation \
+            -obf-default='fpart(minBlocks=2,minInsts=1,maxBlocks=32,maxInsts=1000)' \
+            -obf-include=partition_target -obf-verify \
+            -S fpart-smoke.ll -o fpart-smoke.obf.ll
+          python - <<'PY'
+          from pathlib import Path
+          import re
+          ir = Path("fpart-smoke.obf.ll").read_text()
+          helper = re.search(r"^define\b[^@]*@partition_target\.fpart\b", ir, re.M)
+          parent = re.search(
+              r"^define\b[^@]*@partition_target\([^)]*\)[^{]*\{(.*?)^\}",
+              ir, re.M | re.S,
+          )
+          if not helper:
+              raise SystemExit("fpart não criou partition_target.fpart")
+          if not parent or "@partition_target.fpart" not in parent.group(1):
+              raise SystemExit("a função original não chama a partição extraída")
+          print("OK: fpart extraiu um loop para uma função auxiliar individual.")
+          PY
   validar-harness:
     runs-on: ubuntu-latest
     steps:
