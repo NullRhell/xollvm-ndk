@@ -38,7 +38,7 @@
 | `utils/programs/` | Modelos C/C++ usados pelos testes |
 | `utils/gates/` | Verificações estruturais do LLVM IR |
 | `utils/runner/` | Execução, comparação e geração de relatórios |
-| `.github/workflows/` | Compilação e validação automatizadas |
+| `.github/workflows/` | Compilação e validação automatizadas; `validate-harness.yml` verifica sintaxe Python, catálogo de testes e o novo modelo de regressão do `indgv` |
 | `docs/` | Documentação técnica e guias |
 
 ## Convenções
