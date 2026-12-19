@@ -814,6 +814,49 @@ bool AliasAccessConfig::validate() const {
 
 
 // ============================================================================
+// Basic block duplication
+// ============================================================================
+
+BasicBlockDuplicationConfig
+BasicBlockDuplicationConfig::fromPassConfig(const PassConfig& pc) {
+	BasicBlockDuplicationConfig cfg;
+	cfg.enable = pc.enabled;
+	try {
+		for (const auto& KV : pc.params) {
+			std::string Key = toLowerCopy(KV.first);
+			size_t Used = 0;
+			if (Key == "prob") {
+				unsigned long V = std::stoul(KV.second, &Used, 10);
+				if (Used != KV.second.size() || V > 100)
+					throw std::out_of_range("prob must be in 0..100");
+				cfg.prob = static_cast<unsigned>(V);
+			} else if (Key == "maxsites") {
+				unsigned long V = std::stoul(KV.second, &Used, 10);
+				if (Used != KV.second.size() || V > 10000)
+					throw std::out_of_range("maxSites must be in 0..10000");
+				cfg.maxSites = static_cast<unsigned>(V);
+			}
+		}
+	} catch (const std::exception& E) {
+		errs() << "[bbdup] invalid parameter: " << E.what()
+		       << "; disabling pass for this function\n";
+		cfg.enable = false;
+	}
+	return cfg;
+}
+
+bool BasicBlockDuplicationConfig::validate() const {
+	if (!enable)
+		return true;
+	if (prob > 100 || maxSites > 10000) {
+		errs() << "[bbdup] prob must be 0..100 and maxSites 0..10000\n";
+		return false;
+	}
+	return true;
+}
+
+
+// ============================================================================
 // ConstEnc
 // ============================================================================
 
