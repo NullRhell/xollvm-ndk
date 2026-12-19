@@ -54,6 +54,12 @@ python llvm/utils/obfuscator/obf_runtime_tests.py \
 
 ![Test bench summary results](img/runtime_tests.png)
 
+### Novos casos de transformação
+
+- `rt_shuffle`: compara execução baseline/obfuscada com o pass de reordenação local.
+- `rt_structaccess_struct_value`: usa campos `volatile` de uma struct e o gate `structaccess` confirma a emissão de GEPs `inbounds i8` por offset.
+- Os dois passes ficam fora dos combos estritos gerais até a validação de build e testes AArch64; cada um tem fixture dedicado.
+
 ### Useful flags
 
 | Flag | Description |
