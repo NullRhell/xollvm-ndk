@@ -2,7 +2,7 @@
 
 **xOLLVM** baseado em **LLVM 21.1.8**, compilado para **Windows x64** e pronto para substituir o `clang`/`clang++` do **Android NDK r30** no **Android Studio**.
 
-Esta versão inclui os passes indiretos **`indbr`**, **`icall`** e **`indgv`** (compatíveis com `-fPIC` no Android ARM64) e a ofuscação global por linha de comando **`-obf-default`** (com opt-out `noobf` / `obf: none` e filtro `-obf-exclude`).
+Esta versão inclui os passes indiretos **`indbr`**, **`icall`** e **`indgv`** (compatíveis com `-fPIC` no Android ARM64) e a ofuscação global por linha de comando **`-obf-default`**, com filtros `-obf-exclude` e `-obf-include` para seleção de funções.
 
 > Repositório privado. Baseado no [xollvm](https://github.com/und3ath/xollvm) (Apache-2.0 WITH LLVM-exception).
 
@@ -18,6 +18,7 @@ Esta versão inclui os passes indiretos **`indbr`**, **`icall`** e **`indgv`** (
 - [Como ativar a ofuscação](#como-ativar-a-ofuscação)
 - [Compilar novas versões pelo GitHub Actions](#compilar-novas-versões-pelo-github-actions)
 - [Verificação da build](#verificação-da-build)
+- [Perfis de compilação e seleção inteligente](docs/PERFIS.md)
 - [Documentação técnica](docs/README.md)
 - [Licença](#licença)
 
