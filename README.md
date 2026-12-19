@@ -29,7 +29,7 @@ O **xOLLVM** estende LLVM/Clang com passes de obfuscação para C/C++. A linha d
 
 ## Toolchains e builds automatizados
 
-O workflow [Build LLVM 21](.github/workflows/build-llvm21.yml) compila a distribuição integrada para Windows x64, Linux x86_64 e macOS ARM64.
+O workflow [Build LLVM 21](.github/workflows/build-llvm21.yml) compila a distribuição integrada para Windows x64, Linux x86_64, Linux ARM64 e macOS ARM64.
 
 O workflow [Windows NDK r30](.github/workflows/build-llvm21-win-ndk.yml) compila a distribuição Windows com triple padrão GNU para integração com Android Studio.
 
