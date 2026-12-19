@@ -53,7 +53,7 @@ def register(reg: Registry, **_opts) -> None:
         ann_override=ann_extra("kitchen_sink"),
         extra_opts=_COMBO_BUDGET,
         expect_enabled=["mba", "substitution", "vcall", "split", "bcf",
-                        "sdiff", "flattening", "shield", "strenc", "adec"],
+                        "sdiff", "flattening", "shield", "strenc", "adec", "shuffle"],
         category="pass",
     )
 
