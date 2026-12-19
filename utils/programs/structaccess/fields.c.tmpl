@@ -1,0 +1,25 @@
+#include <stdint.h>
+#include <stdio.h>
+
+typedef struct {
+    volatile uint32_t first;
+    volatile uint32_t second;
+    volatile uint32_t third;
+    volatile uint32_t fourth;
+} Record;
+
+__attribute__((noinline, annotate("{annotation}")))
+uint32_t obf_target(volatile Record *record, uint32_t key) {
+    uint32_t a = record->first;
+    uint32_t b = record->third;
+    record->second = a ^ key;
+    record->fourth = b + key;
+    return record->second ^ record->fourth;
+}
+
+int main(void) {
+    volatile Record record = { 0x1234u, 0x5678u, 0x9ABCu, 0xDEF0u };
+    uint32_t result = obf_target(&record, 0x55AAu);
+    printf("R=%u\n", result);
+    return (int)(result & 0xFFu);
+}
