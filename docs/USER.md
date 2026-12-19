@@ -1109,6 +1109,8 @@ Enabled when at least one annotated function includes `strenc(...)` anywhere in 
 | `cipher` | `chacha` | `aes`/`chacha`/`xor` | Cipher selection (see above). `chacha` is the default and wins over `aes`. |
 | `aes` | 1 | 0/1 | Shorthand toggle for the AES path. Explicit `aes=1` selects AES over the `chacha` default; `cipher=` still overrides. |
 | `keysplit` | 1 | 0/1 | AES path only — split the 176-byte AES round-key schedule across module segments so the full key never appears contiguously. |
+| `skipfmt` / `skipformat` | 1 | 0/1 | Preserve recognized printf format directives; ordinary percent text is still encrypted. |
+| `encfmt` / `encryptformat` | 0 | 0/1 | Encrypt printf format strings too. Module-wide when enabled. |
 
 Example:
 
