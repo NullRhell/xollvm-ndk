@@ -192,6 +192,7 @@ PreservedAnalyses IndirectCallPass::run(Function& F, FunctionAnalysisManager& AM
 	}
 
 	unsigned Converted = 0;
+	unsigned CalleeCount = 0;
 	if (Mode == "resolver") {
 		SmallVector<Function*, 32> Callees;
 		DenseMap<Function*, unsigned> IdOf;
@@ -204,6 +205,7 @@ PreservedAnalyses IndirectCallPass::run(Function& F, FunctionAnalysisManager& AM
 			IdOf[Callee] = Id;
 		}
 		std::string ResolverName = "__obf_icall_resolver_" + symSuffix(F);
+		CalleeCount = static_cast<unsigned>(Callees.size());
 		Function* Resolver = buildRuntimeResolver(F, Callees, ResolverName);
 		if (!Resolver)
 			return PreservedAnalyses::all();
@@ -234,6 +236,7 @@ PreservedAnalyses IndirectCallPass::run(Function& F, FunctionAnalysisManager& AM
 		};
 		for (CallBase* CB : Sites)
 			slotOf(CB->getCalledFunction());
+		CalleeCount = static_cast<unsigned>(Ptrs.size());
 
 		std::string Name = "icall." + symSuffix(F);
 		uint64_t Key = Ctx.R.fork("key").u64();
@@ -270,8 +273,8 @@ PreservedAnalyses IndirectCallPass::run(Function& F, FunctionAnalysisManager& AM
 
 	if (ObfVerbose)
 		errs() << "[icall] " << F.getName() << ": indirect " << Converted
-		       << " call(s), " << Ptrs.size() << " callee(s), scope="
-		       << (Cfg.moduleScope ? "module" : "function") << "\n";
+		       << " call(s), " << CalleeCount << " callee(s), mode="
+		       << Mode << "\\n";
 
 	return Converted ? PreservedAnalyses::none() : PreservedAnalyses::all();
 }
