@@ -70,7 +70,11 @@ namespace {
 			return false;
 		if (Callee->isIntrinsic() || nameBlocked(Callee->getName()))
 			return false;
-		if (llvm::obf::isObfGenerated(*Callee))
+		// A FunctionWrapper thunk is generated, but the user call site may
+		// still be routed through icall. The wrapper's own body is excluded
+		// because the pass skips generated functions at run() entry.
+		if (llvm::obf::isObfGenerated(*Callee) &&
+		    !Callee->getName().starts_with(".fw."))
 			return false;
 		if (Callee->isVarArg() || CB->getFunctionType()->isVarArg())
 			return false;
