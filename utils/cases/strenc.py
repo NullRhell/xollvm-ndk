@@ -45,6 +45,14 @@ def register(reg: Registry, **_opts) -> None:
                                          annotation=_PERCENT),
             gates=["strenc_percent_literal", "strenc_decrypt_present"],
             category="strenc")
+
+    _PERCENT_ENCFMT = "obf: strenc(minlen=1,cipher=chacha,encfmt=1)"
+    reg.add(name="strenc_percent_format_optin", passes=["strenc"],
+            ann_override=_PERCENT_ENCFMT,
+            src_override=programs.render("strenc.percent_literal",
+                                         annotation=_PERCENT_ENCFMT),
+            gates=["strenc_format_optin"],
+            category="strenc")
     reg.add(name="strenc_aes_basic", passes=["strenc"],
             ann_override=_AES,
             gates=["strenc_no_plaintext", "strenc_decrypt_present",
