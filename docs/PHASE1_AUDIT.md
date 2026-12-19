@@ -142,3 +142,14 @@ O gate `indgv_atomic_volatile` verifica no LLVM IR que:
 O README principal já estava em português. Foi criado `docs/README.md` como índice central, com mapa das pastas e links para os guias. O guia `docs/INDIRECT.md` foi traduzido e atualizado para refletir o protocolo atômico.
 
 Os demais guias em inglês ainda não foram traduzidos; a tradução deve ser feita por documento, preservando comandos, nomes de opções, exemplos de código e links.
+
+
+## CI leve do harness
+
+Foi adicionado `.github/workflows/validate-harness.yml`, que valida em runner Ubuntu/Python 3.12:
+
+- sintaxe dos módulos Python em `utils/`;
+- importação do catálogo completo de casos e gates por meio de `--list`;
+- renderização do novo modelo `indirect.globals_atomic_volatile` e presença dos elementos de teste.
+
+Esse workflow não substitui a compilação LLVM nem os testes diferenciais com o compilador construído. No momento do registro desta atualização, ainda não há execução do workflow associada ao commit; portanto, o CI permanece aguardando confirmação do GitHub Actions.
