@@ -48,6 +48,21 @@ bool hasUnsupportedRegionIR(const Function &F,
       if (const auto *CI = dyn_cast<CallInst>(&I))
         if (CI->isMustTailCall())
           return true;
+
+      // Moving returns_twice calls or coroutine/GC state intrinsics into a
+      // helper can change stack-frame and suspension semantics.
+      if (const auto *CB = dyn_cast<CallBase>(&I)) {
+        if (CB->hasFnAttr(Attribute::ReturnsTwice))
+          return true;
+        if (const Function *Callee = CB->getCalledFunction()) {
+          StringRef Name = Callee->getName();
+          if (Name.starts_with("llvm.coro.") ||
+              Name.starts_with("llvm.experimental.coro.") ||
+              Name.starts_with("llvm.experimental.gc.") ||
+              Name == "llvm.localescape" || Name == "llvm.localrecover")
+            return true;
+        }
+      }
     }
   }
   return false;

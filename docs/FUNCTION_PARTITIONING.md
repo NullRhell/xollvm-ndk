@@ -62,7 +62,7 @@ O CodeExtractor calcula inputs/outputs, cria a chamada no corpo original e atual
 ## 4. Exclusões atuais
 
 A primeira implementação prefere não transformar a arriscar alteração semântica. Ela ignora:
-- funções variádicas, naked e returns_twice;
+- funções variádicas, naked e returns_twice; chamadas returns_twice, intrinsics de corrotina/GC e localescape/localrecover;
 - regiões de exception handling;
 - blocos com endereço tomado;
 - alloca dentro do loop;

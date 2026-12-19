@@ -42,7 +42,7 @@ O pass atual:
 - prioriza loops internos e menores;
 - exige preheader e latch;
 - aplica limites de blocos e instruções;
-- rejeita regiões de EH, varargs, alloca, musttail, invoke, callbr e indirectbr;
+- rejeita regiões de EH, varargs, alloca, musttail, invoke, callbr, indirectbr, chamadas returns_twice e intrinsics de corrotina/GC;
 - marca a função auxiliar como noinline.
 
 **Limitação:** não é um particionador de regiões arbitrárias. EH, varargs, alloca dentro do loop e outras construções complexas continuam fora do escopo.
