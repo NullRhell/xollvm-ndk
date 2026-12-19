@@ -63,6 +63,8 @@ def icall_transformed(obf_ir: str) -> Optional[str]:
             return "obf_target does not call its runtime resolver"
         if not re.search(r"switch i32", obf_ir):
             return "runtime resolver has no ID dispatch switch"
+        if "@callee_a" not in obf_ir or "@callee_b" not in obf_ir:
+            return "runtime resolver does not retain both internal targets"
         if ".cache" not in obf_ir:
             return "default resolver cache global is missing"
         if not re.search(r"load atomic ptr,[^\n]*acquire", obf_ir):
@@ -173,8 +175,7 @@ def indgv_atomic_volatile(obf_ir: str) -> Optional[str]:
 
 @register("indirect_combo_markers", needs="ir")
 def indirect_combo_markers(obf_ir: str) -> Optional[str]:
-    """Combo with mba/bcf/flattening/strenc still emits all three tables
-    and passes the verifier (the runner fails the opt invocation otherwise)."""
+    """Combo with mba/bcf/flattening/strenc emits indirect markers and verifies."""
     missing = []
     if ".obf.indbr." not in obf_ir and "indirectbr" not in obf_ir:
         missing.append("indbr")
