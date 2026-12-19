@@ -119,6 +119,13 @@ cl::opt<std::string> llvm::ObfExclude(
 	         "are still honored. Empty = no filter."),
 	cl::init(""));
 
+cl::opt<std::string> llvm::ObfInclude(
+	"obf-include",
+	cl::desc("Comma-separated exact linkage names selected for -obf-default. "
+	         "When non-empty, only exact matches receive the default profile; "
+	         "explicit obf: annotations are still honored."),
+	cl::init(""));
+
 std::vector<std::string> llvm::ParsePipelineOrdering(llvm::StringRef raw) {
 	std::vector<std::string> out;
 	llvm::SmallVector<llvm::StringRef, 16> parts;
