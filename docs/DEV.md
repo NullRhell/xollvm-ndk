@@ -168,6 +168,7 @@ canonical set of rules is enforced regardless of annotation order.
 | `bcf` | `mba`, `substitution`, `split`, `sdiff` | `flattening` | — |
 | `flattening` | `mba`, `substitution`, `split`, `sdiff`, `bcf` | `vcall`, `icall`, `indbr`, `indgv`, `adec` | `vm` |
 | `indbr` | `mba`, `substitution`, `split`, `sdiff`, `bcf`, `flattening` | `icall`, `vcall`, `indgv`, `shield`, `adec` | `vm` |
+| `fw` | `mba`, `substitution`, `split`, `sdiff`, `bcf`, `flattening`, `vm` | `icall`, `vcall`, `shield`, `adec` | — |
 | `icall` | `mba`, `substitution`, `split`, `sdiff`, `bcf`, `flattening`, `vm`, `indbr` | `vcall`, `shield`, `adec` | — |
 | `indgv` | `mba`, `substitution`, `split`, `sdiff`, `bcf`, `flattening`, `indbr` | `vm`, `shield`, `adec` | — |
 | `vcall` | `mba`, `split`, `sdiff`, `bcf`, `flattening` | — | — |
