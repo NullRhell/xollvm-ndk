@@ -1,12 +1,21 @@
 # Indirect passes (`indbr`, `icall`, `indgv`)
 
-These three passes hide direct edges behind an encrypted pointer table. They
-share one implementation (`EncryptedPtrTable`) and the same annotation keys
-(`prob`, `maxSites`, `level`, `scope`).
+`indbr` and `indgv` use encrypted pointer tables. `icall` now defaults to a
+per-function runtime resolver (`mode=resolver`); `mode=table` retains the legacy
+encrypted pointer-table implementation. The passes share the indirect-site
+selection keys (`prob`, `maxSites`, `level`, `scope`).
 
 ## PIC / Android arm64
 
-The on-disk table is a private `[N x i64] zeroinitializer` (BSS). It is marked
+For `icall(mode=resolver)`, a private generated resolver receives a compact
+callee ID and returns the selected function address through a switch. The call
+site invokes that resolver and then calls the returned pointer. This removes
+the mutable pointer-table initialization path and its repeated entry-time
+stores. The resolver is currently per-function, has no cache, and adds one
+resolver call before each transformed call. `scope=module` is not supported in
+resolver mode yet; use `mode=table,scope=module` for the legacy module table.
+
+For `icall(mode=table)`, the on-disk table is a private `[N x i64] zeroinitializer` (BSS). It is marked
 externally initialized so LLVM does not treat those zeros as the runtime
 value. A private `noinline` + `optnone` function, called at function entry,
 materializes each pointer with `ptrtoint` and stores
