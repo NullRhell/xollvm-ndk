@@ -150,6 +150,14 @@ PreservedAnalyses IndirectBranchPass::run(Function& F, FunctionAnalysisManager& 
 	if (!Cfg.enable || Cfg.prob <= 0)
 		return PreservedAnalyses::all();
 
+	const DataLayout &DL = F.getParent()->getDataLayout();
+	if (DL.getPointerSizeInBits(0) != 64 || DL.isNonIntegralAddressSpace(0)) {
+		if (ObfVerbose)
+			errs() << "[indbr] " << F.getName()
+			       << ": per-edge stack decoding requires integral 64-bit pointers\n";
+		return PreservedAnalyses::all();
+	}
+
 	if (Cfg.moduleScope) {
 		errs() << "[indbr] " << F.getName()
 		       << ": scope=module is unsupported by per-edge stack decoding; use scope=function\n";
