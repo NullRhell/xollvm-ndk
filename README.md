@@ -34,7 +34,7 @@ Consulte [`docs/CALLS.md`](docs/CALLS.md) para a arquitetura dos passes de chama
 - `fpart`: extrai loops naturais elegíveis para funções auxiliares. `foutline`: extrai blocos básicos simples para helpers, com elegibilidade restrita e suporte a pointers somente para allocas estáticas no entry block.
 - `strenc`: criptografia de strings literais elegíveis.
 - `fw`: cria cadeias privadas de wrappers por call site, com configuração independente por função.
-- `icall`: resolver runtime privado por função (padrão), tabela relativa legada (`mode=table`) e codificação dual-share por duas tabelas XOR (`mode=dual`, por função). `vcall`: despacho virtual com entradas decoy.
+- `icall`: resolver runtime privado por função (`mode=resolver`), tabela relativa legada (`mode=table`), dual-share (`mode=dual`), resolver com cadeia de branches permutada (`mode=polymorphic`) e tabela/chave/decodificação independentes por call site (`mode=percallsite`). Os dois últimos modos exigem `scope=function`. `vcall`: despacho virtual com entradas decoy.
 - `indbr`, `indgv`: indirecionamento de branches e referências a globais. `fpart` é por função; `fmerge` é global por módulo.
 - `vm`: virtualização de funções elegíveis.
 - Binary Watermarking: `-obf-watermark` insere mensagens/ASCII art no código compilado, com referência preservada para IDA/Ghidra; `binary_watermark.py` grava metadados pós-link na seção `.xollvm`.
