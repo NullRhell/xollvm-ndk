@@ -110,12 +110,27 @@ static bool isOutlineCandidate(const Function &F, const BasicBlock &BB,
   return true;
 }
 
-static bool hasUnsafeOutlineInputs(const SetVector<Value *> &Inputs) {
+static bool hasUnsafeOutlineInputs(const Function &F,
+                                      const SetVector<Value *> &Inputs) {
+  const DataLayout &DL = F.getParent()->getDataLayout();
   for (Value *V : Inputs) {
-    // Pointers may refer to stack objects, lifetime-managed storage or ABI
-    // special parameters. Scalar SSA inputs are the safe initial subset.
-    if (!V || (!V->getType()->isIntegerTy() &&
-               !V->getType()->isFloatingPointTy()))
+    if (!V)
+      return true;
+
+    // At -O0, scalar parameters and temporaries commonly live in static
+    // entry-block allocas. Passing such an alloca pointer to the outlined
+    // helper preserves the same stack object and enables the normal test
+    // harness to exercise this pass without first promoting every slot.
+    if (const auto *AI = dyn_cast<AllocaInst>(V)) {
+      if (!AI->isStaticAlloca() || AI->getParent() != &F.getEntryBlock() ||
+          AI->isSwiftError() || AI->isUsedWithInAlloca() ||
+          AI->getAddressSpace() != DL.getAllocaAddrSpace())
+        return true;
+      continue;
+    }
+
+    // Other pointer, token, aggregate and vector inputs remain excluded.
+    if (!V->getType()->isIntegerTy() && !V->getType()->isFloatingPointTy())
       return true;
 
     if (const auto *Arg = dyn_cast<Argument>(V))
@@ -186,7 +201,7 @@ PreservedAnalyses FunctionOutlinePass::run(Function &F,
 
     SetVector<Value *> Inputs, Outputs;
     Extractor.findInputsOutputs(Inputs, Outputs, SinkCandidates);
-    if (hasUnsafeOutlineInputs(Inputs) || Outputs.size() > 1)
+    if (hasUnsafeOutlineInputs(F, Inputs) || Outputs.size() > 1)
       continue;
 
     // Only extract when outputs can be represented directly by the helper's
