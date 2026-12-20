@@ -171,7 +171,8 @@ static bool lowerCallSite(CallBase &CB, Function &Callee,
 
 PreservedAnalyses IndirectCallPass::run(Function &F,
                                         FunctionAnalysisManager &AM) {
-  if (F.isDeclaration() || llvm::obf::isObfGenerated(F))
+  if (F.isDeclaration() || llvm::obf::isObfGenerated(F) ||
+      F.hasFnAttribute(Attribute::Naked))
     return PreservedAnalyses::all();
 
   llvm::obf::FuncPassCtx Ctx(F, AM, "icall");
