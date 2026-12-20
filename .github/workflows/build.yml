@@ -1,4 +1,4 @@
-name: Build (reusable)
+name: "Build • Reusable"
 
 # Reusable build for ONE stock-LLVM version. Called by release.yml once per
 # supported LLVM major (22, 23). Produces, for that version:
