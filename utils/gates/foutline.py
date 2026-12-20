@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Optional
 
 from . import register
@@ -11,6 +12,6 @@ from . import register
 def foutline(ir: str) -> Optional[str]:
     if ".foutline." not in ir:
         return "no outlined helper function was emitted"
-    if "call i32" not in ir:
+    if not re.search(r"\\bcall\\b[^\\n]*@[^ \\n]*\\.foutline\\.", ir):
         return "outlined scalar helper call not found"
     return None
