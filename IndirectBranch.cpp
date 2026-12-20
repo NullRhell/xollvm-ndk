@@ -1,15 +1,14 @@
 #include "llvm/Transforms/Obfuscator/IndirectBranch.h"
 
-#include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/Statistic.h"
 #include "llvm/Analysis/CFG.h"
 #include "llvm/IR/Constants.h"
 #include "llvm/IR/IRBuilder.h"
 #include "llvm/IR/Instructions.h"
+#include "llvm/Support/Alignment.h"
 #include "llvm/Support/raw_ostream.h"
 #include "llvm/Transforms/Obfuscator/EHUtils.h"
-#include "llvm/Transforms/Obfuscator/EncryptedPtrTable.h"
 #include "llvm/Transforms/Obfuscator/FunctionObfContextAnalysis.h"
 #include "llvm/Transforms/Obfuscator/ObfuscationConfig.h"
 #include "llvm/Transforms/Obfuscator/ObfuscationOptions.h"
@@ -17,7 +16,7 @@
 #include "llvm/Transforms/Obfuscator/Utils.h"
 #include "llvm/Transforms/Utils/BasicBlockUtils.h"
 
-#include <cctype>
+#include <cstdint>
 #include <string>
 
 using namespace llvm;
@@ -28,24 +27,6 @@ STATISTIC(IndBrConverted, "Number of direct branches converted to indirectbr");
 
 namespace {
 
-	static std::string symSuffix(const Function& F) {
-		std::string N = F.getName().str();
-		if (N.empty()) {
-			unsigned Idx = 0;
-			for (const Function& G : *F.getParent()) {
-				if (&G == &F)
-					break;
-				++Idx;
-			}
-			N = "anon." + std::to_string(Idx);
-		}
-		for (char& C : N) {
-			unsigned char U = static_cast<unsigned char>(C);
-			if (!(std::isalnum(U) || C == '_' || C == '.'))
-				C = '_';
-		}
-		return N;
-	}
 
 	static bool blockIsEH(const BasicBlock* BB) {
 		return BB && (BB->isEHPad() || llvm::obf::isInEHRegion(BB));
@@ -118,6 +99,37 @@ namespace {
 		return Out.Cond && Out.Succ0 && Out.Succ1;
 	}
 
+	/// Encode a single block address through a volatile stack cell. Each
+	/// destination gets its own cell and key; indbr has no pointer table,
+	/// initializer, global guard, or shared storage with the other passes.
+	static Value* decodeBlockAddress(IRBuilder<>& B, Function& F,
+			BasicBlock* Dest, uint64_t Key, StringRef Tag) {
+		if (!Key)
+			Key = 0x9e3779b97f4a7c15ull;
+		LLVMContext& C = F.getContext();
+		Type* I64 = Type::getInt64Ty(C);
+		Instruction* IP = &*F.getEntryBlock().getFirstInsertionPt();
+		IRBuilder<> EntryB(IP);
+		AllocaInst* Cell = EntryB.CreateAlloca(I64, nullptr,
+			(Tag + ".cell").str());
+		Cell->setAlignment(Align(8));
+
+		Value* Raw = B.CreatePtrToInt(BlockAddress::get(&F, Dest), I64,
+			(Tag + ".raw").str());
+		Value* Encoded = B.CreateXor(Raw, ConstantInt::get(I64, Key),
+			(Tag + ".encoded").str());
+		StoreInst* Store = B.CreateStore(Encoded, Cell);
+		Store->setVolatile(true);
+		Store->setAlignment(Align(8));
+		LoadInst* Loaded = B.CreateLoad(I64, Cell, (Tag + ".loaded").str());
+		Loaded->setVolatile(true);
+		Loaded->setAlignment(Align(8));
+		Value* Decoded = B.CreateXor(Loaded, ConstantInt::get(I64, Key),
+			(Tag + ".decoded").str());
+		return B.CreateIntToPtr(Decoded, PointerType::getUnqual(C),
+			(Tag + ".address").str());
+	}
+
 } // namespace
 
 PreservedAnalyses IndirectBranchPass::run(Function& F, FunctionAnalysisManager& AM) {
@@ -137,6 +149,12 @@ PreservedAnalyses IndirectBranchPass::run(Function& F, FunctionAnalysisManager& 
 	}
 	if (!Cfg.enable || Cfg.prob <= 0)
 		return PreservedAnalyses::all();
+
+	if (Cfg.moduleScope) {
+		errs() << "[indbr] " << F.getName()
+		       << ": scope=module is unsupported by per-edge stack decoding; use scope=function\n";
+		return PreservedAnalyses::all();
+	}
 
 	llvm::obf::Rng SelectRng = Ctx.R.fork("select");
 
@@ -188,52 +206,19 @@ PreservedAnalyses IndirectBranchPass::run(Function& F, FunctionAnalysisManager& 
 		return SplitAny ? PreservedAnalyses::none() : PreservedAnalyses::all();
 	}
 
-	DenseMap<BasicBlock*, unsigned> SlotOf;
-	SmallVector<Constant*, 32> Ptrs;
-	auto slotOf = [&](BasicBlock* BB) -> unsigned {
-		auto It = SlotOf.find(BB);
-		if (It != SlotOf.end())
-			return It->second;
-		unsigned Idx = (unsigned)Ptrs.size();
-		Ptrs.push_back(BlockAddress::get(&F, BB));
-		SlotOf[BB] = Idx;
-		return Idx;
-	};
-	for (const BranchSite& S : Sites) {
-		slotOf(S.Succ0);
-		if (S.Succ1)
-			slotOf(S.Succ1);
-	}
 
-	std::string Name = "indbr." + symSuffix(F);
-	uint64_t Key = Ctx.R.fork("key").u64();
-	llvm::obf::EncryptedPtrTable Table;
-	if (Cfg.moduleScope) {
-		uint64_t ModKey = llvm::obf::mix64(Ctx.MasterSeed ^ llvm::obf::fnv1a64("indbr.module"));
-		Table = llvm::obf::EncryptedPtrTable::buildModuleTable(
-			*F.getParent(), "indbr", ModKey, Ptrs);
-		if (Table.empty()) {
-			if (ObfVerbose)
-				errs() << "[indbr] " << F.getName()
-				       << ": module table full, using a per-function table\n";
-			Table = llvm::obf::EncryptedPtrTable::buildFunctionTable(
-				*F.getParent(), Name, Key, Ptrs);
-		}
-	} else {
-		Table = llvm::obf::EncryptedPtrTable::buildFunctionTable(
-			*F.getParent(), Name, Key, Ptrs);
-	}
-	if (Table.empty())
-		return PreservedAnalyses::all();
 
 	unsigned Converted = 0;
 	for (const BranchSite& S : Sites) {
 		IRBuilder<> B(S.Term);
-		Value* Addr = Table.decrypt(B, slotOf(S.Succ0), "indbr");
+		std::string SiteTag = "indbr.site." + std::to_string(Converted);
+		uint64_t Key0 = Ctx.R.fork(SiteTag + ".target0").u64();
+		Value* Addr = decodeBlockAddress(B, F, S.Succ0, Key0, "indbr");
 		SmallVector<BasicBlock*, 2> Dests;
 		Dests.push_back(S.Succ0);
 		if (S.Succ1) {
-			Value* FAddr = Table.decrypt(B, slotOf(S.Succ1), "indbr.f");
+			uint64_t Key1 = Ctx.R.fork(SiteTag + ".target1").u64();
+			Value* FAddr = decodeBlockAddress(B, F, S.Succ1, Key1, "indbr.f");
 			Addr = B.CreateSelect(S.Cond, Addr, FAddr, "indbr.sel");
 			if (S.Succ1 != S.Succ0)
 				Dests.push_back(S.Succ1);
@@ -248,12 +233,10 @@ PreservedAnalyses IndirectBranchPass::run(Function& F, FunctionAnalysisManager& 
 		++IndBrConverted;
 	}
 
-	Table.arm(F);
 
 	if (ObfVerbose)
 		errs() << "[indbr] " << F.getName() << ": indirectbr " << Converted
-		       << " branch(es), " << Ptrs.size() << " target(s), scope="
-		       << (Cfg.moduleScope ? "module" : "function") << "\n";
+		       << " branch(es), encoding=per-edge-stack\n";
 
 	return Converted ? PreservedAnalyses::none() : PreservedAnalyses::all();
 }

@@ -1,14 +1,15 @@
 #include "llvm/Transforms/Obfuscator/IndirectGlobal.h"
 
+#include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/Statistic.h"
+#include "llvm/IR/Attributes.h"
 #include "llvm/IR/Constants.h"
 #include "llvm/IR/IRBuilder.h"
 #include "llvm/IR/Instructions.h"
 #include "llvm/IR/Operator.h"
 #include "llvm/Support/raw_ostream.h"
-#include "llvm/Transforms/Obfuscator/EncryptedPtrTable.h"
 #include "llvm/Transforms/Obfuscator/FunctionObfContextAnalysis.h"
 #include "llvm/Transforms/Obfuscator/ObfuscationConfig.h"
 #include "llvm/Transforms/Obfuscator/ObfuscationOptions.h"
@@ -53,10 +54,8 @@ namespace {
 		       Name.starts_with(".vt.") || Name.starts_with(".vtable.");
 	}
 
-	// Globals whose address must not be materialized through a runtime table:
-	// TLS (the address is per-thread, not a load-time constant), compiler
-	// metadata, strenc-owned buffers, our own tables, and non-zero address
-	// spaces (inttoptr would land in the wrong space).
+	// Globals that cannot safely be routed through this function-local resolver:
+	// TLS, compiler metadata, strenc-owned buffers, and non-zero address spaces.
 	static bool isEligibleGlobal(const GlobalVariable* GV) {
 		if (!GV)
 			return false;
@@ -99,7 +98,7 @@ namespace {
 	}
 
 	// Turn a constant expression that mentions GV into instructions, with GV
-	// replaced by the decrypted pointer. Returns null if the expression is not
+	// replaced by the resolver-returned pointer. Returns null if the expression is not
 	// one we can safely expand (the use is then left direct, which is correct).
 	static Value* materialize(Constant* C, IRBuilder<>& B, GlobalVariable* GV,
 		Value* Repl) {
@@ -144,6 +143,53 @@ namespace {
 		default:
 			return nullptr;
 		}
+	}
+
+	/// Build a private accessor for this function's selected globals. indgv
+	/// owns this resolver; it does not share storage or decoding machinery
+	/// with icall or indbr.
+	static Function* buildGlobalResolver(Function& Owner,
+			ArrayRef<GlobalVariable*> Globals) {
+		if (Globals.empty())
+			return nullptr;
+		Module& M = *Owner.getParent();
+		LLVMContext& C = M.getContext();
+		Type* I32 = Type::getInt32Ty(C);
+		Type* PtrTy = PointerType::getUnqual(C);
+		FunctionType* FT = FunctionType::get(PtrTy, {I32}, false);
+		std::string Name = "__obf_indgv_resolve." + symSuffix(Owner);
+		while (M.getFunction(Name))
+			Name += ".x";
+		Function* Resolver = Function::Create(
+			FT, GlobalValue::PrivateLinkage, Name, M);
+		Resolver->addFnAttr(Attribute::NoInline);
+		Resolver->addFnAttr(Attribute::OptimizeNone);
+		Resolver->addFnAttr(Attribute::NoUnwind);
+		llvm::obf::markObfGenerated(*Resolver);
+		BasicBlock* Entry = BasicBlock::Create(C, "entry", Resolver);
+		BasicBlock* Invalid = BasicBlock::Create(C, "invalid", Resolver);
+		Argument* Id = Resolver->getArg(0);
+		Id->setName("global.id");
+		IRBuilder<> B(Entry);
+		SwitchInst* Dispatch = B.CreateSwitch(
+			Id, Invalid, static_cast<unsigned>(Globals.size()));
+		for (unsigned I = 0; I < Globals.size(); ++I) {
+			BasicBlock* Case = BasicBlock::Create(
+				C, "global." + std::to_string(I), Resolver);
+			IRBuilder<> CB(Case);
+			CB.CreateRet(Globals[I]);
+			Dispatch->addCase(ConstantInt::get(cast<IntegerType>(I32), I), Case);
+		}
+		IRBuilder<> IB(Invalid);
+		IB.CreateRet(ConstantPointerNull::get(cast<PointerType>(PtrTy)));
+		return Resolver;
+	}
+
+	static Value* resolveGlobal(IRBuilder<>& B, Function* Resolver,
+			unsigned Slot, StringRef Tag) {
+		Value* Id = ConstantInt::get(Type::getInt32Ty(B.getContext()), Slot);
+		return B.CreateCall(Resolver->getFunctionType(), Resolver, {Id},
+			(Tag + ".resolved").str());
 	}
 
 	static bool isInsertBarrier(const Instruction* I) {
@@ -257,28 +303,15 @@ PreservedAnalyses IndirectGlobalPass::run(Function& F, FunctionAnalysisManager& 
 		Ptrs.push_back(GV);
 	}
 
-	std::string Name = "indgv." + symSuffix(F);
-	uint64_t Key = Ctx.R.fork("key").u64();
-	llvm::obf::EncryptedPtrTable Table;
-	if (Cfg.moduleScope) {
-		uint64_t ModKey = llvm::obf::mix64(Ctx.MasterSeed ^ llvm::obf::fnv1a64("indgv.module"));
-		Table = llvm::obf::EncryptedPtrTable::buildModuleTable(
-			*F.getParent(), "indgv", ModKey, Ptrs);
-		if (Table.empty()) {
-			if (ObfVerbose)
-				errs() << "[indgv] " << F.getName()
-				       << ": module table full, using a per-function table\n";
-			Table = llvm::obf::EncryptedPtrTable::buildFunctionTable(
-				*F.getParent(), Name, Key, Ptrs);
-		}
-	} else {
-		Table = llvm::obf::EncryptedPtrTable::buildFunctionTable(
-			*F.getParent(), Name, Key, Ptrs);
-	}
-	if (Table.empty())
-		return PreservedAnalyses::all();
 
-	Table.arm(F);
+	if (Cfg.moduleScope) {
+		errs() << "[indgv] " << F.getName()
+		       << ": scope=module is unsupported by the independent resolver; use scope=function\n";
+		return PreservedAnalyses::all();
+	}
+	Function* Resolver = buildGlobalResolver(F, Chosen);
+	if (!Resolver)
+		return PreservedAnalyses::all();
 
 	unsigned ConvertedGlobals = 0;
 	for (GlobalVariable* GV : Chosen) {
@@ -313,7 +346,7 @@ PreservedAnalyses IndirectGlobalPass::run(Function& F, FunctionAnalysisManager& 
 					Value*& SlotV = PredLoad[Pred];
 					if (!SlotV) {
 						IRBuilder<> B(Term);
-						SlotV = Table.decrypt(B, Slot, "indgv.phi");
+						SlotV = resolveGlobal(B, Resolver, Slot, "indgv.phi");
 					}
 					PN->setIncomingValue(i, SlotV);
 					Touched = true;
@@ -346,7 +379,7 @@ PreservedAnalyses IndirectGlobalPass::run(Function& F, FunctionAnalysisManager& 
 							if (Pred->isEHPad() || isa<CatchSwitchInst>(Term))
 								continue;
 							IRBuilder<> B(Term);
-							Value* Ptr = Table.decrypt(B, Slot, "indgv.phi");
+							Value* Ptr = resolveGlobal(B, Resolver, Slot, "indgv.phi");
 							Value* Mat = materialize(CE, B, GV, Ptr);
 							if (!Mat || Mat == CE)
 								continue;
@@ -358,7 +391,7 @@ PreservedAnalyses IndirectGlobalPass::run(Function& F, FunctionAnalysisManager& 
 					if (!useIsRewriteable(UI))
 						continue;
 					IRBuilder<> B(UI);
-					Value* Ptr = Table.decrypt(B, Slot, "indgv");
+					Value* Ptr = resolveGlobal(B, Resolver, Slot, "indgv");
 					Value* Mat = materialize(CE, B, GV, Ptr);
 					if (!Mat || Mat == CE)
 						continue;
@@ -370,7 +403,7 @@ PreservedAnalyses IndirectGlobalPass::run(Function& F, FunctionAnalysisManager& 
 			if (I->getFunction() != &F || !useIsRewriteable(I))
 				continue;
 			IRBuilder<> B(I);
-			Value* Ptr = Table.decrypt(B, Slot, "indgv");
+			Value* Ptr = resolveGlobal(B, Resolver, Slot, "indgv");
 			UPtr->set(Ptr);
 			Touched = true;
 		}
@@ -383,10 +416,8 @@ PreservedAnalyses IndirectGlobalPass::run(Function& F, FunctionAnalysisManager& 
 
 	if (ObfVerbose)
 		errs() << "[indgv] " << F.getName() << ": indirect " << ConvertedGlobals
-		       << " global(s), scope="
-		       << (Cfg.moduleScope ? "module" : "function") << "\n";
+		       << " global(s), resolver=function-local\n";
 
-	// arm() inserted an entry call and the table global exists even when every
-	// use turned out to be an EH/constant-initializer edge we had to leave.
+	// The private resolver is emitted only when at least one selected global exists.
 	return PreservedAnalyses::none();
 }
