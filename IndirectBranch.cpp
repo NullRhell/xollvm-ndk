@@ -81,13 +81,17 @@ static bool isEligibleBranch(Instruction *Term,
 // partially succeeds, the caller invalidates all CFG analyses even when that
 // branch is subsequently skipped.
 static bool splitCriticalEdges(Instruction *Term,
-                               SmallVectorImpl<Instruction *> &ExtraTerms) {
+                               SmallVectorImpl<Instruction *> &ExtraTerms,
+                               bool &Changed) {
   for (unsigned I = 0; I < Term->getNumSuccessors(); ++I) {
     if (!isCriticalEdge(Term, I))
       continue;
     BasicBlock *Mid = SplitCriticalEdge(
         Term, I, CriticalEdgeSplittingOptions(), "indbr.crit");
-    if (!Mid || !llvm::obf::hasTerminatorCompat(Mid))
+    if (!Mid)
+      return false;
+    Changed = true; // Record the CFG mutation even if later checks fail.
+    if (!llvm::obf::hasTerminatorCompat(Mid))
       return false;
     Instruction *NewTerm = Mid->getTerminator();
     if (!obfIsUnconditionalBranch(NewTerm))
@@ -240,9 +244,10 @@ PreservedAnalyses IndirectBranchPass::run(Function &F,
     if (Cfg.maxSites && Sites.size() >= Cfg.maxSites)
       break;
     SmallVector<Instruction *, 4> SplitTerms;
-    const bool EdgesReady = splitCriticalEdges(Term, SplitTerms);
-    if (!SplitTerms.empty())
-      SplitAny = true;
+    bool SplitChanged = false;
+    const bool EdgesReady =
+        splitCriticalEdges(Term, SplitTerms, SplitChanged);
+    SplitAny |= SplitChanged;
     if (!EdgesReady)
       continue;
 
