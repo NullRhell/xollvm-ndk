@@ -1,0 +1,12 @@
+#include <stdint.h>
+
+static uint32_t g_phi_a = 13u;
+static uint32_t g_phi_b = 29u;
+
+__attribute__((noinline, annotate("{annotation}")))
+uint32_t obf_target(uint32_t choose) {{
+    uint32_t *selected = choose ? &g_phi_a : &g_phi_b;
+    return *selected + choose;
+}}
+
+int main(void) {{ return (int)obf_target(1u); }}
