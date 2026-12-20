@@ -68,8 +68,8 @@ def icall_transformed(obf_ir: str) -> Optional[str]:
         return "vararg @printf should remain direct"
     if not _private_scalar_cells(obf_ir):
         return "per-callsite private scalar i64 cells are missing"
-    if "load volatile i64" not in body or "inttoptr i64" not in body:
-        return "callsite has no volatile relative decode"
+    if body.count("load volatile i64") < 4 or body.count("inttoptr i64") < 2:
+        return "two-layer API/icall relative decode is incomplete"
     if "EncryptedPtrTable" in obf_ir or ".guard" in obf_ir:
         return "legacy pointer-table/guard backend leaked into icall"
     return None
@@ -88,8 +88,8 @@ def icall_per_function_isolation(obf_ir: str) -> Optional[str]:
     for body in (primary, secondary):
         if re.search(r"call\b[^\n]*@callee_[ab]\b", body):
             return "a direct internal call survived in one caller"
-        if "load volatile i64" not in body or "inttoptr i64" not in body:
-            return "a caller is missing its own scalar decode sequence"
+        if body.count("load volatile i64") < 2 or body.count("inttoptr i64") < 1:
+            return "a caller is missing one of its two indirection layers"
     return None
 
 
