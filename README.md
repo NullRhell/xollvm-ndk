@@ -101,34 +101,26 @@ Os passes podem ser combinados conforme a função, o escopo e as regras de comp
 
 A presença de um pass nesta lista não significa que ele seja aplicado automaticamente. A seleção é feita por anotação, pragma ou opções globais, respeitando as condições de elegibilidade de cada transformação.
 
-## Backends de chamadas indiretas (`icall`)
+## Passes indiretos sem tabela compartilhada
 
-A Build 0.3 amplia os backends de `icall`. Os modos anteriores continuam disponíveis.
+`indbr`, `icall` e `indgv` agora têm implementações independentes. Nenhum dos
+três inclui ou utiliza `EncryptedPtrTable`.
 
-| Modo | Funcionamento | Observações |
-|---|---|---|
-| `resolver` | Resolver runtime privado por função, com despacho por ID. | `cache` opcional; é o modo padrão documentado. |
-| `table` | Tabela de offsets relativos codificados. | Aceita `scope=function` ou `scope=module`. |
-| `dual` | Divide o offset relativo em duas shares XOR armazenadas separadamente e reconstruídas no call site. | Também aceita os aliases `dual-share` e `dualshare`; exige `scope=function`. |
-| `polymorphic` | Resolver com topologia variável por função: cadeia de branches com destinos permutados ou árvore binária de faixas de IDs. | Exige `scope=function`; não usa o cache do resolver. |
-| `percallsite` | Cada call site recebe tabela, chave, inicializador/guard e decodificação próprios. | Exige `scope=function`; aumenta a quantidade de estado e trabalho de inicialização. |
+- `indbr`: converte branches elegíveis em `indirectbr`, usando endereços de
+  blocos codificados individualmente em células locais da pilha (`volatile`).
+- `icall`: converte chamadas diretas elegíveis em chamadas indiretas. Cada
+  callsite tem sua própria célula escalar de endereço relativo e chave.
+- `indgv`: substitui referências elegíveis a globais por chamadas a um resolver
+  privado e local à função.
 
-Regras importantes:
+O `icall` atual exige ponteiros integrais de 64 bits e só transforma destinos
+com linkage local ou visibilidade ELF não-default. Imports, símbolos
+preemptíveis, varargs, intrinsics, chamadas já indiretas, `musttail` e
+`callbr` permanecem inalterados. Os parâmetros legados `mode`, `cache` e
+`scope` não selecionam backends alternativos nessa implementação.
 
-- `resolver`, `dual`, `polymorphic` e `percallsite` exigem `scope=function`.
-- `scope=module` é suportado por `mode=table`.
-- O parâmetro `cache` só altera o comportamento de `mode=resolver`.
-- `dual` e `percallsite` acrescentam operações de memória; não são opções de overhead mínimo.
-- Os modos alteram a representação e o despacho, mas não removem as referências aos símbolos de destino do binário. As shares XOR não equivalem a criptografia forte.
-
-Exemplo:
-
-```cpp
-OBF("icall(prob=100,mode=polymorphic,scope=function)")
-int executar(int valor) {
-    return valor + 1;
-}
-```
+Consulte [docs/INDIRECT.md](https://github.com/YanRhell/xollvm-ndk/blob/Archaic/docs/INDIRECT.md)
+para os detalhes de elegibilidade, limitações, compatibilidade e custos.
 
 Para os detalhes internos, custos e limitações, consulte [docs/INDIRECT.md](https://github.com/YanRhell/xollvm-ndk/blob/Archaic/docs/INDIRECT.md) e [docs/CALLS.md](https://github.com/YanRhell/xollvm-ndk/blob/Archaic/docs/CALLS.md).
 
@@ -136,7 +128,7 @@ Para os detalhes internos, custos e limitações, consulte [docs/INDIRECT.md](ht
 
 ### Build 0.3 — LLVM 21 / Android NDK r30
 
-A Build 0.3 compila o estado da branch `Archaic` e reutiliza a matriz de toolchains. Ela inclui os novos backends `dual`, `polymorphic` e `percallsite` de `icall`, junto com os casos de regressão, gates de IR e documentação relacionados.
+A build de teste atual compila LLVM 21.1.8 com os três passes indiretos independentes e sem `EncryptedPtrTable`. Ela é experimental e não publica uma release.
 
 - [Abrir workflow Build 0.3](https://github.com/YanRhell/xollvm-ndk/actions/workflows/21-build-v0.3.yml)
 - [Ver execuções do GitHub Actions](https://github.com/YanRhell/xollvm-ndk/actions?query=branch%3AArchaic)
