@@ -1,4 +1,4 @@
-name: "Build 0.2 — LLVM 21.1.8"
+name: "Build • v0.2 • LLVM 21 / NDK r30"
 
 # Build 0.2: host toolchains for Windows, Linux x86_64, Linux ARM64 and macOS ARM64,
 # loadable plugins for Linux/macOS, plus the Windows NDK r30 GNU-triple toolchain.
