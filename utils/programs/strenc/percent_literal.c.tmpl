@@ -7,7 +7,7 @@ static int emit_message(const char *format, const char *value) {{
 
 __attribute__((noinline, annotate("{annotation}")))
 int obf_target(void) {{
-    return emit_message("%s", "100% complete") < 0;
+    return emit_message("%s", "100% complete; 50% discount; 10% of target") < 0;
 }}
 
 int main(void) {{
