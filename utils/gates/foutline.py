@@ -12,6 +12,6 @@ from . import register
 def foutline(ir: str) -> Optional[str]:
     if ".foutline." not in ir:
         return "no outlined helper function was emitted"
-    if not re.search(r"\\bcall\\b[^\\n]*@[^ \\n]*\\.foutline\\.", ir):
+    if not re.search(r"\bcall\b[^\n]*@[^ \n]*\.foutline\.", ir):
         return "outlined scalar helper call not found"
     return None
