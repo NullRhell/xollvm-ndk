@@ -5,7 +5,7 @@
 ## Conservative eligibility
 
 The first implementation is deliberately restricted to blocks that:
-- are not the entry block, have no PHIs or address-taken label, and terminate in an ordinary `br` or `ret`;
+- are not the entry block, have no PHIs or address-taken label, and terminate in an unconditional `br` or `ret` (conditional/multi-exit blocks are deferred);
 - contain scalar integer/floating-point inputs and outputs; pointer inputs are allowed only when they are static allocas in the caller's entry block, in the DataLayout alloca address space, and are not `swifterror` or `inalloca`;
 - contain no allocas, lifetime markers, EH constructs, `invoke`, `callbr`, `indirectbr`, `musttail`, inline assembly, operand bundles, varargs calls, or `returns_twice`;
 - do not depend on coroutine, varargs, stack-frame, or stack-protector intrinsics.
