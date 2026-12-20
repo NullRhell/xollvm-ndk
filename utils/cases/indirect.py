@@ -79,6 +79,16 @@ def register(reg: Registry, **_opts) -> None:
             src_override=calls(ann_call_external_skip),
             gates=["icall_external_skip"], category="pass")
 
+    # Dual-share keeps each relative target offset across two independent
+    # volatile tables. A dedicated gate checks both shares and reconstruction.
+    ann_call_dual = ann_specs([pass_spec("icall", {
+        "prob": 100, "mode": "dual", "scope": "function"
+    })])
+    reg.add(name="rt_icall_dual_share", passes=["icall"],
+            ann_override=ann_call_dual,
+            src_override=calls(ann_call_dual),
+            gates=["icall_dual_share_transformed"], category="pass")
+
     # Keep explicit coverage for the legacy encrypted-pointer-table backend.
     ann_call_table = ann_specs([pass_spec("icall", {
         "prob": 100, "mode": "table"
