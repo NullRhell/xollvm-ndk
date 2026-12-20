@@ -62,6 +62,7 @@ python llvm/utils/obfuscator/obf_runtime_tests.py \
 - `rt_bbdup_diamond`: constrói um fluxo de decisão com bloco de junção; o gate confirma que o bloco duplicado foi emitido.
 - `strenc_percent_literal` e `strenc_percent_format_optin`: verificam que texto comum com `%` é cifrado, formatos printf são preservados por padrão e `encfmt=1` os cifra explicitamente.
 - `rt_mba_linear_and`, `rt_mba_linear_or` e `rt_mba_linear_xor`: exercitam as três operações suportadas por `strategy=linear`, sem noise slot nem componentes avançados.
+- `rt_foutline_scalar_block`: testa a extração de um bloco simples com entradas/retorno escalares e compara execução baseline/obfuscada.
 - Os dois passes ficam fora dos combos estritos gerais até a validação de build e testes AArch64; cada um tem fixture dedicado.
 
 ### Useful flags
