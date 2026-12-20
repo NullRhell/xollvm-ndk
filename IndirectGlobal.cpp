@@ -2,14 +2,17 @@
 
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/Statistic.h"
 #include "llvm/IR/Attributes.h"
 #include "llvm/IR/Constants.h"
+#include "llvm/IR/DerivedTypes.h"
 #include "llvm/IR/IRBuilder.h"
 #include "llvm/IR/Instructions.h"
 #include "llvm/IR/Operator.h"
 #include "llvm/Support/raw_ostream.h"
+#include "llvm/Transforms/Obfuscator/EHUtils.h"
 #include "llvm/Transforms/Obfuscator/FunctionObfContextAnalysis.h"
 #include "llvm/Transforms/Obfuscator/ObfuscationConfig.h"
 #include "llvm/Transforms/Obfuscator/ObfuscationOptions.h"
@@ -17,6 +20,7 @@
 #include "llvm/Transforms/Obfuscator/Utils.h"
 
 #include <cctype>
+#include <cstdint>
 #include <string>
 
 using namespace llvm;
@@ -27,397 +31,442 @@ STATISTIC(IndGvConverted, "Number of global variables made indirect");
 
 namespace {
 
-	static std::string symSuffix(const Function& F) {
-		std::string N = F.getName().str();
-		if (N.empty()) {
-			unsigned Idx = 0;
-			for (const Function& G : *F.getParent()) {
-				if (&G == &F)
-					break;
-				++Idx;
-			}
-			N = "anon." + std::to_string(Idx);
-		}
-		for (char& C : N) {
-			unsigned char U = static_cast<unsigned char>(C);
-			if (!(std::isalnum(U) || C == '_' || C == '.'))
-				C = '_';
-		}
-		return N;
-	}
+static std::string symSuffix(const Function &F) {
+  std::string N = F.getName().str();
+  if (N.empty()) {
+    unsigned Idx = 0;
+    for (const Function &G : *F.getParent()) {
+      if (&G == &F)
+        break;
+      ++Idx;
+    }
+    N = "anon." + std::to_string(Idx);
+  }
+  for (char &Ch : N) {
+    unsigned char U = static_cast<unsigned char>(Ch);
+    if (!(std::isalnum(U) || Ch == '_' || Ch == '.'))
+      Ch = '_';
+  }
+  return N;
+}
 
-	static bool nameBlocked(StringRef Name) {
-		return Name.starts_with("llvm.") || Name.starts_with(".strenc") ||
-		       Name.starts_with("__strenc") || Name.starts_with("strenc.") ||
-		       Name.starts_with("__decrypt") || Name.starts_with("__obf_") ||
-		       Name.starts_with(".obf.") || Name.starts_with("__vm_") ||
-		       Name.starts_with(".vt.") || Name.starts_with(".vtable.");
-	}
+static bool nameBlocked(StringRef Name) {
+  return Name.starts_with("llvm.") || Name.starts_with(".strenc") ||
+         Name.starts_with("__strenc") || Name.starts_with("strenc.") ||
+         Name.starts_with("__decrypt") || Name.starts_with("__obf_") ||
+         Name.starts_with(".obf.") || Name.starts_with("__vm_") ||
+         Name.starts_with(".vt.") || Name.starts_with(".vtable.");
+}
 
-	// Globals that cannot safely be routed through this function-local resolver:
-	// TLS, compiler metadata, strenc-owned buffers, and non-zero address spaces.
-	static bool isEligibleGlobal(const GlobalVariable* GV) {
-		if (!GV)
-			return false;
-		if (GV->isThreadLocal())
-			return false;
-		if (GV->getAddressSpace() != 0)
-			return false;
-		if (nameBlocked(GV->getName()))
-			return false;
-		if (GV->hasMetadata("obf.owned.se"))
-			return false;
-		if (GV->hasSection()) {
-			StringRef Sec = GV->getSection();
-			if (Sec.starts_with("llvm.") || Sec == "llvm.metadata")
-				return false;
-		}
-		if (GV->hasAppendingLinkage())
-			return false;
-		// A global with no known size and no initializer that is only a
-		// compiler bookmark (llvm.used style) is already filtered by name.
-		// Skip opaque types that cannot be the address of a real object the
-		// backend can relocate. Pointer-sized inttoptr still works for unsized
-		// structs, so this only rejects token/metadata types.
-		Type* Ty = GV->getValueType();
-		if (Ty->isTokenTy() || Ty->isMetadataTy() || Ty->isLabelTy())
-			return false;
-		return true;
-	}
+static bool isEligibleGlobal(const GlobalVariable *GV) {
+  if (!GV || GV->isThreadLocal() || GV->getAddressSpace() != 0 ||
+      nameBlocked(GV->getName()) || GV->hasMetadata("obf.owned.se") ||
+      GV->hasAppendingLinkage())
+    return false;
 
-	static bool containsGV(const Value* V, const GlobalVariable* GV) {
-		if (V == GV)
-			return true;
-		const auto* C = dyn_cast<Constant>(V);
-		if (!C)
-			return false;
-		for (const Use& U : C->operands())
-			if (containsGV(U.get(), GV))
-				return true;
-		return false;
-	}
+  if (GV->hasSection()) {
+    StringRef Sec = GV->getSection();
+    if (Sec.starts_with("llvm.") || Sec == "llvm.metadata")
+      return false;
+  }
 
-	// Turn a constant expression that mentions GV into instructions, with GV
-	// replaced by the resolver-returned pointer. Returns null if the expression is not
-	// one we can safely expand (the use is then left direct, which is correct).
-	static Value* materialize(Constant* C, IRBuilder<>& B, GlobalVariable* GV,
-		Value* Repl) {
-		if (C == GV)
-			return Repl;
-		auto* CE = dyn_cast<ConstantExpr>(C);
-		if (!CE)
-			return C;
-		SmallVector<Value*, 8> Ops;
-		Ops.reserve(CE->getNumOperands());
-		bool Any = false;
-		for (unsigned i = 0, e = CE->getNumOperands(); i != e; ++i) {
-			auto* Op = cast<Constant>(CE->getOperand(i));
-			if (containsGV(Op, GV)) {
-				Value* M = materialize(Op, B, GV, Repl);
-				if (!M)
-					return nullptr;
-				Ops.push_back(M);
-				Any = true;
-			} else {
-				Ops.push_back(Op);
-			}
-		}
-		if (!Any)
-			return CE;
-		switch (CE->getOpcode()) {
-		case Instruction::GetElementPtr: {
-			auto* GEP = cast<GEPOperator>(CE);
-			ArrayRef<Value*> Idx(Ops.begin() + 1, Ops.end());
-			if (GEP->isInBounds())
-				return B.CreateInBoundsGEP(GEP->getSourceElementType(), Ops[0], Idx, "indgv.gep");
-			return B.CreateGEP(GEP->getSourceElementType(), Ops[0], Idx, "indgv.gep");
-		}
-		case Instruction::PtrToInt:
-			return B.CreatePtrToInt(Ops[0], CE->getType(), "indgv.p2i");
-		case Instruction::IntToPtr:
-			return B.CreateIntToPtr(Ops[0], CE->getType(), "indgv.i2p");
-		case Instruction::AddrSpaceCast:
-			return B.CreateAddrSpaceCast(Ops[0], CE->getType(), "indgv.asc");
-		case Instruction::BitCast:
-			return B.CreateBitCast(Ops[0], CE->getType(), "indgv.bc");
-		default:
-			return nullptr;
-		}
-	}
+  Type *Ty = GV->getValueType();
+  return !Ty->isTokenTy() && !Ty->isMetadataTy() && !Ty->isLabelTy();
+}
 
-	/// Build a private accessor for this function's selected globals. indgv
-	/// owns this resolver; it does not share storage or decoding machinery
-	/// with icall or indbr.
-	static Function* buildGlobalResolver(Function& Owner,
-			ArrayRef<GlobalVariable*> Globals) {
-		if (Globals.empty())
-			return nullptr;
-		Module& M = *Owner.getParent();
-		LLVMContext& C = M.getContext();
-		Type* I32 = Type::getInt32Ty(C);
-		Type* PtrTy = PointerType::getUnqual(C);
-		FunctionType* FT = FunctionType::get(PtrTy, {I32}, false);
-		std::string Name = "__obf_indgv_resolve." + symSuffix(Owner);
-		while (M.getFunction(Name))
-			Name += ".x";
-		Function* Resolver = Function::Create(
-			FT, GlobalValue::PrivateLinkage, Name, M);
-		Resolver->addFnAttr(Attribute::NoInline);
-		Resolver->addFnAttr(Attribute::OptimizeNone);
-		Resolver->addFnAttr(Attribute::NoUnwind);
-		llvm::obf::markObfGenerated(*Resolver);
-		BasicBlock* Entry = BasicBlock::Create(C, "entry", Resolver);
-		BasicBlock* Invalid = BasicBlock::Create(C, "invalid", Resolver);
-		Argument* Id = Resolver->getArg(0);
-		Id->setName("global.id");
-		IRBuilder<> B(Entry);
-		SwitchInst* Dispatch = B.CreateSwitch(
-			Id, Invalid, static_cast<unsigned>(Globals.size()));
-		for (unsigned I = 0; I < Globals.size(); ++I) {
-			BasicBlock* Case = BasicBlock::Create(
-				C, "global." + std::to_string(I), Resolver);
-			IRBuilder<> CB(Case);
-			CB.CreateRet(Globals[I]);
-			Dispatch->addCase(ConstantInt::get(cast<IntegerType>(I32), I), Case);
-		}
-		IRBuilder<> IB(Invalid);
-		IB.CreateRet(ConstantPointerNull::get(cast<PointerType>(PtrTy)));
-		return Resolver;
-	}
+// Do not recursively walk through other GlobalValues: their initializers and
+// aliases are module-level uses, not instruction operands owned by this pass.
+static bool containsGV(const Value *V, const GlobalVariable *GV) {
+  if (V == GV)
+    return true;
+  if (isa<GlobalValue>(V))
+    return false;
+  const auto *C = dyn_cast<Constant>(V);
+  if (!C)
+    return false;
+  for (const Use &U : C->operands())
+    if (containsGV(U.get(), GV))
+      return true;
+  return false;
+}
 
-	static Value* resolveGlobal(IRBuilder<>& B, Function* Resolver,
-			unsigned Slot, StringRef Tag) {
-		Value* Id = ConstantInt::get(Type::getInt32Ty(B.getContext()), Slot);
-		return B.CreateCall(Resolver->getFunctionType(), Resolver, {Id},
-			(Tag + ".resolved").str());
-	}
+/// Materialize supported constant-expression and aggregate trees into
+/// instructions, replacing only GV with Repl. Unsupported expression kinds
+/// return nullptr so their original use remains unchanged.
+static Value *materialize(Constant *C, IRBuilder<> &B, GlobalVariable *GV,
+                          Value *Repl) {
+  if (C == GV)
+    return Repl;
+  if (isa<GlobalValue>(C))
+    return C;
 
-	static bool isInsertBarrier(const Instruction* I) {
-		if (!I)
-			return true;
-		if (I->isEHPad())
-			return true;
-		if (isa<PHINode, LandingPadInst, CatchSwitchInst, FuncletPadInst,
-				CatchReturnInst, CleanupReturnInst, ResumeInst>(I))
-			return true;
-		return false;
-	}
+  if (auto *CE = dyn_cast<ConstantExpr>(C)) {
+    SmallVector<Value *, 8> Ops;
+    Ops.reserve(CE->getNumOperands());
+    bool Any = false;
+    for (unsigned I = 0, E = CE->getNumOperands(); I != E; ++I) {
+      auto *Op = cast<Constant>(CE->getOperand(I));
+      if (containsGV(Op, GV)) {
+        Value *M = materialize(Op, B, GV, Repl);
+        if (!M)
+          return nullptr;
+        Ops.push_back(M);
+        Any = true;
+      } else {
+        Ops.push_back(Op);
+      }
+    }
+    if (!Any)
+      return CE;
 
-	static bool isInlineAsmCall(const Instruction* I) {
-		const auto* CB = dyn_cast<CallBase>(I);
-		return CB && CB->isInlineAsm();
-	}
+    switch (CE->getOpcode()) {
+    case Instruction::GetElementPtr: {
+      auto *GEP = cast<GEPOperator>(CE);
+      ArrayRef<Value *> Idx(Ops.begin() + 1, Ops.end());
+      if (GEP->isInBounds())
+        return B.CreateInBoundsGEP(GEP->getSourceElementType(), Ops[0], Idx,
+                                   "indgv.gep");
+      return B.CreateGEP(GEP->getSourceElementType(), Ops[0], Idx,
+                         "indgv.gep");
+    }
+    case Instruction::PtrToInt:
+      return B.CreatePtrToInt(Ops[0], CE->getType(), "indgv.p2i");
+    case Instruction::IntToPtr:
+      return B.CreateIntToPtr(Ops[0], CE->getType(), "indgv.i2p");
+    case Instruction::AddrSpaceCast:
+      return B.CreateAddrSpaceCast(Ops[0], CE->getType(), "indgv.asc");
+    case Instruction::BitCast:
+      return B.CreateBitCast(Ops[0], CE->getType(), "indgv.bc");
+    default:
+      return nullptr;
+    }
+  }
 
-	// Landingpad / catchswitch clauses are required to be constants. Never
-	// rewrite those, and never insert into an EH pad or before a funclet
-	// terminator that must be the only instruction in its block.
-	static bool useIsRewriteable(const Instruction* I) {
-		if (isInsertBarrier(I))
-			return false;
-		if (isInlineAsmCall(I))
-			return false;
-		return true;
-	}
+  if (auto *Agg = dyn_cast<ConstantAggregate>(C)) {
+    Value *Result = UndefValue::get(Agg->getType());
+    if (isa<VectorType>(Agg->getType()) &&
+        cast<VectorType>(Agg->getType())->getElementCount().isScalable())
+      return nullptr;
+
+    for (unsigned I = 0, E = Agg->getNumOperands(); I != E; ++I) {
+      auto *Element = cast<Constant>(Agg->getOperand(I));
+      Value *V = containsGV(Element, GV)
+                     ? materialize(Element, B, GV, Repl)
+                     : static_cast<Value *>(Element);
+      if (!V)
+        return nullptr;
+      if (isa<VectorType>(Agg->getType()))
+        Result = B.CreateInsertElement(
+            Result, V, ConstantInt::get(Type::getInt32Ty(B.getContext()), I),
+            "indgv.vec");
+      else {
+        unsigned Index[] = {I};
+        Result = B.CreateInsertValue(Result, V, Index, "indgv.aggregate");
+      }
+    }
+    return Result;
+  }
+
+  return containsGV(C, GV) ? nullptr : C;
+}
+
+/// Build an independent private resolver for this function. IDs are
+/// per-function randomized constants; no pointer table or shared decoder is
+/// emitted. The resolver remains noinline/optnone to avoid exposing its
+/// address-selection body through ordinary inlining/optimization.
+static Function *buildGlobalResolver(Function &Owner,
+                                     ArrayRef<GlobalVariable *> Globals,
+                                     ArrayRef<uint32_t> IDs) {
+  if (Globals.empty() || Globals.size() != IDs.size())
+    return nullptr;
+
+  Module &M = *Owner.getParent();
+  LLVMContext &C = M.getContext();
+  Type *I32 = Type::getInt32Ty(C);
+  Type *PtrTy = PointerType::getUnqual(C);
+  FunctionType *FT = FunctionType::get(PtrTy, {I32}, false);
+
+  std::string Name = "__obf_indgv_resolve." + symSuffix(Owner);
+  while (M.getFunction(Name))
+    Name += ".x";
+
+  Function *Resolver =
+      Function::Create(FT, GlobalValue::PrivateLinkage, Name, M);
+  Resolver->addFnAttr(Attribute::NoInline);
+  Resolver->addFnAttr(Attribute::OptimizeNone);
+  Resolver->addFnAttr(Attribute::NoUnwind);
+  llvm::obf::markObfGenerated(*Resolver);
+
+  BasicBlock *Entry = BasicBlock::Create(C, "entry", Resolver);
+  BasicBlock *Invalid = BasicBlock::Create(C, "invalid", Resolver);
+  Argument *Id = Resolver->getArg(0);
+  Id->setName("global.id");
+
+  IRBuilder<> B(Entry);
+  SwitchInst *Dispatch =
+      B.CreateSwitch(Id, Invalid, static_cast<unsigned>(Globals.size()));
+
+  for (unsigned I = 0; I < Globals.size(); ++I) {
+    BasicBlock *Case =
+        BasicBlock::Create(C, "global.case", Resolver);
+    IRBuilder<> CB(Case);
+    CB.CreateRet(Globals[I]);
+    Dispatch->addCase(ConstantInt::get(cast<IntegerType>(I32), IDs[I]), Case);
+  }
+
+  IRBuilder<> IB(Invalid);
+  IB.CreateRet(ConstantPointerNull::get(cast<PointerType>(PtrTy)));
+  return Resolver;
+}
+
+static Value *resolveGlobal(IRBuilder<> &B, Function *Resolver,
+                            uint32_t ID, StringRef Tag) {
+  Value *Id = ConstantInt::get(Type::getInt32Ty(B.getContext()), ID);
+  return B.CreateCall(Resolver->getFunctionType(), Resolver, {Id},
+                      (Tag + ".resolved").str());
+}
+
+static bool isInsertBarrier(const Instruction *I) {
+  if (!I || I->isEHPad())
+    return true;
+  return isa<PHINode, LandingPadInst, CatchSwitchInst, FuncletPadInst,
+             CatchReturnInst, CleanupReturnInst, ResumeInst, UnreachableInst>(I);
+}
+
+static bool isInlineAsmCall(const Instruction *I) {
+  const auto *CB = dyn_cast<CallBase>(I);
+  return CB && CB->isInlineAsm();
+}
+
+static bool useIsRewriteable(const Instruction *I) {
+  if (isInsertBarrier(I) || isInlineAsmCall(I))
+    return false;
+  // A call inserted in a funclet needs a funclet operand bundle. Conservatively
+  // leave all uses in EH regions direct rather than manufacture an invalid call.
+  return I->getFunction() && !llvm::obf::isInEHRegion(I->getParent());
+}
+
+/// Follow a global's constant-user graph until instruction operands are found.
+/// This handles nested ConstantExpr and aggregate constants while deliberately
+/// stopping at aliases and other GlobalValues (module-level semantics).
+static void collectInstructionUses(Value *Root, Function &F,
+                                   SmallVectorImpl<Use *> &Out) {
+  SmallVector<Value *, 16> Worklist;
+  DenseSet<Value *> Visited;
+  DenseSet<Use *> SeenUses;
+  Worklist.push_back(Root);
+
+  while (!Worklist.empty()) {
+    Value *Current = Worklist.pop_back_val();
+    if (!Visited.insert(Current).second)
+      continue;
+
+    for (Use &U : Current->uses()) {
+      User *Usr = U.getUser();
+      if (auto *I = dyn_cast<Instruction>(Usr)) {
+        if (I->getFunction() == &F && SeenUses.insert(&U).second)
+          Out.push_back(&U);
+        continue;
+      }
+      if (isa<GlobalValue>(Usr))
+        continue; // aliases and global initializers are not function-local.
+      if (isa<Constant>(Usr))
+        Worklist.push_back(cast<Value>(Usr));
+    }
+  }
+}
 
 } // namespace
 
-PreservedAnalyses IndirectGlobalPass::run(Function& F, FunctionAnalysisManager& AM) {
-	if (F.isDeclaration() || llvm::obf::isObfGenerated(F))
-		return PreservedAnalyses::all();
+PreservedAnalyses IndirectGlobalPass::run(Function &F,
+                                          FunctionAnalysisManager &AM) {
+  if (F.isDeclaration() || llvm::obf::isObfGenerated(F))
+    return PreservedAnalyses::all();
 
-	llvm::obf::FuncPassCtx Ctx(F, AM, "indgv");
-	auto PC = Ctx.OC.getPassConfig("indgv");
-	if (!PC || !PC->enabled)
-		return PreservedAnalyses::all();
+  llvm::obf::FuncPassCtx Ctx(F, AM, "indgv");
+  auto PC = Ctx.OC.getPassConfig("indgv");
+  if (!PC || !PC->enabled)
+    return PreservedAnalyses::all();
 
-	IndirectSiteConfig Cfg = IndirectSiteConfig::fromPassConfig(*PC, "indgv");
-	if (!Cfg.validate("indgv")) {
-		llvm::obf::recordObfPassSkip(*AM.getResult<FunctionObfContextAnalysis>(F),
-			"indgv", "invalid_config");
-		return PreservedAnalyses::all();
-	}
-	if (!Cfg.enable || Cfg.prob <= 0)
-		return PreservedAnalyses::all();
+  IndirectSiteConfig Cfg =
+      IndirectSiteConfig::fromPassConfig(*PC, "indgv");
+  if (!Cfg.validate("indgv")) {
+    llvm::obf::recordObfPassSkip(
+        *AM.getResult<FunctionObfContextAnalysis>(F), "indgv",
+        "invalid_config");
+    return PreservedAnalyses::all();
+  }
+  if (!Cfg.enable || Cfg.prob <= 0)
+    return PreservedAnalyses::all();
 
-	// Candidate globals are those actually referenced from this function,
-	// collected before we emit our own table so the table is not a candidate.
-	SmallVector<GlobalVariable*, 16> Used;
-	DenseMap<GlobalVariable*, unsigned> Seen;
-	auto note = [&](GlobalVariable* GV) {
-		if (isEligibleGlobal(GV) && Seen.insert(std::make_pair(GV, 0)).second)
-			Used.push_back(GV);
-	};
-	SmallVector<const Value*, 16> Stack;
-	for (BasicBlock& BB : F) {
-		for (Instruction& I : BB) {
-			for (Use& Op : I.operands()) {
-				Value* V = Op.get();
-				if (!V)
-					continue;
-				if (auto* GV = dyn_cast<GlobalVariable>(V)) {
-					note(GV);
-					continue;
-				}
-				if (!isa<Constant>(V))
-					continue;
-				Stack.clear();
-				Stack.push_back(V);
-				while (!Stack.empty()) {
-					const Value* Cur = Stack.pop_back_val();
-					if (auto* GV = dyn_cast<GlobalVariable>(Cur)) {
-						note(const_cast<GlobalVariable*>(GV));
-						continue;
-					}
-					const auto* C = dyn_cast<Constant>(Cur);
-					if (!C)
-						continue;
-					for (const Use& U : C->operands())
-						if (U.get())
-							Stack.push_back(U.get());
-				}
-			}
-		}
-	}
-	if (Used.empty()) {
-		if (ObfVerbose)
-			errs() << "[indgv] " << F.getName() << ": no eligible globals\n";
-		return PreservedAnalyses::all();
-	}
+  if (Cfg.moduleScope) {
+    errs() << "[indgv] " << F.getName()
+           << ": scope=module is unsupported; use scope=function\n";
+    return PreservedAnalyses::all();
+  }
 
-	llvm::obf::Rng SelectRng = Ctx.R.fork("select");
-	SmallVector<GlobalVariable*, 16> Chosen;
-	for (GlobalVariable* GV : Used) {
-		if (SelectRng.range(100) >= (uint32_t)Cfg.prob)
-			continue;
-		Chosen.push_back(GV);
-		if (Cfg.maxSites && Chosen.size() >= Cfg.maxSites)
-			break;
-	}
-	if (Chosen.empty())
-		return PreservedAnalyses::all();
+  // Collect globals referenced by this function before creating our resolver.
+  SmallVector<GlobalVariable *, 16> Used;
+  DenseSet<GlobalVariable *> SeenGlobals;
+  auto NoteGlobal = [&](GlobalVariable *GV) {
+    if (isEligibleGlobal(GV) && SeenGlobals.insert(GV).second)
+      Used.push_back(GV);
+  };
 
-	SmallVector<Constant*, 16> Ptrs;
-	DenseMap<GlobalVariable*, unsigned> SlotOf;
-	for (GlobalVariable* GV : Chosen) {
-		SlotOf[GV] = (unsigned)Ptrs.size();
-		Ptrs.push_back(GV);
-	}
+  SmallVector<const Value *, 32> Worklist;
+  DenseSet<const Value *> Visited;
+  for (BasicBlock &BB : F) {
+    for (Instruction &I : BB) {
+      for (Use &Operand : I.operands()) {
+        Worklist.clear();
+        Visited.clear();
+        Worklist.push_back(Operand.get());
+        while (!Worklist.empty()) {
+          const Value *Current = Worklist.pop_back_val();
+          if (!Current || !Visited.insert(Current).second)
+            continue;
+          if (auto *GV = dyn_cast<GlobalVariable>(Current)) {
+            NoteGlobal(const_cast<GlobalVariable *>(GV));
+            continue;
+          }
+          if (isa<GlobalValue>(Current))
+            continue;
+          if (const auto *C = dyn_cast<Constant>(Current))
+            for (const Use &U : C->operands())
+              Worklist.push_back(U.get());
+        }
+      }
+    }
+  }
 
+  if (Used.empty()) {
+    if (ObfVerbose)
+      errs() << "[indgv] " << F.getName() << ": no eligible globals\n";
+    return PreservedAnalyses::all();
+  }
 
-	if (Cfg.moduleScope) {
-		errs() << "[indgv] " << F.getName()
-		       << ": scope=module is unsupported by the independent resolver; use scope=function\n";
-		return PreservedAnalyses::all();
-	}
-	Function* Resolver = buildGlobalResolver(F, Chosen);
-	if (!Resolver)
-		return PreservedAnalyses::all();
+  llvm::obf::Rng SelectRng = Ctx.R.fork("indgv.select");
+  llvm::obf::Rng IdRng = Ctx.R.fork("indgv.ids");
+  SmallVector<GlobalVariable *, 16> Chosen;
+  for (GlobalVariable *GV : Used) {
+    if (SelectRng.range(100) >= static_cast<uint32_t>(Cfg.prob))
+      continue;
+    Chosen.push_back(GV);
+    if (Cfg.maxSites && Chosen.size() >= Cfg.maxSites)
+      break;
+  }
+  if (Chosen.empty())
+    return PreservedAnalyses::all();
 
-	unsigned ConvertedGlobals = 0;
-	for (GlobalVariable* GV : Chosen) {
-		unsigned Slot = SlotOf.lookup(GV);
-		bool Touched = false;
+  SmallVector<uint32_t, 16> IDs;
+  DenseSet<uint32_t> UniqueIDs;
+  DenseMap<GlobalVariable *, uint32_t> IDOf;
+  for (GlobalVariable *GV : Chosen) {
+    uint32_t ID;
+    do {
+      ID = static_cast<uint32_t>(IdRng.u64());
+    } while (!UniqueIDs.insert(ID).second);
+    IDs.push_back(ID);
+    IDOf[GV] = ID;
+  }
 
-		// Snapshot uses. Rewriting replaces operands and may RAUW-delete a
-		// constantexpr, so don't walk the use list live.
-		SmallVector<Use*, 16> Uses;
-		for (Use& U : GV->uses())
-			Uses.push_back(&U);
+  Function *Resolver = nullptr;
+  auto GetResolver = [&]() -> Function * {
+    if (!Resolver)
+      Resolver = buildGlobalResolver(F, Chosen, IDs);
+    return Resolver;
+  };
 
-		DenseMap<BasicBlock*, Value*> PredLoad;
-		for (Use* UPtr : Uses) {
-			User* Usr = UPtr->getUser();
-			if (auto* PN = dyn_cast<PHINode>(Usr)) {
-				if (PN->getFunction() != &F)
-					continue;
-				// Each incoming edge gets the decrypted address materialized in
-				// its predecessor (PHI operands cannot be instructions defined
-				// in the PHI's own block). EH-pad predecessors stay direct —
-				// inserting there is illegal, and the raw address is equivalent.
-				for (unsigned i = 0, e = PN->getNumIncomingValues(); i != e; ++i) {
-					if (PN->getIncomingValue(i) != GV)
-						continue;
-					BasicBlock* Pred = PN->getIncomingBlock(i);
-					if (!Pred || !llvm::obf::hasTerminatorCompat(*Pred))
-						continue;
-					Instruction* Term = Pred->getTerminator();
-					if (Pred->isEHPad() || isa<CatchSwitchInst>(Term))
-						continue;
-					Value*& SlotV = PredLoad[Pred];
-					if (!SlotV) {
-						IRBuilder<> B(Term);
-						SlotV = resolveGlobal(B, Resolver, Slot, "indgv.phi");
-					}
-					PN->setIncomingValue(i, SlotV);
-					Touched = true;
-				}
-				continue;
-			}
+  unsigned ConvertedGlobals = 0;
+  unsigned RewrittenUses = 0;
 
-			auto* I = dyn_cast<Instruction>(Usr);
-			if (!I) {
-				// ConstantExpr (or another constant) user. Expand it at each
-				// instruction that uses it inside this function.
-				auto* CE = dyn_cast<ConstantExpr>(Usr);
-				if (!CE)
-					continue;
-				SmallVector<Use*, 8> CEUses;
-				for (Use& CU : CE->uses())
-					CEUses.push_back(&CU);
-				for (Use* CU : CEUses) {
-					auto* UI = dyn_cast<Instruction>(CU->getUser());
-					if (!UI || UI->getFunction() != &F)
-						continue;
-					if (auto* PN = dyn_cast<PHINode>(UI)) {
-						for (unsigned i = 0, e = PN->getNumIncomingValues(); i != e; ++i) {
-							if (PN->getIncomingValue(i) != CE)
-								continue;
-							BasicBlock* Pred = PN->getIncomingBlock(i);
-							if (!Pred || !llvm::obf::hasTerminatorCompat(*Pred))
-								continue;
-							Instruction* Term = Pred->getTerminator();
-							if (Pred->isEHPad() || isa<CatchSwitchInst>(Term))
-								continue;
-							IRBuilder<> B(Term);
-							Value* Ptr = resolveGlobal(B, Resolver, Slot, "indgv.phi");
-							Value* Mat = materialize(CE, B, GV, Ptr);
-							if (!Mat || Mat == CE)
-								continue;
-							PN->setIncomingValue(i, Mat);
-							Touched = true;
-						}
-						continue;
-					}
-					if (!useIsRewriteable(UI))
-						continue;
-					IRBuilder<> B(UI);
-					Value* Ptr = resolveGlobal(B, Resolver, Slot, "indgv");
-					Value* Mat = materialize(CE, B, GV, Ptr);
-					if (!Mat || Mat == CE)
-						continue;
-					CU->set(Mat);
-					Touched = true;
-				}
-				continue;
-			}
-			if (I->getFunction() != &F || !useIsRewriteable(I))
-				continue;
-			IRBuilder<> B(I);
-			Value* Ptr = resolveGlobal(B, Resolver, Slot, "indgv");
-			UPtr->set(Ptr);
-			Touched = true;
-		}
+  for (GlobalVariable *GV : Chosen) {
+    SmallVector<Use *, 16> Uses;
+    collectInstructionUses(GV, F, Uses);
+    if (Uses.empty())
+      continue;
 
-		if (Touched) {
-			++ConvertedGlobals;
-			++IndGvConverted;
-		}
-	}
+    const uint32_t ID = IDOf.lookup(GV);
+    DenseMap<BasicBlock *, Value *> PredResolved;
+    bool Touched = false;
 
-	if (ObfVerbose)
-		errs() << "[indgv] " << F.getName() << ": indirect " << ConvertedGlobals
-		       << " global(s), resolver=function-local\n";
+    for (Use *UPtr : Uses) {
+      User *Usr = UPtr->getUser();
+      auto *I = dyn_cast<Instruction>(Usr);
+      if (!I || I->getFunction() != &F)
+        continue;
 
-	// The private resolver is emitted only when at least one selected global exists.
-	return PreservedAnalyses::none();
+      if (auto *PN = dyn_cast<PHINode>(I)) {
+        BasicBlock *Pred = PN->getIncomingBlock(
+            PN->getIncomingValueNumForOperand(UPtr->getOperandNo()));
+        if (!Pred || !llvm::obf::hasTerminatorCompat(*Pred) ||
+            llvm::obf::isInEHRegion(Pred))
+          continue;
+
+        Value *&Resolved = PredResolved[Pred];
+        if (!Resolved) {
+          IRBuilder<> B(Pred->getTerminator());
+          Function *R = GetResolver();
+          if (!R)
+            continue;
+          Resolved = resolveGlobal(B, R, ID, "indgv.phi");
+        }
+
+        Value *Replacement = Resolved;
+        if (UPtr->get() != GV) {
+          auto *Root = dyn_cast<Constant>(UPtr->get());
+          if (!Root)
+            continue;
+          IRBuilder<> B(Pred->getTerminator());
+          Replacement = materialize(Root, B, GV, Resolved);
+          if (!Replacement)
+            continue;
+        }
+        UPtr->set(Replacement);
+        Touched = true;
+        ++RewrittenUses;
+        continue;
+      }
+
+      if (!useIsRewriteable(I))
+        continue;
+
+      Function *R = GetResolver();
+      if (!R)
+        continue;
+      IRBuilder<> B(I);
+      Value *Resolved = resolveGlobal(B, R, ID, "indgv");
+      Value *Replacement = Resolved;
+
+      if (UPtr->get() != GV) {
+        auto *Root = dyn_cast<Constant>(UPtr->get());
+        if (!Root)
+          continue;
+        Replacement = materialize(Root, B, GV, Resolved);
+        if (!Replacement)
+          continue;
+      }
+
+      UPtr->set(Replacement);
+      Touched = true;
+      ++RewrittenUses;
+    }
+
+    if (Touched) {
+      ++ConvertedGlobals;
+      ++IndGvConverted;
+    }
+  }
+
+  if (!Resolver)
+    return PreservedAnalyses::all();
+
+  if (ObfVerbose)
+    errs() << "[indgv] " << F.getName() << ": indirect "
+           << ConvertedGlobals << " global(s), " << RewrittenUses
+           << " use(s), randomized per-function switch IDs; EH/aliases and "
+              "unsupported constant users remain direct\n";
+
+  return ConvertedGlobals ? PreservedAnalyses::none()
+                           : PreservedAnalyses::all();
 }
