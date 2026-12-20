@@ -132,14 +132,14 @@ def icall_polymorphic_transformed(obf_ir: str) -> Optional[str]:
         return "obf_target body missing"
     if "__obf_icall_poly_obf_target" not in obf_ir:
         return "polymorphic resolver function is missing"
-    if not re.search(r"call\\b[^\\n]*@__obf_icall_poly_obf_target", body):
+    if not re.search(r"call\b[^\n]*@__obf_icall_poly_obf_target", body):
         return "obf_target does not call the polymorphic resolver"
     poly = re.search(
-        r"define private [^\\n]*@__obf_icall_poly_obf_target\\([^\\n]*?\\n} ",
+        r"define private [^\n]*@__obf_icall_poly_obf_target\([^\n]*?\n} ",
         obf_ir, re.DOTALL)
     if not poly:
         poly = re.search(
-            r"define private [^\\n]*@__obf_icall_poly_obf_target\\([^\\n]*?\\n}",
+            r"define private [^\n]*@__obf_icall_poly_obf_target\([^\n]*?\n}",
             obf_ir, re.DOTALL)
     if not poly:
         return "could not isolate polymorphic resolver body"
@@ -152,9 +152,9 @@ def icall_polymorphic_transformed(obf_ir: str) -> Optional[str]:
         return "polymorphic resolver does not retain both internal targets"
     if "__obf_icall_resolver_" in resolver:
         return "polymorphic resolver unexpectedly uses the standard resolver"
-    if re.search(r"call\\b[^\\n]*@callee_[ab]\\b", body):
+    if re.search(r"call\b[^\n]*@callee_[ab]\b", body):
         return "direct internal call survived polymorphic mode"
-    if not re.search(r"call\\b[^\\n]*@atoi\\b", body):
+    if not re.search(r"call\b[^\n]*@atoi\b", body):
         return "external @atoi should remain direct"
     return None
 
@@ -165,9 +165,9 @@ def icall_percallsite_transformed(obf_ir: str) -> Optional[str]:
     body = _body(obf_ir)
     if not body:
         return "obf_target body missing"
-    if re.search(r"call\\b[^\\n]*@callee_[ab]\\b", body):
+    if re.search(r"call\b[^\n]*@callee_[ab]\b", body):
         return "direct internal call survived percallsite mode"
-    if not re.search(r"call\\b[^\\n]*@atoi\\b", body):
+    if not re.search(r"call\b[^\n]*@atoi\b", body):
         return "external @atoi should remain direct"
     tables = [
         line for line in obf_ir.splitlines()
@@ -179,7 +179,7 @@ def icall_percallsite_transformed(obf_ir: str) -> Optional[str]:
     if any("[1 x i64] zeroinitializer" not in line for line in tables):
         return "each per-callsite table must be a one-slot zeroinitializer"
     inits = re.findall(
-        r"define private void @__obf_icall\\.percallsite\\.obf_target\\.",
+        r"define private void @__obf_icall\.percallsite\.obf_target\.",
         obf_ir)
     if len(inits) != 2:
         return f"expected two independent initializers, found {len(inits)}"
