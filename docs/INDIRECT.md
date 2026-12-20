@@ -50,7 +50,7 @@ A célula é privada, alinhada em 8 bytes, `dso_local`, com metadata
 assumir a propriedade de células criadas pelo `icall`.
 
 Elegibilidade e preservação:
-- Requer integral pointers de 64 bits e address space 0.
+- Requer integral pointers de 64 bits, address space 0 e target ELF; funções `naked` são ignoradas.
 - Só transforma destinos com linkage local ou visibilidade ELF não-default.
   Símbolos default-visible/preemptíveis e imports continuam diretos.
 - Ignora varargs, intrinsics, helpers gerados, chamadas já indiretas,
@@ -90,7 +90,7 @@ Materialização:
   pode ser reescrita.
 
 Limitações intencionais:
-- TLS, address spaces não-zero, appending globals, metadata/seções especiais,
+- Funções `naked`, TLS, address spaces não-zero, appending globals, metadata/seções especiais,
   globais pertencentes a outros passes e tipos não suportados permanecem diretos.
 - Aliases e usos em initializers de outras globais são module-level e não são
   reescritos por este pass de função; referências através desses aliases podem
