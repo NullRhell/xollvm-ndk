@@ -8,12 +8,12 @@ A Build 0.3 compila o commit de lançamento da branch `Archaic`, usando LLVM 21.
 
 | Plataforma | Workflow | Artefato |
 |---|---|---|
-| Windows x64 | [Build 0.3](../.github/workflows/build-llvm21-v03.yml) | Clang + opt + llvm-objcopy com xOLLVM integrado |
-| Linux x86_64 | [Build 0.3](../.github/workflows/build-llvm21-v03.yml) | Clang + opt + llvm-objcopy com xOLLVM integrado |
-| Linux ARM64 | [Build 0.3](../.github/workflows/build-llvm21-v03.yml) | Clang + opt + llvm-objcopy com xOLLVM integrado |
-| macOS ARM64 | [Build 0.3](../.github/workflows/build-llvm21-v03.yml) | Clang + opt + llvm-objcopy com xOLLVM integrado |
-| Windows / Android NDK r30 | [Build 0.3 — Windows NDK](../.github/workflows/build-llvm21-win-ndk.yml) | Toolchain Windows com triple padrão GNU |
-| Plugins carregáveis | [Build 0.3](../.github/workflows/build-llvm21-v03.yml) | Linux x86_64 e macOS ARM64 |
+| Windows x64 | [Build 0.3](../.github/workflows/21-build-v0.3.yml) | Clang + opt + llvm-objcopy com xOLLVM integrado |
+| Linux x86_64 | [Build 0.3](../.github/workflows/21-build-v0.3.yml) | Clang + opt + llvm-objcopy com xOLLVM integrado |
+| Linux ARM64 | [Build 0.3](../.github/workflows/21-build-v0.3.yml) | Clang + opt + llvm-objcopy com xOLLVM integrado |
+| macOS ARM64 | [Build 0.3](../.github/workflows/21-build-v0.3.yml) | Clang + opt + llvm-objcopy com xOLLVM integrado |
+| Windows / Android NDK r30 | [Build 0.3 — Windows NDK](../.github/workflows/11-build-windows-ndk-r30.yml) | Toolchain Windows com triple padrão GNU |
+| Plugins carregáveis | [Build 0.3](../.github/workflows/21-build-v0.3.yml) | Linux x86_64 e macOS ARM64 |
 
 ### Release v0.3.0
 
@@ -23,18 +23,18 @@ A release é publicada quando o commit enviado à branch `Archaic` contém `[rel
 
 | Plataforma | Workflow | Artefato |
 |---|---|---|
-| Windows x64 | [Build 0.2](../.github/workflows/build-llvm21.yml) | Clang + opt + llvm-objcopy com xOLLVM integrado |
-| Linux x86_64 | [Build 0.2](../.github/workflows/build-llvm21.yml) | Clang + opt + llvm-objcopy com xOLLVM integrado |
-| Linux ARM64 | [Build 0.2](../.github/workflows/build-llvm21.yml) | Clang + opt + llvm-objcopy com xOLLVM integrado |
-| macOS ARM64 | [Build 0.2](../.github/workflows/build-llvm21.yml) | Clang + opt + llvm-objcopy com xOLLVM integrado |
-| Windows / Android NDK r30 | [Build 0.2 — Windows NDK](../.github/workflows/build-llvm21-win-ndk.yml) | Toolchain Windows com triple padrão GNU |
+| Windows x64 | [Build 0.2](../.github/workflows/20-build-v0.2.yml) | Clang + opt + llvm-objcopy com xOLLVM integrado |
+| Linux x86_64 | [Build 0.2](../.github/workflows/20-build-v0.2.yml) | Clang + opt + llvm-objcopy com xOLLVM integrado |
+| Linux ARM64 | [Build 0.2](../.github/workflows/20-build-v0.2.yml) | Clang + opt + llvm-objcopy com xOLLVM integrado |
+| macOS ARM64 | [Build 0.2](../.github/workflows/20-build-v0.2.yml) | Clang + opt + llvm-objcopy com xOLLVM integrado |
+| Windows / Android NDK r30 | [Build 0.2 — Windows NDK](../.github/workflows/11-build-windows-ndk-r30.yml) | Toolchain Windows com triple padrão GNU |
 | Termux / Android ARM64 | [Script local](../scripts/build-termux.sh) | Build para o LLVM instalado no Termux; não é um NDK completo |
 
 O workflow Build 0.2 roda em push e pull request para `Archaic`, além de aceitar execução manual. O job reutilizável do Windows NDK r30 é chamado pelo workflow principal, portanto seus artefatos entram na mesma execução e na release. Ele também pode ser executado isoladamente.
 
 ## 2. Baixar os artefatos da Build 0.2
 
-1. Abra [GitHub Actions](https://github.com/YanRhell/xollvm-ndk/actions/workflows/build-llvm21.yml).
+1. Abra [GitHub Actions](https://github.com/YanRhell/xollvm-ndk/actions/workflows/20-build-v0.2.yml).
 2. Escolha uma execução concluída.
 3. Abra o job da plataforma desejada e baixe o artefato correspondente.
 4. Extraia o pacote e confira os executáveis em `bin/`: `clang`, `opt` e `llvm-objcopy`.

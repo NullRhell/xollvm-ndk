@@ -48,4 +48,4 @@ O asset `SHA256SUMS.txt` contém os hashes SHA-256 dos arquivos publicados. Veri
 
 - Branch: `Archaic`.
 - Commit de origem: `05d42f430ef822d4f01e21e3584ee9a61611d078`.
-- Workflow: [Build 0.3 — LLVM 21.1.8 / NDK r30](https://github.com/YanRhell/xollvm-ndk/actions/workflows/build-llvm21-v03.yml).
+- Workflow: [Build 0.3 — LLVM 21.1.8 / NDK r30](https://github.com/YanRhell/xollvm-ndk/actions/workflows/21-build-v0.3.yml).

@@ -1,4 +1,4 @@
-name: Publicar release v2 (NDK r30 LLVM 21)
+name: Legacy Release — v2.0 / NDK r30 (manual)
 
 # Uso único: baixa os pacotes da release (enviados ao Drive como staging),
 # confere os SHA-256, adiciona as imagens PNG da documentação ao repositório

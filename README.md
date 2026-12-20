@@ -54,7 +54,7 @@ Além dos recursos anteriores, esta linha incorpora a evolução de chamadas ind
 
 Os novos modos `polymorphic` e `percallsite`, assim como `dual`, exigem `scope=function`. Os testes automatizados do workflow verificam a compilação e os smoke tests gerais; isso não equivale a validação runtime de todas as combinações ou ABIs Android.
 
-[Executar/consultar Build 0.3](https://github.com/YanRhell/xollvm-ndk/actions/workflows/build-llvm21-v03.yml) · [Release v0.3.0](https://github.com/YanRhell/xollvm-ndk/releases/tag/v0.3.0)
+[Executar/consultar Build 0.3](https://github.com/YanRhell/xollvm-ndk/actions/workflows/21-build-v0.3.yml) · [Release v0.3.0](https://github.com/YanRhell/xollvm-ndk/releases/tag/v0.3.0)
 
 ## Build 0.2 — toolchains e release
 
@@ -64,7 +64,7 @@ A **Build 0.2** usa LLVM 21.1.8 e Android NDK r30. O workflow principal compila:
 - Plugins carregáveis para Linux x86_64 e macOS ARM64.
 - Windows x64 com triple padrão GNU, preparado para integração com Android Studio/NDK r30.
 
-[Executar/consultar Build 0.2](https://github.com/YanRhell/xollvm-ndk/actions/workflows/build-llvm21.yml) · [Workflow Windows NDK r30](https://github.com/YanRhell/xollvm-ndk/actions/workflows/build-llvm21-win-ndk.yml) · [Release v0.2.0](https://github.com/YanRhell/xollvm-ndk/releases/tag/v0.2.0)
+[Executar/consultar Build 0.2](https://github.com/YanRhell/xollvm-ndk/actions/workflows/20-build-v0.2.yml) · [Workflow Windows NDK r30](https://github.com/YanRhell/xollvm-ndk/actions/workflows/11-build-windows-ndk-r30.yml) · [Release v0.2.0](https://github.com/YanRhell/xollvm-ndk/releases/tag/v0.2.0)
 
 A release `v0.2.0` é publicada automaticamente somente quando um commit enviado à branch `Archaic` contém `[release]` na mensagem e todos os jobs terminam com sucesso. Ela inclui os pacotes, plugins e um manifesto SHA-256. As distribuições host não são binários Android para todas as ABIs: valide `arm64-v8a`, `armeabi-v7a`, `x86` e `x86_64` separadamente.
 

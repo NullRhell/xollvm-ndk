@@ -11,7 +11,7 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: build-0-2-toolchains-${{ github.ref }}
+  group: build-v0-2-toolchains-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -20,14 +20,14 @@ permissions:
 jobs:
   build21:
     if: github.event_name != 'push' || !contains(github.event.head_commit.message, '[release-0.3]')
-    uses: ./.github/workflows/build.yml
+    uses: ./.github/workflows/10-build-reusable.yml
     with:
       llvm_major: '21'
       llvm_ref: 'llvmorg-21.1.8'
 
   build-ndk:
     if: github.event_name != 'push' || !contains(github.event.head_commit.message, '[release-0.3]')
-    uses: ./.github/workflows/build-llvm21-win-ndk.yml
+    uses: ./.github/workflows/11-build-windows-ndk-r30.yml
 
   publish:
     name: Publish Build 0.2 release

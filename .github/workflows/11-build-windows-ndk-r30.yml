@@ -1,6 +1,6 @@
-name: "Build 0.2 — Windows NDK r30"
+name: "Reusable Build — Windows / Android NDK r30"
 
-# Reusable Windows-only build for Android NDK r30. Called by build-llvm21.yml
+# Reusable Windows-only build for Android NDK r30. Called by the versioned build workflows
 # and can also be run manually. Mirrors the windows-2022 toolchain with ONE change:
 #   -DLLVM_DEFAULT_TARGET_TRIPLE=x86_64-w64-windows-gnu
 # so clang++.exe --version reports the same default target as the stock NDK r30
@@ -13,7 +13,7 @@ on:
 
 # Mantém somente a execução mais recente deste fluxo por branch.
 concurrency:
-  group: build-0-2-windows-ndk-${{ github.ref }}
+  group: build-windows-ndk-r30-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:

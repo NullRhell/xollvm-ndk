@@ -1,4 +1,4 @@
-name: "Build 0.3 — LLVM 21.1.8 / Android NDK r30"
+name: "Build 0.3 — LLVM 21.1.8"
 
 # Release the current Archaic branch state as v0.3.0.
 # A push whose commit message contains [release-0.3] publishes after all
@@ -17,13 +17,13 @@ permissions:
 
 jobs:
   build21:
-    uses: ./.github/workflows/build.yml
+    uses: ./.github/workflows/10-build-reusable.yml
     with:
       llvm_major: '21'
       llvm_ref: 'llvmorg-21.1.8'
 
   build-ndk:
-    uses: ./.github/workflows/build-llvm21-win-ndk.yml
+    uses: ./.github/workflows/11-build-windows-ndk-r30.yml
 
   publish:
     name: Publish Build 0.3 release

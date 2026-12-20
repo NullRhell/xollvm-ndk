@@ -1,6 +1,6 @@
-name: Build (reusable)
+name: Reusable Build — LLVM Toolchain and Plugin
 
-# Reusable build for one stock-LLVM version. Build 0.2 calls this for
+# Reusable build for one stock-LLVM version. Versioned build workflows call this for
 # llvmorg-21.1.8. Produces, for that version:
 #   * toolchain  — stock LLVM + clang/opt with the obfuscator linked in
 #                  statically (LLVM_EXTERNAL_PROJECTS extension), Linux + Windows.

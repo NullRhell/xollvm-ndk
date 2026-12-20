@@ -1,4 +1,4 @@
-name: Validar harness de testes do xOLLVM
+name: CI — Validate xOLLVM Test Harness
 
 on:
   push:

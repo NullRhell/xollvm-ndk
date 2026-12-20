@@ -1,4 +1,4 @@
-name: Release (manual)
+name: Release — Multi-LLVM (manual draft)
 
 # Manual only. On launch, builds every artifact for BOTH supported stock-LLVM
 # majors (22 and 23) and attaches them to a single DRAFT release:
@@ -26,7 +26,7 @@ on:
 
 jobs:
   build22:
-    uses: ./.github/workflows/build.yml
+    uses: ./.github/workflows/10-build-reusable.yml
     with:
       llvm_major: '22'
       llvm_ref: ${{ inputs.llvm22_ref }}
