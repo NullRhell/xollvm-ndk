@@ -163,6 +163,30 @@ jobs:
           "$CLANG" -O2 -mllvm -enable-obfuscation -emit-llvm -S plain.c -o plain_ep.ll
           "$OPT" -passes=verify plain_ep.ll -disable-output
 
+          # ---------- Smoke test: independent no-table indirect passes ----------
+          cat > indirect.c <<'EOF'
+          #define OBF(spec) __attribute__((annotate("obf: " spec)))
+          static int state = 7;
+          static __attribute__((noinline)) int local_target(int x) { return x * 3 + 1; }
+          OBF("indbr(prob=100),icall(prob=100),indgv(prob=100)")
+          int indirect_target(int x) {
+            if (x & 1) state += local_target(x);
+            else state -= local_target(x + 1);
+            return state;
+          }
+          EOF
+          "$CLANG" -O0 -emit-llvm -S indirect.c -o indirect.ll
+          "$OPT" -passes=obfuscation indirect.ll -S -o indirect_obf.ll
+          "$OPT" -passes=verify indirect_obf.ll -disable-output
+          grep -q "indirectbr" indirect_obf.ll || { echo "indbr did not transform"; exit 1; }
+          grep -q "load volatile i64" indirect_obf.ll || { echo "volatile scalar decoding cell missing"; exit 1; }
+          grep -q "inttoptr" indirect_obf.ll || { echo "icall decode missing"; exit 1; }
+          grep -q "__obf_indgv_resolve" indirect_obf.ll || { echo "indgv resolver missing"; exit 1; }
+          if grep -q "EncryptedPtrTable" indirect_obf.ll; then
+            echo "legacy EncryptedPtrTable marker unexpectedly present"
+            exit 1
+          fi
+
       # ---------- Package ----------
       - name: Package (Windows)
         shell: pwsh
