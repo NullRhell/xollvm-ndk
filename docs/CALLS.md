@@ -9,7 +9,7 @@ compartilham tabelas ou decodificadores.
 | Pass | Escopo | Transformação | Custo / observação |
 |---|---|---|---|
 | `fw` | Por função e callsite | Cria wrappers privados entre chamador e destino. | Cada camada é uma chamada real; aumenta tamanho e latência. |
-| `icall` | Por callsite | Converte chamadas diretas elegíveis usando uma célula escalar de endereço relativo, única por chamada. | Load volátil e aritmética de decode; só destinos locais/hidden/protected em ponteiros integrais de 64 bits; ignora loops por padrão. |
+| `icall` | Por callsite | Converte chamadas diretas elegíveis com duas camadas relativas privadas: API Call Indirection + target encoding. | Dois loads voláteis e duas células por chamada; só destinos locais/hidden/protected em ponteiros integrais de 64 bits; ignora loops por padrão. |
 | `vcall` | Seleção por função | Usa despacho virtual, variação de índice e entradas decoy. | Mais pesado que `icall`; testar com LTO e ABI C++. |
 | `indbr` | Por função | Converte branches elegíveis em `indirectbr` com máscara derivada da célula em stack slots locais. | Altera o CFG; ignora loops por padrão, invalida análises de CFG e requer ponteiros integrais de 64 bits. |
 | `indgv` | Por função | Redireciona referências elegíveis a globais por um resolver privado por função. | Uma chamada ao resolver por referência reescrita; TLS e usos especiais permanecem diretos. |
@@ -19,10 +19,12 @@ compartilham tabelas ou decodificadores.
 
 ## Arquitetura dos três passes indiretos
 
-- **`icall`:** cada callsite tem uma célula escalar privada com
-  `encoded = (target - cell) + key`. O callsite faz load volátil, remove a
-  chave, soma o endereço da célula e converte o resultado para ponteiro de
-  função. Não há `EncryptedPtrTable`, resolver runtime, inicializador ou guard.
+- **`icall`:** cada callsite tem duas células escalares privadas. A camada
+  externa (API Call Indirection) decodifica o endereço da célula interna; a
+  camada interna decodifica o destino da chamada. Cada camada usa chave,
+  relocation relativa e load volátil independentes. Não há
+  `EncryptedPtrTable`, pool compartilhado, resolver runtime, construtor ou guard.
+  Imports/preemptible continuam diretos; isto não remove o símbolo do dynsym/PLT.
 - **`indbr`:** cada destino de branch é codificado por XOR em uma célula
   `alloca` da função, usando store/load volátil e máscara derivada do endereço
   da célula. EH/funclets, blocos inalcançáveis e destinos `unreachable` são
