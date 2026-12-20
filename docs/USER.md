@@ -241,10 +241,16 @@ opt -passes=obf-metrics -S test.ll -o /dev/null > metrics.jsonl
 
 ## Ocultação de chamadas (Call Hiding)
 
-O Archaic oferece duas estratégias por função:
+O Archaic oferece backends independentes para `icall`:
 
-- **`callhiding` / `icall`:** substitui chamadas diretas elegíveis por chamadas indiretas. O destino é recuperado de uma tabela de ponteiros criptografados.
-- **`vcall`:** virtualiza chamadas elegíveis usando thunks e tabelas de despacho.
+- **`mode=resolver` (padrão):** resolver privado por função com despacho `switch` por ID e cache atômico opcional.
+- **`mode=table`:** tabela relativa XOR, por função ou por módulo.
+- **`mode=dual`:** divide cada offset relativo em duas shares XOR guardadas em globals separadas.
+- **`mode=polymorphic`:** resolver privado com cadeia de comparações/branches e ordem de destinos permutada por função, em vez de `switch`.
+- **`mode=percallsite`:** cada call site recebe tabela de um slot, chave, inicializador e decodificação próprios.
+- **`vcall`:** pass separado para chamadas virtuais C++ e despacho de vtables.
+
+Os modos `resolver`, `dual`, `polymorphic` e `percallsite` exigem `scope=function`. `scope=module` só é suportado por `mode=table`. O parâmetro `cache` só altera `mode=resolver`; os demais backends não usam esse cache. `percallsite` aumenta o número de tabelas e inicializadores e pode ter custo de runtime/memória elevado. `polymorphic` usa busca linear pelos destinos e pode ficar mais lento com muitos destinos.
 
 A opção `callhiding` é um alias de `icall`; não cria um segundo passe nem executa a transformação duas vezes. Os parâmetros e limites são os mesmos.
 
