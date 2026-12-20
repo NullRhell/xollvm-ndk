@@ -43,7 +43,7 @@ def register(reg: Registry, **_opts) -> None:
             src_override=branches(ann_br), gates=["seed_determinism"],
             category="pass")
 
-    # icall: per-callsite scalar relative cells. Imports and varargs stay direct.
+    # icall: two private scalar cells per callsite. Imports and varargs stay direct.
     ann_call = ann_specs([pass_spec("icall", {
         "prob": 100, "loops": "skip"
     })])
