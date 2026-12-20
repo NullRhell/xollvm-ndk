@@ -75,7 +75,7 @@ A integração será seletiva. O Archaic já possui um conjunto grande de passes
 
 1. **IR / baixo risco:** `shuffle` e a primeira versão restrita de `bbdup` foram implementados; a validação runtime/LLVM ainda está pendente.
 2. **IR / médio risco:** `structaccess` e a primeira versão de `aliasaccess` foram implementados em escopo restrito; opaque variable access continua pendente.
-3. **IR / médio-alto risco:** Function outlining genérico, separado de `fpart`.
+3. **IR / médio-alto risco:** `foutline` já implementa outlining conservador de blocos básicos, separado de `fpart`; expandir cobertura só com testes para outputs múltiplos, pointer/alloca e EH.
 4. **MBA:** estratégia Linear MBA opcional dentro de `mba`, não um pass concorrente.
 5. **MIR AArch64:** projeto independente para function splitting e substitution; dirty bytes/junk ficam bloqueados até existir prova de segurança de execução e compatibilidade com ferramentas.
 6. **Ferramentas:** relatório por função/pass com sites alterados, skips e motivo, delta de IR/CFG e tempo; frontend Python opcional externo, sem dependência no clang.
@@ -94,7 +94,7 @@ Todo recurso novo deve:
 
 **Lote 1:** auditoria de compatibilidade dos passes atuais; melhorar métricas e relatórios; `bbdup` recebeu uma primeira implementação conservadora, ainda pendente de validação runtime/LLVM.  
 **Lote 2:** Alias Access e struct access têm primeiras versões conservadoras; opaque variable access continua pendente.  
-**Lote 3:** function outlining genérico e Linear MBA como estratégia selecionável de `mba`.  
+**Lote 3:** `foutline` conservador e Linear MBA como estratégia selecionável dentro de `mba`; expansão das exclusões depende de testes AArch64/Android.  
 **Lote 4:** MIR AArch64 em projeto isolado, sem misturar com o pipeline IR até completar testes de backend.
 
 ## Licenças e proveniência
