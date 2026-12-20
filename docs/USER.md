@@ -708,7 +708,9 @@ __attribute__((annotate("obf: vcall(prob=35,indexStrength=2,decoyMin=2,decoyMax=
 
 Extracts selected non-entry basic blocks into private helper functions. This is different
 from `fpart`, which extracts natural loops. The first version only outlines simple
-branch/return blocks with no PHIs, allocas, pointers crossing the boundary, EH,
+branch/return blocks with no PHIs or allocas inside the block; scalar pointers may cross
+the boundary only when they reference static entry-block allocas outside the alloca/stack-special
+ABI cases. Other pointer inputs/outputs, EH,
 `invoke`, `callbr`, `indirectbr`, `musttail`, inline assembly, operand bundles,
 varargs, stack-sensitive intrinsics, or `returns_twice`.
 
