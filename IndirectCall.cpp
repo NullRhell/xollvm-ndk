@@ -3,6 +3,7 @@
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/ADT/Statistic.h"
+#include "llvm/Analysis/LoopInfo.h"
 #include "llvm/IR/Constants.h"
 #include "llvm/IR/DataLayout.h"
 #include "llvm/IR/Function.h"
@@ -51,15 +52,16 @@ static bool isEligibleCall(CallBase *CB) {
       CB->getType()->isTokenTy())
     return false;
 
-  // A PREL relocation is only safe when the linker can bind the target inside
-  // this image. Interposable/preemptible symbols must remain direct calls.
-  const bool LinkerLocal =
-      Callee->hasLocalLinkage() ||
-      Callee->getVisibility() != GlobalValue::DefaultVisibility;
-  if (!LinkerLocal)
+  // The relative relocation is emitted from an AS0 scalar cell. Do not try to
+  // bridge function pointers in another address space through ptrtoint.
+  if (Callee->getAddressSpace() != 0 ||
+      CB->getCalledOperand()->getType()->getPointerAddressSpace() != 0)
     return false;
 
-  return true;
+  // A PREL relocation is safe only when the linker binds the target inside
+  // this image. Default-visible/preemptible symbols remain direct calls.
+  return Callee->hasLocalLinkage() ||
+         Callee->getVisibility() != GlobalValue::DefaultVisibility;
 }
 
 static bool parseExternalPolicy(const PassConfig &PC, bool &IncludeExternal) {
@@ -81,46 +83,59 @@ static bool parseExternalPolicy(const PassConfig &PC, bool &IncludeExternal) {
   return true;
 }
 
-/// Build one independent encrypted relative-address cell for a single call
-/// site. The cell initializer is:
+static bool parseLoopPolicy(const PassConfig &PC, bool &AllowLoops) {
+  AllowLoops = false; // Avoid adding indirect-call overhead to hot loop bodies.
+  auto It = PC.params.find("loops");
+  if (It == PC.params.end())
+    return true;
+  std::string Mode = It->second;
+  for (char &Ch : Mode)
+    Ch = static_cast<char>(std::tolower(static_cast<unsigned char>(Ch)));
+  if (Mode == "skip" || Mode == "exclude" || Mode == "0" || Mode == "false")
+    return true;
+  if (Mode == "include" || Mode == "allow" || Mode == "1" || Mode == "true") {
+    AllowLoops = true;
+    return true;
+  }
+  return false;
+}
+
+/// Build one independent scalar relative-address cell for a single callsite.
 ///
-///   encoded = (target - &cell) + key
+/// encoded = (target - &cell) + key
+/// target  = &cell + (volatile_load(cell) - key)
 ///
-/// On AArch64 ELF this is intended to lower to a link-time PREL64 relocation
-/// with the key folded into the relocation addend. At runtime the call site
-/// computes:
-///
-///   target = &cell + (volatile_load(cell) - key)
-///
-/// There is no pointer array, shared pool, runtime initializer, or guard.
-/// Each call site owns a distinct scalar cell and a distinct key. This is
-/// obfuscation, not cryptography: the relocation/key arithmetic can still be
-/// recovered by a sufficiently capable static analyst.
+/// The initializer is intentionally a constant expression so ELF/AArch64
+/// linkers can resolve it with a relative relocation. This must be verified
+/// with the actual NDK r30 lld toolchain for every supported visibility/LTO
+/// configuration. No pointer array, shared pool, runtime resolver, global
+/// constructor, or guard is emitted.
 static bool lowerCallSite(CallBase &CB, Function &Callee,
                           uint64_t Key, uint64_t SiteId) {
   Module &M = *CB.getModule();
   LLVMContext &C = M.getContext();
   const DataLayout &DL = M.getDataLayout();
 
-  const unsigned PtrBits = DL.getPointerSizeInBits(0);
-  if (!PtrBits || DL.getPointerSizeInBits(Callee.getAddressSpace()) != PtrBits ||
-      DL.isNonIntegralAddressSpace(0))
+  constexpr unsigned PtrBits = 64;
+  if (DL.getPointerSizeInBits(0) != PtrBits ||
+      DL.getPointerSizeInBits(Callee.getAddressSpace()) != PtrBits ||
+      DL.isNonIntegralAddressSpace(0) ||
+      DL.isNonIntegralAddressSpace(Callee.getAddressSpace()) ||
+      Callee.getAddressSpace() != 0)
     return false;
 
-  IntegerType *IntTy = IntegerType::get(C, PtrBits);
-  const uint64_t MaskedKey =
-      PtrBits == 64 ? Key : (Key & ((uint64_t(1) << PtrBits) - 1));
+  IntegerType *IntTy = Type::getInt64Ty(C);
   const uint64_t EffectiveKey =
-      MaskedKey ? MaskedKey : (PtrBits == 64 ? 0xd6e8feb86659fd93ull : 0x9e3779b9u);
+      Key ? Key : 0xd6e8feb86659fd93ull;
 
   std::string SlotName = ".x." + utohexstr(SiteId);
   Constant *TargetInt = ConstantExpr::getPtrToInt(&Callee, IntTy);
 
-  // Create a unique scalar relocation cell, not an array or a shared table.
+  // One private scalar cell per callsite; never an array or shared table.
   auto *Slot = new GlobalVariable(
       M, IntTy, /*isConstant=*/true, GlobalValue::PrivateLinkage,
       ConstantInt::get(IntTy, 0), SlotName);
-  Slot->setAlignment(Align(PtrBits / 8));
+  Slot->setAlignment(Align(8));
   Slot->setUnnamedAddr(GlobalValue::UnnamedAddr::None);
   Slot->setDSOLocal(true);
   Slot->setMetadata("obf.icall.cell", MDNode::get(C, {}));
@@ -134,15 +149,19 @@ static bool lowerCallSite(CallBase &CB, Function &Callee,
   IRBuilder<> B(&CB);
   LoadInst *EncodedValue = B.CreateLoad(IntTy, Slot, "icall.enc");
   EncodedValue->setVolatile(true);
-  EncodedValue->setAlignment(Align(PtrBits / 8));
+  EncodedValue->setAlignment(Align(8));
 
-  Value *Unmasked = B.CreateSub(
+  Value *RelativeTarget = B.CreateSub(
       EncodedValue, ConstantInt::get(IntTy, EffectiveKey), "icall.rel");
   Value *Base = B.CreatePtrToInt(Slot, IntTy, "icall.base");
-  Value *Address = B.CreateAdd(Base, Unmasked, "icall.addr");
+  Value *Address = B.CreateAdd(Base, RelativeTarget, "icall.addr");
 
   auto *CallPointerTy = cast<PointerType>(CB.getCalledOperand()->getType());
   Value *Decoded = B.CreateIntToPtr(Address, CallPointerTy, "icall.target");
+
+  // Mutating only the called operand preserves the original CallBase object:
+  // calling convention, attributes (including sret/byval/signext/zeroext),
+  // operand bundles, metadata, debug location, and Invoke normal/unwind edges.
   CB.setCalledOperand(Decoded);
   return true;
 }
@@ -178,22 +197,32 @@ PreservedAnalyses IndirectCallPass::run(Function &F,
   }
   if (IncludeExternal && ObfVerbose)
     errs() << "[icall] " << F.getName()
-           << ": external=include is unsupported by per-site PREL encoding; "
-              "imported/preemptible targets remain direct\n";
+           << ": external=include cannot override PIC/interposition safety; "
+              "imports and preemptible targets remain direct\n";
+
+  bool AllowLoops = false;
+  if (!parseLoopPolicy(*PC, AllowLoops)) {
+    errs() << "[icall] " << F.getName()
+           << ": loops must be skip or include\n";
+    return PreservedAnalyses::all();
+  }
 
   const DataLayout &DL = F.getParent()->getDataLayout();
   if (DL.getPointerSizeInBits(0) != 64 || DL.isNonIntegralAddressSpace(0)) {
     if (ObfVerbose)
       errs() << "[icall] " << F.getName()
-             << ": per-site relative cells currently require integral 64-bit "
-                "pointers\n";
+             << ": relative cells require integral 64-bit pointers\n";
     return PreservedAnalyses::all();
   }
 
+  LoopInfo &LI = AM.getResult<LoopAnalysis>(F);
   llvm::obf::Rng SelectRng = Ctx.R.fork("icall.site.select");
   llvm::obf::Rng KeyRng = Ctx.R.fork("icall.site.keys");
   SmallVector<CallBase *, 32> Sites;
+
   for (BasicBlock &BB : F) {
+    if (!AllowLoops && LI.getLoopFor(&BB))
+      continue;
     for (Instruction &I : BB) {
       auto *CB = dyn_cast<CallBase>(&I);
       if (!isEligibleCall(CB))
@@ -202,6 +231,7 @@ PreservedAnalyses IndirectCallPass::run(Function &F,
         continue;
 
       Sites.push_back(CB);
+      // maxSites is the per-function cell/bloat budget. Zero means unlimited.
       if (Cfg.maxSites && Sites.size() >= Cfg.maxSites)
         break;
     }
@@ -212,7 +242,7 @@ PreservedAnalyses IndirectCallPass::run(Function &F,
   if (Sites.empty()) {
     if (ObfVerbose)
       errs() << "[icall] " << F.getName()
-             << ": no eligible local/non-preemptible calls\n";
+             << ": no eligible non-loop local/non-preemptible calls\n";
     return PreservedAnalyses::all();
   }
 
@@ -226,7 +256,8 @@ PreservedAnalyses IndirectCallPass::run(Function &F,
     uint64_t Key = KeyRng.u64();
     if (!Key)
       Key = 0xd6e8feb86659fd93ull;
-    uint64_t Id = Key ^ KeyRng.u64() ^ (++SiteId * 0x9e3779b97f4a7c15ull);
+    uint64_t Id =
+        Key ^ KeyRng.u64() ^ (++SiteId * 0x9e3779b97f4a7c15ull);
 
     if (!lowerCallSite(*CB, *Callee, Key, Id))
       continue;
@@ -237,8 +268,10 @@ PreservedAnalyses IndirectCallPass::run(Function &F,
 
   if (ObfVerbose)
     errs() << "[icall] " << F.getName() << ": individually encoded "
-           << Converted << " call site(s); no shared pointer table, "
-              "initializer, or guard\n";
+           << Converted << " call site(s); loops="
+           << (AllowLoops ? "include" : "skip")
+           << ", maxSites=" << Cfg.maxSites
+           << ", no shared pointer table, initializer, or guard\n";
 
   return Converted ? PreservedAnalyses::none() : PreservedAnalyses::all();
 }
