@@ -908,6 +908,9 @@ namespace {
     // "100% complete" to be encrypted.
     static bool containsPrintfFormatSpecifier(StringRef S) {
         auto IsDigit = [](char C) { return C >= '0' && C <= '9'; };
+        auto IsAlpha = [](char C) {
+            return (C >= 'a' && C <= 'z') || (C >= 'A' && C <= 'Z');
+        };
         auto IsOneOf = [](char C, StringRef Set) { return Set.contains(C); };
 
         for (size_t I = 0; I < S.size(); ++I) {
@@ -982,8 +985,9 @@ namespace {
             // Standard conversions plus common GNU/POSIX extensions.
             if (J < S.size() && IsOneOf(S[J], "diouxXfFeEgGaAcspnCSm")) {
                 const char Conversion = S[J];
-                if (!HasSpaceFlag ||
-                    IsOneOf(Conversion, "difFeEgGaA"))
+                if (HasSpaceFlag && J + 1 < S.size() && IsAlpha(S[J + 1]))
+                    continue; // e.g. "50% discount" is ordinary text, not "% d".
+                if (!HasSpaceFlag || IsOneOf(Conversion, "difFeEgGaA"))
                     return true;
             }
         }
