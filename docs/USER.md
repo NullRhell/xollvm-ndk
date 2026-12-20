@@ -52,6 +52,7 @@ O pass `aliasaccess` adiciona um slot de ponteiro local para redirecionar loads/
   - [mba](#mba)
   - [substitution](#substitution)
   - [vcall](#vcall)
+  - [foutline](#foutline)
   - [fw](#fw)
   - [indbr](#indbr)
   - [icall](#icall)
