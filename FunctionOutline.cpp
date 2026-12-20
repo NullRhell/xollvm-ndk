@@ -93,6 +93,18 @@ static bool isOutlineCandidate(const Function &F, const BasicBlock &BB,
           CB->hasFnAttr(Attribute::ReturnsTwice) ||
           isFrameSensitiveCall(*CB))
         return false;
+
+      if (const Function *Callee = CB->getCalledFunction())
+        if (Callee->hasFnAttribute(Attribute::ReturnsTwice))
+          return false;
+
+      for (unsigned ArgNo = 0; ArgNo < CB->arg_size(); ++ArgNo) {
+        if (CB->paramHasAttr(ArgNo, Attribute::InAlloca) ||
+            CB->paramHasAttr(ArgNo, Attribute::Preallocated) ||
+            CB->paramHasAttr(ArgNo, Attribute::SwiftError) ||
+            CB->paramHasAttr(ArgNo, Attribute::SwiftSelf))
+          return false;
+      }
     }
   }
   return true;
