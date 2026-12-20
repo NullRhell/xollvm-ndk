@@ -229,8 +229,10 @@
 
 /*----------------------------------------------------------------------------
  * icall                          alias: indirectcall       Indirect call
- *   direct call/invoke -> indirect call through an encrypted pointer table.
- *   Skips intrinsics, musttail, vararg, inline asm, and obfuscator helpers.
+ *   direct call/invoke -> two per-callsite relative-indirection layers
+ *   (API Call Indirection + encoded icall target); no shared pointer table.
+ *   Skips imports/preemptible targets, intrinsics, musttail, vararg, inline
+ *   asm, and obfuscator helpers.
  *   Runs after vm and flattening.
  *
  *   prob, maxSites, level, scope   — same as indbr
