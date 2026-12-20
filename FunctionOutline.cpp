@@ -73,7 +73,8 @@ static bool isOutlineCandidate(const Function &F, const BasicBlock &BB,
       llvm::obf::isInEHRegion(const_cast<BasicBlock *>(&BB)))
     return false;
 
-  // Keep the first implementation deliberately narrow: unconditional
+  // Generated-function filtering uses the shared obfuscator marker helper from Utils.h.
+// Keep the first implementation deliberately narrow: unconditional
   // branch/return blocks only. Conditional multi-exit regions are left to a
   // later version with dedicated PHI and multi-exit runtime coverage.
   if (const auto *BI = dyn_cast<BranchInst>(BB.getTerminator())) {
