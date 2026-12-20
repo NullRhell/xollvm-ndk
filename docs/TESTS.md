@@ -179,7 +179,7 @@ obf_reports/
 | Category | What it tests |
 |---|---|
 | `pass` | Individual pass correctness + combo + kitchen-sink + complex-logic. |
-| `feature` | Advanced MBA, opaque-predicate families. |
+| `feature` | Linear/advanced MBA, function outlining, opaque-predicate families. |
 | `adec` | Anti-decompiler patterns. |
 | `budget` | IR instruction budget system (caps, exhaustion, multipliers). |
 | `meta` | Seed determinism / divergence. |
