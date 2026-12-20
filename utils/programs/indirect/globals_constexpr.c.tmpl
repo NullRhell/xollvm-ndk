@@ -1,11 +1,11 @@
 #include <stdint.h>
 
-static uint32_t g_constexpr[4] = {11u, 22u, 33u, 44u};
+static uint32_t g_constexpr[4] = {{11u, 22u, 33u, 44u}};
 
 __attribute__((noinline, annotate("{annotation}")))
-uintptr_t obf_target(void) {
+uintptr_t obf_target(void) {{
     /* At -O0 Clang represents this as nested ptrtoint(getelementptr(@g_constexpr)). */
     return (uintptr_t)&g_constexpr[2];
-}
+}}
 
-int main(void) { return (int)(obf_target() & 0xFFu); }
+int main(void) {{ return (int)(obf_target() & 0xFFu); }}
