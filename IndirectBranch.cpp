@@ -4,6 +4,7 @@
 #include "llvm/ADT/Statistic.h"
 #include "llvm/Analysis/CFG.h"
 #include "llvm/Analysis/LoopInfo.h"
+#include "llvm/IR/Attributes.h"
 #include "llvm/IR/Constants.h"
 #include "llvm/IR/DataLayout.h"
 #include "llvm/IR/Dominators.h"
@@ -162,7 +163,8 @@ static Value *decodeBlockAddress(IRBuilder<> &B, Function &F,
 
 PreservedAnalyses IndirectBranchPass::run(Function &F,
                                           FunctionAnalysisManager &AM) {
-  if (F.isDeclaration() || llvm::obf::isObfGenerated(F))
+  if (F.isDeclaration() || llvm::obf::isObfGenerated(F) ||
+      F.hasFnAttribute(Attribute::Naked))
     return PreservedAnalyses::all();
 
   llvm::obf::FuncPassCtx Ctx(F, AM, "indbr");
