@@ -146,8 +146,12 @@ def icall_polymorphic_transformed(obf_ir: str) -> Optional[str]:
     resolver = poly.group(0)
     if "switch i32" in resolver:
         return "polymorphic resolver unexpectedly uses switch dispatch"
-    if "icmp eq i32" not in resolver or "br i1" not in resolver:
-        return "polymorphic resolver has no equality/conditional branch chain"
+    if not any(op in resolver for op in ("icmp eq i32", "icmp uge i32")):
+        return "polymorphic resolver has no equality or range-based dispatch"
+    if "br i1" not in resolver:
+        return "polymorphic resolver has no conditional branch dispatch"
+    if "poly.test." not in resolver and "poly.tree." not in resolver:
+        return "polymorphic resolver has no recognized dispatch topology"
     if "@callee_a" not in resolver or "@callee_b" not in resolver:
         return "polymorphic resolver does not retain both internal targets"
     if "__obf_icall_resolver_" in resolver:
