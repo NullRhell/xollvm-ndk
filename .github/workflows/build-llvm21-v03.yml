@@ -1,0 +1,66 @@
+name: "Build 0.3 — LLVM 21.1.8 / Android NDK r30"
+
+# Release the current Archaic branch state as v0.3.0.
+# A push whose commit message contains [release-0.3] publishes after all
+# toolchain jobs and smoke tests succeed. Manual runs build artifacts only.
+on:
+  push:
+    branches: [Archaic]
+  workflow_dispatch:
+
+concurrency:
+  group: build-0-3-toolchains-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+jobs:
+  build21:
+    uses: ./.github/workflows/build.yml
+    with:
+      llvm_major: '21'
+      llvm_ref: 'llvmorg-21.1.8'
+
+  build-ndk:
+    uses: ./.github/workflows/build-llvm21-win-ndk.yml
+
+  publish:
+    name: Publish Build 0.3 release
+    if: github.event_name == 'push' && contains(github.event.head_commit.message, '[release-0.3]')
+    needs: [build21, build-ndk]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout release notes
+        uses: actions/checkout@v4
+
+      - name: Download all build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Generate SHA-256 manifest
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$(find artifacts -maxdepth 1 -type f -print -quit)"
+          cd artifacts
+          find . -maxdepth 1 -type f ! -name SHA256SUMS.txt -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v0.3.0
+          target_commitish: ${{ github.sha }}
+          name: "xOLLVM Build 0.3 — LLVM 21.1.8 / NDK r30"
+          body_path: .github/RELEASE_NOTES_v0.3.md
+          draft: false
+          prerelease: false
+          files: artifacts/*
+          fail_on_unmatched_files: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

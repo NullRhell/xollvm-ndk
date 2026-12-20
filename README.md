@@ -39,6 +39,23 @@ Consulte [`docs/CALLS.md`](docs/CALLS.md) para a arquitetura dos passes de chama
 - `vm`: virtualização de funções elegíveis.
 - Binary Watermarking: `-obf-watermark` insere mensagens/ASCII art no código compilado, com referência preservada para IDA/Ghidra; `binary_watermark.py` grava metadados pós-link na seção `.xollvm`.
 
+## Build 0.3 — estado atual da branch Archaic
+
+A **Build 0.3** compila o estado da branch `Archaic` no commit de lançamento, mantendo LLVM 21.1.8 e Android NDK r30 como referências. Ela reutiliza a matriz de toolchains da Build 0.2 e publica uma release separada (`v0.3.0`), sem sobrescrever a versão anterior.
+
+Além dos recursos anteriores, esta linha incorpora a evolução de chamadas indiretas e virtuais:
+
+- `icall(mode=dual)`: codificação dual-share com duas partes independentes e reconstrução no callsite.
+- `icall(mode=polymorphic)`: topologias de resolução diferentes por função (cadeia de branches ou árvore de faixas).
+- `icall(mode=percallsite)`: tabela, chave, inicialização e decodificação privadas por ponto de chamada.
+- `icall(mode=resolver)` e `icall(mode=table)`: modos anteriores preservados.
+- `vcall`: opções de opacidade de nomes de vtables, entradas decoy, variação de índices, merge e codificação de tabela.
+- Atualizações de documentação, gates e casos de regressão relacionados a chamadas indiretas.
+
+Os novos modos `polymorphic` e `percallsite`, assim como `dual`, exigem `scope=function`. Os testes automatizados do workflow verificam a compilação e os smoke tests gerais; isso não equivale a validação runtime de todas as combinações ou ABIs Android.
+
+[Executar/consultar Build 0.3](https://github.com/YanRhell/xollvm-ndk/actions/workflows/build-llvm21-v03.yml) · [Release v0.3.0](https://github.com/YanRhell/xollvm-ndk/releases/tag/v0.3.0)
+
 ## Build 0.2 — toolchains e release
 
 A **Build 0.2** usa LLVM 21.1.8 e Android NDK r30. O workflow principal compila:

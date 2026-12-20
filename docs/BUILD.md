@@ -2,7 +2,24 @@
 
 Este guia cobre a linha **LLVM 21.1.8** da branch `Archaic`, incluindo builds de host, integração com Android NDK r30 e execução no Termux.
 
-## 1. Matriz de toolchains — Build 0.2
+## 1. Matriz de toolchains — Build 0.3
+
+A Build 0.3 compila o commit de lançamento da branch `Archaic`, usando LLVM 21.1.8 e a configuração Windows/Android NDK r30 herdada da Build 0.2. A matriz de plataformas e os pacotes são mantidos; a diferença principal é a versão do código xOLLVM incluída.
+
+| Plataforma | Workflow | Artefato |
+|---|---|---|
+| Windows x64 | [Build 0.3](../.github/workflows/build-llvm21-v03.yml) | Clang + opt + llvm-objcopy com xOLLVM integrado |
+| Linux x86_64 | [Build 0.3](../.github/workflows/build-llvm21-v03.yml) | Clang + opt + llvm-objcopy com xOLLVM integrado |
+| Linux ARM64 | [Build 0.3](../.github/workflows/build-llvm21-v03.yml) | Clang + opt + llvm-objcopy com xOLLVM integrado |
+| macOS ARM64 | [Build 0.3](../.github/workflows/build-llvm21-v03.yml) | Clang + opt + llvm-objcopy com xOLLVM integrado |
+| Windows / Android NDK r30 | [Build 0.3 — Windows NDK](../.github/workflows/build-llvm21-win-ndk.yml) | Toolchain Windows com triple padrão GNU |
+| Plugins carregáveis | [Build 0.3](../.github/workflows/build-llvm21-v03.yml) | Linux x86_64 e macOS ARM64 |
+
+### Release v0.3.0
+
+A release é publicada quando o commit enviado à branch `Archaic` contém `[release-0.3]` e todos os jobs de toolchain terminam com sucesso. Ela reúne os pacotes, plugins e `SHA256SUMS.txt`. A Build 0.2 e a release `v0.2.0` permanecem preservadas.
+
+## Matriz anterior — Build 0.2
 
 | Plataforma | Workflow | Artefato |
 |---|---|---|
