@@ -1,4 +1,4 @@
-name: "Build 0.3 — LLVM 21.1.8"
+name: "Build • v0.3 • LLVM 21 / NDK r30"
 
 # Release the current Archaic branch state as v0.3.0.
 # A push whose commit message contains [release-0.3] publishes after all
