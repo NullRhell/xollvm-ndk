@@ -241,33 +241,31 @@ opt -passes=obf-metrics -S test.ll -o /dev/null > metrics.jsonl
 
 ## Ocultação de chamadas (Call Hiding)
 
-O Archaic oferece backends independentes para `icall`:
+`icall` converte chamadas diretas elegíveis em chamadas indiretas. Cada callsite
+tem uma célula escalar privada com endereço relativo e chave individual. Não há
+resolver runtime, tabela compartilhada, array de ponteiros, inicializador ou guard.
 
-- **`mode=resolver` (padrão):** resolver privado por função com despacho `switch` por ID e cache atômico opcional.
-- **`mode=table`:** tabela relativa XOR, por função ou por módulo.
-- **`mode=dual`:** divide cada offset relativo em duas shares XOR guardadas em globals separadas.
-- **`mode=polymorphic`:** resolver privado com topologia variável por função: cadeia de comparações/branches com IDs permutados ou árvore binária de faixas, em vez de `switch`.
-- **`mode=percallsite`:** cada call site recebe tabela de um slot, chave, inicializador e decodificação próprios.
-- **`vcall`:** pass separado para chamadas virtuais C++ e despacho de vtables.
+A conversão exige ponteiros integrais de 64 bits e destinos com linkage local
+ou visibilidade ELF não-default. Imports, símbolos default-visible/preemptíveis,
+varargs, intrinsics, chamadas já indiretas, `musttail`, `callbr`, inline assembly
+e helpers gerados permanecem inalterados. `external=include` não contorna as
+restrições de PIC/interposição. Os parâmetros legados `mode`, `cache` e
+`scope` não selecionam backends alternativos.
 
-Os modos `resolver`, `dual`, `polymorphic` e `percallsite` exigem `scope=function`. `scope=module` só é suportado por `mode=table`. O parâmetro `cache` só altera `mode=resolver`; os demais backends não usam esse cache. `percallsite` aumenta o número de tabelas e inicializadores e pode ter custo de runtime/memória elevado. `polymorphic` usa busca linear pelos destinos e pode ficar mais lento com muitos destinos.
+`callhiding` é um alias de `icall`; `vcall` continua sendo um pass separado
+para chamadas virtuais C++ e despacho de vtables.
 
-A opção `callhiding` é um alias de `icall`; não cria um segundo passe nem executa a transformação duas vezes. Os parâmetros e limites são os mesmos.
-
-Exemplo de configuração individual:
+Exemplo:
 
 ```cpp
 #define OBF(spec) __attribute__((annotate("obf: " spec)))
 
-OBF("callhiding(prob=100,maxSites=16,scope=function)")
+OBF("callhiding(prob=100,maxSites=16)")
 int calcular(int x) {
     return etapa_a(x) + etapa_b(x);
 }
 ```
 
-O passe ignora, entre outros casos, intrinsics, chamadas variádicas, `musttail`, assembly inline e funções auxiliares geradas pelo ofuscador. Chamadas elegíveis preservam a convenção de chamada; `invoke` mantém os destinos normal e de exceção. A cobertura deve ser confirmada nos testes de cada alvo.
-
-Para combinar estratégias sem duplicar o trabalho, use `callhiding` ou `icall` para a tabela indireta e `vcall` somente quando desejar a estratégia de virtualização de chamadas.
 
 ## Global command-line options
 
@@ -781,129 +779,56 @@ processed by other function passes.
 
 ### indbr
 
-Replaces direct branches (`br`) in the function with `indirectbr`, whose address
-is loaded from a per-function (or module) table of `blockaddress` values.
+Converts eligible conditional and unconditional branches into `indirectbr`.
+Each destination is encoded independently with XOR in a function-local stack
+cell; the pass uses volatile stores and loads and does not create a global
+pointer table, initializer, or guard.
 
-The table is a private zero-filled global. A `noinline` + `optnone` initializer,
-called on entry to the function, computes
-
-```text
-enc = (ptrtoint(blockaddress) - ptrtoint(table)) xor key
-```
-
-and volatile-stores it. Use sites volatile-load, undo the xor, add the table
-base, and `indirectbr`. Nothing in the binary is a static pointer relocation,
-so the pass is safe for `-fPIC` and for Android `arm64` ELF shared libraries
-built with `ld.lld` (no text relocations, no absolute address in `.text` or
-`.rodata`).
-
-Conditional branches keep their condition as a `select` between the two
-decrypted targets. Critical edges into blocks that have PHI nodes are split
-first, because the backend cannot always split an `indirectbr` edge later.
-Branches into EH pads, and branches that live in an EH pad / funclet, are left
-alone. `switch` is not rewritten.
-
-`indbr` runs after `bcf`, `split`, and `flattening` (flattening refuses a
-function that already contains `indirectbr`) and before `adec`. It **conflicts
-with `vm`**: virtualisation deletes the CFG, and it rejects `indirectbr`. The
-pipeline reports that pair as a fatal error. The PIC construction is described
-in [INDIRECT.md](INDIRECT.md).
-
-| Key | Default | Range | Meaning |
-|---|---:|---:|---|
-| `prob` | 100 | 0–100 | Probability (%) of converting an eligible branch. |
-| `maxSites` / `max` / `sites` | 0 | 0–100000 | Cap on converted branches (0 = no cap). |
-| `level` | 0 | 0–3 | Preset used only for keys you did not set. 1 = prob 40, maxSites 16. 2 = prob 70, maxSites 64. 3 = prob 100, no cap. |
-| `scope` | `function` | `function` / `module` | One table per function, or one module table (4096 slots, then a per-function fallback). |
-
-```c
-__attribute__((annotate("obf: indbr(prob=100)")))
-uint32_t decode(uint32_t x, uint32_t y);
-```
-
----
+It skips EH/funclet edges and unsupported CFG edges, and splits critical edges
+when possible. Partial edge splitting invalidates CFG analyses even if the
+site itself cannot be converted. The implementation requires integral
+64-bit pointers; other targets remain unchanged. `scope=module` is rejected.
 
 ### icall
 
-Converts eligible direct calls and `invoke` instructions into indirect calls.
-The default `mode=resolver` creates a **private runtime resolver per caller
-function**, with a local ID map and (by default) a private atomic cache per
-unique callee. The resolver dispatches by ID on a cache miss; cache hits still
-pay for one resolver call and an atomic acquire load.
+Converts eligible direct `call` and `invoke` instructions into indirect calls.
+Each callsite owns one private scalar relative-address cell:
 
-`mode=table` selects the legacy relative-pointer table and supports
-`scope=function` or `scope=module`. `mode=dual` splits each relative address
-into two XOR shares stored in separate private tables; both shares are loaded
-volatile and reconstructed at the call site. Dual-share currently requires
-`scope=function`. Resolver and dual-share modes require `scope=function`.
-External declarations such as libc and Android APIs are
-left as direct imports by default. `external=include` routes them through the selected indirection mode; it does **not** hide their names or remove ELF dependencies.
-This pass does not use `dlopen`/`dlsym` to mask imports.
-
-Skipped: intrinsics, inline asm, `musttail`, varargs, `llvm.*` helpers, and
-obfuscator-generated helpers (except explicitly tagged `fw` thunks).
-`invoke` keeps its normal and unwind edges, calling convention, and operand
-bundles. The generated resolver and cache are private to the annotated caller.
-
-Runs after `flattening` and after `vm`, before `vcall`. `fw` runs before
-`icall`; an `icall` selection may indirect the outer call to a generated
-forwarding wrapper, while wrapper bodies are not recursively transformed.
-
-| Key | Default | Range | Meaning |
-|---|---:|---:|---|
-| `prob` | 100 | 0–100 | Probability (%) of converting an eligible call. |
-| `maxSites` / `max` / `sites` | 0 | 0–100000 | Cap on converted calls (0 = no cap). |
-| `level` | 0 | 0–3 | Presets for probability and maxSites. |
-| `mode` | `resolver` | `resolver` / `table` / `dual` | Runtime resolver, legacy relative-pointer table, or per-function dual-XOR-share table. `dual-share` is also accepted. |
-| `cache` | 1 | 0 / 1, false / true, off / on | Atomic per-callee cache; used only by resolver mode. |
-| `scope` | `function` | `function` / `module` | Resolver and dual-share require function; table mode supports both. |
-| `external` | `skip` | `skip` / `include` | Whether external declarations are routed through the resolver; imports remain visible. |
-
-```c
-__attribute__((annotate("obf: icall(prob=100,mode=resolver,cache=1,external=skip)")))
-uint32_t dispatch(uint32_t x);
+```text
+encoded = (target_address - cell_address) + key
+target  = cell_address + (volatile_load(cell) - key)
 ```
 
-For the legacy shared module table:
+The cell is unique per callsite. There is no shared pointer table, runtime
+resolver, global constructor, or guard. The target must have local linkage or
+non-default ELF visibility so the relative relocation is safe in a shared
+object. Imported, default-visible/preemptible, vararg, intrinsic, generated,
+already-indirect, inline-assembly, `musttail`, and `callbr` calls are skipped.
+The pass requires integral 64-bit pointers. Legacy `mode`, `cache`, and
+`scope` parameters do not choose alternate implementations.
 
-```c
-__attribute__((annotate("obf: icall(mode=table,scope=module,prob=100)")))
-uint32_t dispatch(uint32_t x);
-```
-
----
+`invoke` keeps its normal and unwind edges. The pass changes the called
+operand only; it does not hide external imports or remove their ELF symbols.
+The key arithmetic is obfuscation, not cryptography.
 
 ### indgv
 
-Replaces uses of global variables inside the function with a pointer loaded
-from an encrypted address table. The global's own initializer is not rewritten,
-so objects that must stay a link-time constant (another global's initializer,
-`llvm.used`) keep their direct reference.
+Rewrites eligible global-variable references in a function through a private,
+function-local resolver. The resolver uses a `switch` over a constant global
+ID and returns the selected global address. It is independent of `icall` and
+`indbr`; no pointer table or shared decoder is emitted.
 
-Skipped: thread-local globals, `llvm.*` and `llvm.metadata` section objects,
-non-zero address spaces, token/metadata types, `strenc` buffers (name prefix or
-`obf.owned.se`), and this pass's own tables. A PHI use is materialized in the
-predecessor. Uses on an EH pad, a landing pad, or an inline-asm call stay
-direct (the address is the same either way).
+TLS, non-zero address spaces, compiler metadata/special sections, appending
+globals, and unsupported uses are skipped. PHI and constant-expression uses
+are materialized only where insertion is legal; EH-sensitive and inline-asm
+uses remain direct. `scope=module` is rejected.
 
-Runs after the CFG passes and before `vm`, so virtualised code sees an indirect
-address instead of a raw pointer constant in the bytecode. No conflict with `vm`.
-
-| Key | Default | Range | Meaning |
-|---|---:|---:|---|
-| `prob` | 100 | 0–100 | Probability (%) of converting an eligible global (all of its safe uses). |
-| `maxSites` / `max` / `sites` | 0 | 0–100000 | Cap on converted globals (0 = no cap). |
-| `level` | 0 | 0–3 | Same presets as `indbr`. |
-| `scope` | `function` | `function` / `module` | Per-function table, or one module table. |
+### Combined use
 
 ```c
-__attribute__((annotate("obf: indgv(prob=100)")))
-uint32_t accum(uint32_t x);
+__attribute__((annotate("obf: indbr, icall, indgv, strenc")))
+uint32_t protected(uint32_t x, uint32_t y);
 ```
-
-Together:
-
-```c
 __attribute__((annotate("obf: indbr, icall, indgv, strenc")))
 uint32_t protected(uint32_t x, uint32_t y);
 ```
