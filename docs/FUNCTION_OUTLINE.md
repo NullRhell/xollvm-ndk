@@ -6,11 +6,11 @@
 
 The first implementation is deliberately restricted to blocks that:
 - are not the entry block, have no PHIs or address-taken label, and terminate in an ordinary `br` or `ret`;
-- contain only scalar integer/floating-point inputs and outputs;
+- contain scalar integer/floating-point inputs and outputs; pointer inputs are allowed only when they are static allocas in the caller's entry block, in the DataLayout alloca address space, and are not `swifterror` or `inalloca`;
 - contain no allocas, lifetime markers, EH constructs, `invoke`, `callbr`, `indirectbr`, `musttail`, inline assembly, operand bundles, varargs calls, or `returns_twice`;
 - do not depend on coroutine, varargs, stack-frame, or stack-protector intrinsics.
 
-Blocks using pointer inputs or outputs are intentionally skipped in this initial version. The generated helper receives `noinline` so the outlining boundary remains visible to later code generation. It is not a guarantee that a later LTO/linker optimization will preserve the boundary.
+Other pointer inputs, all pointer outputs, tokens, vectors and aggregate values remain excluded. Allowing only static entry allocas also makes the pass usable on the test harness's `-O0` IR without promoting the function's stack slots first. The generated helper receives `noinline` so the outlining boundary remains visible to later code generation. It is not a guarantee that a later LTO/linker optimization will preserve the boundary.
 
 ## Parameters
 
