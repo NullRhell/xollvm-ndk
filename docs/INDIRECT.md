@@ -1,12 +1,12 @@
 # Passes indiretos: `indbr`, `icall` e `indgv`
 
-O recurso **Indirect Call** é disponibilizado pelo passe `icall` e pelos aliases `callhiding`, `call-hiding` e `callhide`. Por padrão, ele usa um resolver runtime privado por função, com despacho por ID e cache atômico opcional. `mode=table` mantém a tabela legada de offsets relativos codificados; `mode=dual` divide esses offsets em duas shares XOR armazenadas em globals privadas separadas e reconstruídas em cada call site. A configuração é independente por função, por meio da anotação `obf:`.
+O recurso **Indirect Call** é disponibilizado pelo passe `icall` e pelos aliases `callhiding`, `call-hiding` e `callhide`. Por padrão, ele usa um resolver runtime privado por função, com despacho por ID e cache atômico opcional. `mode=table` mantém a tabela legada de offsets relativos codificados; `mode=dual` divide esses offsets em duas shares XOR armazenadas em globals privadas separadas. `mode=polymorphic` usa um resolver privado com cadeia de comparações e ordem de destinos permutada por função. `mode=percallsite` cria uma tabela de um único destino, chave e inicializador independentes para cada call site. A configuração é independente por função, por meio da anotação `obf:`.
 
 `indbr` e `indgv` continuam usando tabelas de endereços. Os três passes têm escopos próprios; não compartilham necessariamente a mesma implementação nem os mesmos parâmetros.
 
 ## Compatibilidade com PIC e Android
 
-A tabela usada por `mode=table` é uma variável global privada do tipo `[N x i64]`, inicializada com `zeroinitializer` e preenchida por uma função inicializadora. O modo padrão `mode=resolver` não usa essa tabela: cria um resolver privado por função com um `switch` sobre IDs compactos.
+A tabela usada por `mode=table` é uma variável global privada do tipo `[N x i64]`, inicializada com `zeroinitializer` e preenchida por uma função inicializadora. O modo padrão `mode=resolver` não usa essa tabela: cria um resolver privado por função com um `switch` sobre IDs compactos. `mode=polymorphic` também usa um resolver, mas sem `switch`: cada ID é comparado numa cadeia de branches condicionais cuja ordem é embaralhada por função.
 
 A tabela legada usa:
 
@@ -24,6 +24,14 @@ target = table + offset
 ```
 
 Cada share fica em um global separado com `zeroinitializer`; o inicializador preenche ambas em runtime. O call site faz dois loads voláteis antes da reconstrução. O modo dual-share é limitado a `scope=function` nesta versão e aumenta memória/leitura por chamada em comparação com a tabela simples. Ele não é criptografia forte e não elimina o símbolo do grafo de dependências.
+
+## Resolver polimórfico
+
+`mode=polymorphic` cria um resolver privado por função, mas usa uma cadeia de comparações `icmp` + `br` em vez do `switch` de `mode=resolver`. A ordem dos IDs testados é permutada com a RNG da função; os IDs passados pelos call sites continuam associados aos destinos corretos. Isso muda a estrutura do despacho, não a visibilidade dos símbolos dos destinos. O parâmetro `cache` não se aplica a este modo. O custo de busca é linear no número de destinos, portanto pode ser mais caro que o resolver com `switch` em funções com muitos destinos.
+
+## Decodificação por call site
+
+`mode=percallsite` cria, para cada chamada selecionada, uma tabela privada de um slot, uma chave aleatória própria e uma função inicializadora/guard próprios. Call sites que chamam a mesma função não compartilham o slot nem a chave. A decodificação acontece no próprio call site, com load volátil, XOR e reconstrução do endereço relativo. Isso aumenta o número de globals, inicializadores e chamadas de inicialização; é uma opção de diversidade estrutural, não uma opção de baixo overhead. `cache` e `scope=module` não se aplicam; o modo exige `scope=function`.
 
 A tabela possui um estado de inicialização:
 
@@ -49,7 +57,7 @@ Em cache hit, o resolver retorna o ponteiro armazenado. Em cache miss, o `switch
 
 O resolver não mascara símbolos importados: as referências aos destinos continuam presentes no código gerado. Por compatibilidade com Android e para manter o grafo de dependências auditável, chamadas a declarações externas são ignoradas por padrão (`external=skip`). `external=include` apenas as encaminha pelo modo de indireção selecionado; não remove o símbolo importado nem substitui a resolução do linker por `dlopen`/`dlsym`.
 
-`mode=resolver` e `mode=dual` exigem `scope=function`. Para uma tabela compartilhada por módulo, selecione explicitamente `mode=table,scope=module`.
+`mode=resolver`, `mode=dual`, `mode=polymorphic` e `mode=percallsite` exigem `scope=function`. Para uma tabela compartilhada por módulo, selecione explicitamente `mode=table,scope=module`.
 
 ## O que cada pass transforma
 
@@ -74,9 +82,9 @@ O `indgv` mantém acessos atômicos e voláteis nas instruções originais: o pa
 - `prob`: probabilidade de selecionar cada candidato.
 - `maxSites`: limite de candidatos transformados.
 - `level`: nível de intensidade aceito pelo pass.
-- `scope=function|module`: o modo `table` aceita tabela por função ou compartilhada; `resolver` e `dual` exigem função.
-- `mode=resolver|table|dual`: resolver runtime (padrão), tabela relativa legada ou tabela dual-share por função.
-- `cache=0|1`: habilita/desabilita o cache atômico do resolver (padrão `1`).
+- `scope=function|module`: o modo `table` aceita tabela por função ou compartilhada; `resolver`, `dual`, `polymorphic` e `percallsite` exigem função.
+- `mode=resolver|table|dual|polymorphic|percallsite`: switch com resolver (padrão), tabela relativa legada, tabela dual-share, resolver de cadeia de branches permutada ou tabela/chave/decodificação independente por call site.
+- `cache=0|1`: habilita/desabilita o cache atômico de `mode=resolver` (padrão `1`); ignorado pelos outros modos.
 - `external=skip|include`: chamadas a declarações externas permanecem diretas por padrão.
 
 Exemplo:
