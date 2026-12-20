@@ -35,24 +35,30 @@ Exemplo: `indbr(prob=70,maxSites=16,loops=skip)`.
 ## icall — chamadas indiretas
 
 Converte `CallInst` e `InvokeInst` diretas elegíveis em chamadas indiretas.
-Cada callsite possui um global escalar privado `i64` exclusivo.
+Agora aplica duas camadas independentes por callsite: **API Call Indirection**
+e **icall target encoding**. Cada callsite possui dois globais escalares
+privados `i64`, sem arrays ou pools compartilhados.
 
-Initializer:
+Camada externa — API Call Indirection:
 
-`encoded = (ptrtoint(target) - ptrtoint(cell)) + key`
+`outer_encoded = (ptrtoint(inner) - ptrtoint(outer)) + key_outer`
 
-No callsite:
+No callsite, uma leitura `volatile` da célula externa recupera o endereço
+da célula interna.
 
-`target = cell_address + (volatile_load(cell) - key)`
+Camada interna — icall:
 
-A célula é privada, alinhada em 8 bytes, `dso_local`, com metadata
-`obf.icall.cell`. O `indgv` ignora explicitamente essa metadata para não
-assumir a propriedade de células criadas pelo `icall`.
+`inner_encoded = (ptrtoint(target) - ptrtoint(inner)) + key_inner`
+
+Uma segunda leitura `volatile` recupera o endereço do destino real da chamada.
+As duas chaves e as duas células são exclusivas do callsite. Ambas as células
+recebem metadata `obf.icall.cell`, que o `indgv` respeita.
 
 Elegibilidade e preservação:
 - Requer integral pointers de 64 bits, address space 0 e target ELF; funções `naked` são ignoradas.
 - Só transforma destinos com linkage local ou visibilidade ELF não-default.
-  Símbolos default-visible/preemptíveis e imports continuam diretos.
+  Símbolos default-visible/preemptíveis e imports continuam diretos. Portanto,
+  esta camada dupla não esconde por si só imports como `dlclose` no dynsym/PLT.
 - Ignora varargs, intrinsics, helpers gerados, chamadas já indiretas,
   `musttail`, `callbr` e inline assembly.
 - Modifica somente o called operand do `CallBase`; o objeto original mantém
@@ -62,13 +68,14 @@ Elegibilidade e preservação:
 - `external=include` não contorna as regras de PIC/interposição.
 - Por padrão, ignora callsites dentro de loops. `loops=include` permite
   incluí-los.
-- `maxSites=N` limita o número de células por função; `0` não impõe limite.
+- `maxSites=N` limita callsites por função; cada site agora cria duas células.
 - Os parâmetros legados `mode`, `cache` e `scope` não selecionam backends.
 
-A expressão autorreferencial é uma hipótese de emissão ELF/PIC que deve ser
-validada com o `lld` exato do NDK r30. A validação isolada de IR não comprova
+A dupla indirection aumenta loads, relocations e pressão de registradores.
+A expressão autorreferencial e a referência entre células precisam ser
+validadas com o `lld` exato do NDK r30: IR verifier não comprova
 `R_AARCH64_PREL64`, ausência de `TEXTREL`, `-z defs`, LTO ou runtime Android.
-A chave também é recuperável por análise estática; não é criptografia.
+As chaves são recuperáveis por análise estática; não são criptografia.
 
 ## indgv — referências indiretas a globais
 
@@ -143,7 +150,7 @@ NDK_LLVM="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
 
 Repetir com `-O2`, LTO e ThinLTO, e verificar ausência de `TEXTREL`,
 relocações dinâmicas inesperadas e símbolos indefinidos. Para `icall`,
-inspecionar especialmente a relocação relativa da célula (esperada como
+inspecionar as relocações relativas das duas células (esperadas como
 `R_AARCH64_PREL64` ou equivalente suportado pelo lld da versão usada).
 
 ### Casos de regressão obrigatórios
