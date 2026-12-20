@@ -101,18 +101,22 @@ static bool parseLoopPolicy(const PassConfig &PC, bool &AllowLoops) {
   return false;
 }
 
-/// Build one independent scalar relative-address cell for a single callsite.
+/// Build two independent scalar relative-address cells for one callsite.
 ///
-/// encoded = (target - &cell) + key
-/// target  = &cell + (volatile_load(cell) - key)
+/// Layer 1 (API Call Indirection):
+///   outer = (inner - &outer) + keyOuter
+///   inner = &outer + (volatile_load(outer) - keyOuter)
 ///
-/// The initializer is intentionally a constant expression so ELF/AArch64
-/// linkers can resolve it with a relative relocation. This must be verified
-/// with the actual NDK r30 lld toolchain for every supported visibility/LTO
-/// configuration. No pointer array, shared pool, runtime resolver, global
+/// Layer 2 (icall target encoding):
+///   encoded = (target - &inner) + keyInner
+///   target  = &inner + (volatile_load(inner) - keyInner)
+///
+/// Both initializers remain constant expressions for ELF relocation. Each
+/// callsite owns both cells; no pointer array, shared pool, resolver,
 /// constructor, or guard is emitted.
 static bool lowerCallSite(CallBase &CB, Function &Callee,
-                          uint64_t Key, uint64_t SiteId) {
+                          uint64_t KeyInner, uint64_t KeyOuter,
+                          uint64_t SiteId) {
   Module &M = *CB.getModule();
   LLVMContext &C = M.getContext();
   const DataLayout &DL = M.getDataLayout();
@@ -126,43 +130,71 @@ static bool lowerCallSite(CallBase &CB, Function &Callee,
     return false;
 
   IntegerType *IntTy = Type::getInt64Ty(C);
-  const uint64_t EffectiveKey =
-      Key ? Key : 0xd6e8feb86659fd93ull;
+  if (!KeyInner)
+    KeyInner = 0xd6e8feb86659fd93ull;
+  if (!KeyOuter)
+    KeyOuter = 0xa0761d6478bd642full;
 
-  std::string SlotName = ".x." + utohexstr(SiteId);
+  const std::string Stem = utohexstr(SiteId);
+  auto MakeCell = [&](StringRef Name) {
+    auto *G = new GlobalVariable(
+        M, IntTy, /*isConstant=*/true, GlobalValue::PrivateLinkage,
+        ConstantInt::get(IntTy, 0), Name);
+    G->setAlignment(Align(8));
+    G->setUnnamedAddr(GlobalValue::UnnamedAddr::None);
+    G->setDSOLocal(true);
+    G->setMetadata("obf.icall.cell", MDNode::get(C, {}));
+    return G;
+  };
+
+  // Inner cell encodes the actual function target.
+  auto *Inner = MakeCell(".x." + Stem);
+  Constant *InnerInt = ConstantExpr::getPtrToInt(Inner, IntTy);
   Constant *TargetInt = ConstantExpr::getPtrToInt(&Callee, IntTy);
+  Constant *InnerRelative = ConstantExpr::getSub(TargetInt, InnerInt);
+  Inner->setInitializer(ConstantExpr::getAdd(
+      InnerRelative, ConstantInt::get(IntTy, KeyInner)));
 
-  // One private scalar cell per callsite; never an array or shared table.
-  auto *Slot = new GlobalVariable(
-      M, IntTy, /*isConstant=*/true, GlobalValue::PrivateLinkage,
-      ConstantInt::get(IntTy, 0), SlotName);
-  Slot->setAlignment(Align(8));
-  Slot->setUnnamedAddr(GlobalValue::UnnamedAddr::None);
-  Slot->setDSOLocal(true);
-  Slot->setMetadata("obf.icall.cell", MDNode::get(C, {}));
-
-  Constant *SlotInt = ConstantExpr::getPtrToInt(Slot, IntTy);
-  Constant *Relative = ConstantExpr::getSub(TargetInt, SlotInt);
-  Constant *Encoded = ConstantExpr::getAdd(
-      Relative, ConstantInt::get(IntTy, EffectiveKey));
-  Slot->setInitializer(Encoded);
+  // Outer cell independently encodes the address of the inner cell.
+  auto *Outer = MakeCell(".y." + Stem);
+  Constant *OuterInt = ConstantExpr::getPtrToInt(Outer, IntTy);
+  Constant *OuterTargetInt = ConstantExpr::getPtrToInt(Inner, IntTy);
+  Constant *OuterRelative =
+      ConstantExpr::getSub(OuterTargetInt, OuterInt);
+  Outer->setInitializer(ConstantExpr::getAdd(
+      OuterRelative, ConstantInt::get(IntTy, KeyOuter)));
 
   IRBuilder<> B(&CB);
-  LoadInst *EncodedValue = B.CreateLoad(IntTy, Slot, "icall.enc");
-  EncodedValue->setVolatile(true);
-  EncodedValue->setAlignment(Align(8));
 
-  Value *RelativeTarget = B.CreateSub(
-      EncodedValue, ConstantInt::get(IntTy, EffectiveKey), "icall.rel");
-  Value *Base = B.CreatePtrToInt(Slot, IntTy, "icall.base");
-  Value *Address = B.CreateAdd(Base, RelativeTarget, "icall.addr");
+  // First indirection: decode the private inner-cell address.
+  LoadInst *OuterEncoded = B.CreateLoad(IntTy, Outer, "icall.api.enc");
+  OuterEncoded->setVolatile(true);
+  OuterEncoded->setAlignment(Align(8));
+  Value *OuterRelativeValue = B.CreateSub(
+      OuterEncoded, ConstantInt::get(IntTy, KeyOuter), "icall.api.rel");
+  Value *OuterBase = B.CreatePtrToInt(Outer, IntTy, "icall.api.base");
+  Value *InnerAddress = B.CreateAdd(
+      OuterBase, OuterRelativeValue, "icall.api.addr");
+  Value *InnerPointer = B.CreateIntToPtr(
+      InnerAddress, PointerType::getUnqual(IntTy), "icall.api.cell");
+
+  // Second indirection: decode the actual call target.
+  LoadInst *InnerEncoded = B.CreateLoad(IntTy, InnerPointer, "icall.enc");
+  InnerEncoded->setVolatile(true);
+  InnerEncoded->setAlignment(Align(8));
+  Value *InnerRelativeValue = B.CreateSub(
+      InnerEncoded, ConstantInt::get(IntTy, KeyInner), "icall.rel");
+  Value *InnerBase = B.CreatePtrToInt(
+      InnerPointer, IntTy, "icall.base");
+  Value *TargetAddress = B.CreateAdd(
+      InnerBase, InnerRelativeValue, "icall.addr");
 
   auto *CallPointerTy = cast<PointerType>(CB.getCalledOperand()->getType());
-  Value *Decoded = B.CreateIntToPtr(Address, CallPointerTy, "icall.target");
+  Value *Decoded = B.CreateIntToPtr(
+      TargetAddress, CallPointerTy, "icall.target");
 
-  // Mutating only the called operand preserves the original CallBase object:
-  // calling convention, attributes (including sret/byval/signext/zeroext),
-  // operand bundles, metadata, debug location, and Invoke normal/unwind edges.
+  // Preserve the original CallBase, ABI attributes, bundles, metadata,
+  // calling convention, and Invoke normal/unwind edges.
   CB.setCalledOperand(Decoded);
   return true;
 }
@@ -262,13 +294,16 @@ PreservedAnalyses IndirectCallPass::run(Function &F,
     if (!Callee)
       continue;
 
-    uint64_t Key = KeyRng.u64();
-    if (!Key)
-      Key = 0xd6e8feb86659fd93ull;
-    uint64_t Id =
-        Key ^ KeyRng.u64() ^ (++SiteId * 0x9e3779b97f4a7c15ull);
+    uint64_t KeyInner = KeyRng.u64();
+    uint64_t KeyOuter = KeyRng.u64();
+    if (!KeyInner)
+      KeyInner = 0xd6e8feb86659fd93ull;
+    if (!KeyOuter)
+      KeyOuter = 0xa0761d6478bd642full;
+    uint64_t Id = KeyInner ^ KeyOuter ^
+                  (++SiteId * 0x9e3779b97f4a7c15ull);
 
-    if (!lowerCallSite(*CB, *Callee, Key, Id))
+    if (!lowerCallSite(*CB, *Callee, KeyInner, KeyOuter, Id))
       continue;
 
     ++Converted;
@@ -276,11 +311,11 @@ PreservedAnalyses IndirectCallPass::run(Function &F,
   }
 
   if (ObfVerbose)
-    errs() << "[icall] " << F.getName() << ": individually encoded "
+    errs() << "[icall] " << F.getName() << ": double-layer encoded "
            << Converted << " call site(s); loops="
            << (AllowLoops ? "include" : "skip")
            << ", maxSites=" << Cfg.maxSites
-           << ", no shared pointer table, initializer, or guard\n";
+           << ", API-call indirection + icall target layer; no shared table, constructor, or guard\n";
 
   return Converted ? PreservedAnalyses::none() : PreservedAnalyses::all();
 }
