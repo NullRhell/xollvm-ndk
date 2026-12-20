@@ -180,6 +180,67 @@ static Function *buildRuntimeResolver(Function &Owner,
   return Resolver;
 }
 
+/// Polymorphic resolver: each caller gets a private chain of equality
+/// branches. The case order is permuted per function, unlike resolver's
+/// switch-based compact ID dispatch.
+static Function *buildPolymorphicResolver(Function &Owner,
+                                          ArrayRef<Function *> Callees,
+                                          ArrayRef<unsigned> Order,
+                                          StringRef Name) {
+  if (Callees.empty() || Order.size() != Callees.size())
+    return nullptr;
+  Module &M = *Owner.getParent();
+  LLVMContext &C = M.getContext();
+  Type *I32 = Type::getInt32Ty(C);
+  Type *PtrTy = PointerType::getUnqual(C);
+  FunctionType *FT = FunctionType::get(PtrTy, {I32}, false);
+  std::string UniqueName = Name.str();
+  while (M.getFunction(UniqueName))
+    UniqueName += ".x";
+  Function *Resolver =
+      Function::Create(FT, GlobalValue::PrivateLinkage, UniqueName, M);
+  Resolver->addFnAttr(Attribute::NoInline);
+  Resolver->addFnAttr(Attribute::OptimizeNone);
+  Resolver->addFnAttr(Attribute::NoUnwind);
+  llvm::obf::markObfGenerated(*Resolver);
+
+  BasicBlock *Entry = BasicBlock::Create(C, "entry", Resolver);
+  BasicBlock *Invalid = BasicBlock::Create(C, "invalid", Resolver);
+  Argument *Id = Resolver->getArg(0);
+  Id->setName("callee.id");
+  IRBuilder<> EB(Entry);
+  EB.CreateBr(BasicBlock::Create(C, "poly.test.0", Resolver));
+
+  for (unsigned Pos = 0; Pos < Order.size(); ++Pos) {
+    BasicBlock *Test = nullptr;
+    for (BasicBlock &BB : *Resolver)
+      if (BB.getName() == "poly.test." + std::to_string(Pos)) {
+        Test = &BB;
+        break;
+      }
+    if (!Test)
+      return nullptr;
+    BasicBlock *Next = Pos + 1 < Order.size()
+                           ? BasicBlock::Create(C, "poly.test." +
+                                                       std::to_string(Pos + 1),
+                                                Resolver)
+                           : Invalid;
+    BasicBlock *Hit = BasicBlock::Create(C, "poly.hit." +
+                                                 std::to_string(Pos),
+                                         Resolver);
+    IRBuilder<> TB(Test);
+    Value *Match = TB.CreateICmpEQ(
+        Id, ConstantInt::get(cast<IntegerType>(I32), Order[Pos]),
+        "poly.id.match");
+    TB.CreateCondBr(Match, Hit, Next);
+    IRBuilder<> HB(Hit);
+    HB.CreateRet(Callees[Order[Pos]]);
+  }
+  IRBuilder<> IB(Invalid);
+  IB.CreateRet(ConstantPointerNull::get(cast<PointerType>(PtrTy)));
+  return Resolver;
+}
+
 static bool parseExternalPolicy(const PassConfig &PC, bool &IncludeExternal) {
   // Keep imports visible and preserve Android linker behavior by default.
   IncludeExternal = false;
@@ -249,12 +310,14 @@ PreservedAnalyses IndirectCallPass::run(Function &F,
     Ch = static_cast<char>(std::tolower(static_cast<unsigned char>(Ch)));
   if (Mode == "dual-share" || Mode == "dualshare")
     Mode = "dual";
-  if (Mode != "resolver" && Mode != "table" && Mode != "dual") {
+  if (Mode != "resolver" && Mode != "table" && Mode != "dual" &&
+      Mode != "polymorphic" && Mode != "percallsite") {
     errs() << "[icall] " << F.getName() << ": invalid mode '" << Mode
-           << "' (expected resolver, table, or dual)\n";
+           << "' (expected resolver, table, dual, polymorphic, or percallsite)\\n";
     return PreservedAnalyses::all();
   }
-  if ((Mode == "resolver" || Mode == "dual") && Cfg.moduleScope) {
+  if ((Mode == "resolver" || Mode == "dual" || Mode == "polymorphic" ||
+       Mode == "percallsite") && Cfg.moduleScope) {
     errs() << "[icall] " << F.getName()
            << ": mode=" << Mode
            << " requires scope=function; use mode=table for module scope\n";
@@ -307,7 +370,7 @@ PreservedAnalyses IndirectCallPass::run(Function &F,
   unsigned Converted = 0;
   unsigned CalleeCount = 0;
 
-  if (Mode == "resolver") {
+  if (Mode == "resolver" || Mode == "polymorphic") {
     SmallVector<Function *, 32> Callees;
     DenseMap<Function *, unsigned> IdOf;
 
@@ -322,8 +385,21 @@ PreservedAnalyses IndirectCallPass::run(Function &F,
 
     CalleeCount = static_cast<unsigned>(Callees.size());
     std::string ResolverName = "__obf_icall_resolver_" + symSuffix(F);
-    Function *Resolver =
-        buildRuntimeResolver(F, Callees, ResolverName, UseCache);
+    Function *Resolver = nullptr;
+    if (Mode == "resolver") {
+      Resolver = buildRuntimeResolver(F, Callees, ResolverName, UseCache);
+    } else {
+      SmallVector<unsigned, 32> Order;
+      for (unsigned I = 0; I < Callees.size(); ++I)
+        Order.push_back(I);
+      llvm::obf::Rng PolyRng = Ctx.R.fork("icall.polymorphic.order");
+      for (unsigned I = static_cast<unsigned>(Order.size()); I > 1; --I) {
+        unsigned J = PolyRng.range(I);
+        std::swap(Order[I - 1], Order[J]);
+      }
+      Resolver = buildPolymorphicResolver(
+          F, Callees, Order, "__obf_icall_poly_" + symSuffix(F));
+    }
     if (!Resolver)
       return PreservedAnalyses::all();
 
@@ -340,6 +416,31 @@ PreservedAnalyses IndirectCallPass::run(Function &F,
       ++Converted;
       ++ICallConverted;
     }
+  } else if (Mode == "percallsite") {
+    unsigned SiteIndex = 0;
+    for (CallBase *CB : Sites) {
+      Function *Callee = CB->getCalledFunction();
+      if (!Callee)
+        continue;
+      SmallVector<Constant *, 1> OneTarget;
+      OneTarget.push_back(Callee);
+      std::string SiteName = "icall.percallsite." + symSuffix(F) + "." +
+                             std::to_string(SiteIndex++);
+      uint64_t SiteKey = Ctx.R.fork("icall.percallsite." +
+                                    std::to_string(SiteIndex)).u64();
+      llvm::obf::EncryptedPtrTable SiteTable =
+          llvm::obf::EncryptedPtrTable::buildFunctionTable(
+              *F.getParent(), SiteName, SiteKey, OneTarget);
+      if (SiteTable.empty())
+        continue;
+      SiteTable.arm(F);
+      IRBuilder<> B(CB);
+      Value *Ptr = SiteTable.decrypt(B, 0, "icall.percallsite");
+      CB->setCalledOperand(Ptr);
+      ++Converted;
+      ++ICallConverted;
+    }
+    CalleeCount = Converted;
   } else {
     DenseMap<Function *, unsigned> SlotOf;
     SmallVector<Constant *, 32> Ptrs;
@@ -401,7 +502,7 @@ PreservedAnalyses IndirectCallPass::run(Function &F,
     errs() << "[icall] " << F.getName() << ": indirect " << Converted
            << " call(s), " << CalleeCount << " callee(s), mode=" << Mode
            << ", cache=" << (Mode == "resolver" && UseCache ? "on" : "off")
-           << ", external=" << (IncludeExternal ? "include" : "skip") << "\n";
+           << ", external=" << (IncludeExternal ? "include" : "skip") << "\\n";
 
   return Converted ? PreservedAnalyses::none() : PreservedAnalyses::all();
 }
