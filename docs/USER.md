@@ -780,48 +780,81 @@ processed by other function passes.
 ### indbr
 
 Converts eligible conditional and unconditional branches into `indirectbr`.
-Each destination is encoded independently with XOR in a function-local stack
-cell; the pass uses volatile stores and loads and does not create a global
-pointer table, initializer, or guard.
+Each destination gets an `alloca i64` cell. The mask is derived at runtime
+from the cell address and a per-edge salt; volatile store/load operations
+preserve the encoded value across ordinary optimization.
 
-It skips EH/funclet edges and unsupported CFG edges, and splits critical edges
-when possible. Partial edge splitting invalidates CFG analyses even if the
-site itself cannot be converted. The implementation requires integral
-64-bit pointers; other targets remain unchanged. `scope=module` is rejected.
+The pass rejects EH/funclet sources and destinations, explicit EH terminators,
+unreachable blocks/destinations and blocks absent from the DominatorTree.
+Critical edges are split before conversion. Any CFG mutation invalidates
+DominatorTree/LoopInfo analyses, including a partial split followed by a skip.
+
+| Key | Default | Meaning |
+|---|---:|---|
+| `prob` | 100 | Candidate probability. |
+| `maxSites` | 0 | Maximum selected branches per function; 0 = unlimited. |
+| `loops` | `skip` | `skip` excludes branches in LoopInfo loops; `include` permits them. |
+| `scope` | `function` | `module` is unsupported. |
+
+Example: `indbr(prob=70,maxSites=16,loops=skip)`.
 
 ### icall
 
 Converts eligible direct `call` and `invoke` instructions into indirect calls.
-Each callsite owns one private scalar relative-address cell:
+Each callsite owns a private scalar relative-address cell:
 
 ```text
 encoded = (target_address - cell_address) + key
 target  = cell_address + (volatile_load(cell) - key)
 ```
 
-The cell is unique per callsite. There is no shared pointer table, runtime
-resolver, global constructor, or guard. The target must have local linkage or
-non-default ELF visibility so the relative relocation is safe in a shared
-object. Imported, default-visible/preemptible, vararg, intrinsic, generated,
-already-indirect, inline-assembly, `musttail`, and `callbr` calls are skipped.
-The pass requires integral 64-bit pointers. Legacy `mode`, `cache`, and
-`scope` parameters do not choose alternate implementations.
+The pass changes only the called operand on the original `CallBase`, retaining
+calling convention, attributes (`sret`, `byval`, `signext`, `zeroext`),
+operand bundles, debug information and `invoke` normal/unwind edges.
 
-`invoke` keeps its normal and unwind edges. The pass changes the called
-operand only; it does not hide external imports or remove their ELF symbols.
-The key arithmetic is obfuscation, not cryptography.
+The target must have local linkage or non-default ELF visibility. Imports,
+default-visible/preemptible symbols, varargs, intrinsics, generated helpers,
+already-indirect calls, inline assembly, `musttail` and `callbr` are skipped.
+Only integral 64-bit address-space-0 function pointers are supported.
+The cell initializer relies on a relative ELF relocation and must be validated
+with the NDK r30 `lld`; this is not a claim of cryptographic protection.
+
+| Key | Default | Meaning |
+|---|---:|---|
+| `prob` | 100 | Candidate probability. |
+| `maxSites` | 0 | Maximum scalar cells per function; 0 = unlimited. |
+| `loops` | `skip` | `skip` excludes calls in LoopInfo loops; `include` permits them. |
+| `external` | `skip` | `include` does not override PIC/interposition restrictions. |
+| `mode`, `cache`, `scope` | legacy | Accepted by shared config parsing but do not select a backend. |
+
+Example: `icall(prob=70,maxSites=16,loops=skip)`.
 
 ### indgv
 
-Rewrites eligible global-variable references in a function through a private,
-function-local resolver. The resolver uses a `switch` over a constant global
-ID and returns the selected global address. It is independent of `icall` and
-`indbr`; no pointer table or shared decoder is emitted.
+Rewrites eligible global-variable references through a private resolver
+created per function. The resolver dispatches through a `switch` whose
+32-bit case IDs are randomized and dispersed per function. It is not a
+pointer table and does not share state with `indbr` or `icall`.
 
-TLS, non-zero address spaces, compiler metadata/special sections, appending
-globals, and unsupported uses are skipped. PHI and constant-expression uses
-are materialized only where insertion is legal; EH-sensitive and inline-asm
-uses remain direct. `scope=module` is rejected.
+Direct instruction operands, nested `ConstantExpr` trees and constant
+aggregates (arrays, structs and fixed vectors) are materialized when supported.
+PHI values are resolved in the corresponding predecessor before its
+terminator, so the value dominates the incoming edge.
+
+TLS, non-zero address spaces, appending globals, special compiler sections,
+`icall`-owned cells, EH/funclet uses, inline assembly, aliases, global
+initializers and unsupported constant-expression opcodes remain direct.
+The resolver is private, `noinline`, `optnone` and `nounwind`: `optnone`
+protects the dispatch body from being folded into direct references, at the
+cost of larger `.text` and fewer optimizations inside the resolver.
+
+| Key | Default | Meaning |
+|---|---:|---|
+| `prob` | 100 | Candidate global probability. |
+| `maxSites` | 0 | Maximum selected globals per function; 0 = unlimited. |
+| `scope` | `function` | `module` is unsupported. |
+
+Example: `indgv(prob=80,maxSites=24)`.
 
 ### Combined use
 
