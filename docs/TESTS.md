@@ -99,6 +99,62 @@ python llvm/utils/obfuscator/obf_runtime_tests.py \
 
 ---
 
+## Indirect passes: regression matrix
+
+The dedicated cases in `utils/cases/indirect.py` cover the no-table
+implementations. Legacy gates for pointer tables, runtime initializers and
+atomic guards were removed because they described a backend that no longer
+exists.
+
+- `rt_indbr_ir`: blockaddress + per-edge stack cells + volatile XOR decode.
+- `rt_indbr_loop_include`: explicit opt-in to branches inside loops.
+- `rt_indbr_module_scope_rejected`: confirms the unsupported scope does not
+  silently transform.
+- `rt_icall_scalar_cells`: private scalar cells, indirect calls, direct imports
+  and varargs left intact.
+- `rt_icall_loop_skip` / `rt_icall_loop_include`: default loop exclusion and
+  explicit opt-in.
+- `rt_icall_per_function_isolation`: each caller gets independent callsite
+  cells.
+- `rt_icall_cpp_abi_eh`: C++ `invoke`/unwind, aggregate return/argument and
+  narrow signed/unsigned ABI attributes.
+- `rt_indgv_ir`: private resolver and direct TLS preservation.
+- `rt_indgv_atomic_volatile`: atomic and volatile semantics survive pointer
+  rewriting.
+- `rt_indirect_combo`: all three passes in one function pipeline.
+
+Run the focused suite after building the toolchain:
+
+```bash
+python utils/obf_runtime_tests.py --build-dir <llvm-build> \
+  --filter rt_indbr --seeds 1 --quick --keep
+python utils/obf_runtime_tests.py --build-dir <llvm-build> \
+  --filter rt_icall --seeds 1 --quick --keep
+python utils/obf_runtime_tests.py --build-dir <llvm-build> \
+  --filter rt_indgv --seeds 1 --quick --keep
+python utils/obf_runtime_tests.py --build-dir <llvm-build> \
+  --filter rt_indirect_combo --seeds 1 --quick --keep
+```
+
+For the Android ELF relocation gate, compile the transformed AArch64 IR with
+the NDK r30 clang/lld, not the Windows host linker:
+
+```bash
+NDK_LLVM="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+"$NDK_LLVM/clang" --target=aarch64-linux-android24 -O0 -fPIC -c obf.ll -o obf.o
+"$NDK_LLVM/clang" --target=aarch64-linux-android24 -shared obf.o \
+  -Wl,-z,defs -Wl,-z,text -o libobf.so
+"$NDK_LLVM/llvm-readelf" -rW libobf.so
+"$NDK_LLVM/llvm-readelf" -dW libobf.so
+"$NDK_LLVM/llvm-objdump" -dr libobf.so
+```
+
+Repeat with `-O2`, full LTO and ThinLTO. Include local, hidden, protected and
+default-visible functions; COMDAT/linkonce_odr; C++ exceptions; `sret`,
+`byval`, `signext`, `zeroext`; PHIs; nested ConstantExpr/aggregate values;
+aliases; TLS; address spaces; EH/funclets; and hot loops. The focused IR gates
+are necessary but do not replace link-time and Android runtime validation.
+
 ## Cross-architecture testing
 
 The runner can compile each obfuscated function for additional architectures
