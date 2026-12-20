@@ -109,9 +109,10 @@ três inclui ou utiliza `EncryptedPtrTable`.
 - `indbr`: converte branches elegíveis em `indirectbr`, usando células locais
   com máscara derivada em runtime; EH, blocos inalcançáveis e loops são
   ignorados por padrão (`loops=include` é opt-in).
-- `icall`: converte chamadas diretas elegíveis em chamadas indiretas. Cada
-  callsite tem sua própria célula escalar de endereço relativo e chave; loops
-  são ignorados por padrão (`loops=include` é opt-in e `maxSites` limita o custo).
+- `icall`: converte chamadas diretas elegíveis em chamadas indiretas com duas
+  camadas por callsite: API Call Indirection e codificação relativa do destino.
+  Cada site possui duas células escalares privadas; loops são ignorados por
+  padrão (`loops=include` é opt-in e `maxSites` limita o custo).
 - `indgv`: substitui referências elegíveis a globais por chamadas a um resolver
   privado por função, com IDs de switch dispersos; constantes agregadas e
   ConstantExpr suportadas são materializadas, enquanto aliases/EH ficam diretos.
