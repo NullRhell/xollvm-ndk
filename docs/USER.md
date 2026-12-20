@@ -246,7 +246,7 @@ O Archaic oferece backends independentes para `icall`:
 - **`mode=resolver` (padrão):** resolver privado por função com despacho `switch` por ID e cache atômico opcional.
 - **`mode=table`:** tabela relativa XOR, por função ou por módulo.
 - **`mode=dual`:** divide cada offset relativo em duas shares XOR guardadas em globals separadas.
-- **`mode=polymorphic`:** resolver privado com cadeia de comparações/branches e ordem de destinos permutada por função, em vez de `switch`.
+- **`mode=polymorphic`:** resolver privado com topologia variável por função: cadeia de comparações/branches com IDs permutados ou árvore binária de faixas, em vez de `switch`.
 - **`mode=percallsite`:** cada call site recebe tabela de um slot, chave, inicializador e decodificação próprios.
 - **`vcall`:** pass separado para chamadas virtuais C++ e despacho de vtables.
 
