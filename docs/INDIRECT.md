@@ -1,6 +1,6 @@
 # Passes indiretos: `indbr`, `icall` e `indgv`
 
-O recurso **Indirect Call** é disponibilizado pelo passe `icall` e pelos aliases `callhiding`, `call-hiding` e `callhide`. Por padrão, ele usa um resolver runtime privado por função, com despacho por ID e cache atômico opcional. `mode=table` mantém a implementação legada de tabela de ponteiros codificados. A configuração é independente por função, por meio da anotação `obf:`.
+O recurso **Indirect Call** é disponibilizado pelo passe `icall` e pelos aliases `callhiding`, `call-hiding` e `callhide`. Por padrão, ele usa um resolver runtime privado por função, com despacho por ID e cache atômico opcional. `mode=table` mantém a tabela legada de offsets relativos codificados; `mode=dual` divide esses offsets em duas shares XOR armazenadas em globals privadas separadas e reconstruídas em cada call site. A configuração é independente por função, por meio da anotação `obf:`.
 
 `indbr` e `indgv` continuam usando tabelas de endereços. Os três passes têm escopos próprios; não compartilham necessariamente a mesma implementação nem os mesmos parâmetros.
 
@@ -8,13 +8,22 @@ O recurso **Indirect Call** é disponibilizado pelo passe `icall` e pelos aliase
 
 A tabela usada por `mode=table` é uma variável global privada do tipo `[N x i64]`, inicializada com `zeroinitializer` e preenchida por uma função inicializadora. O modo padrão `mode=resolver` não usa essa tabela: cria um resolver privado por função com um `switch` sobre IDs compactos.
 
-A codificação de cada entrada segue o formato:
+A tabela legada usa:
 
 ```text
 enc = (ptrtoint(target) - ptrtoint(table)) xor key
 ```
 
-No ponto de uso, o pass lê a entrada, aplica XOR, soma a base da tabela e converte o resultado de volta para ponteiro.
+O modo dual-share armazena o mesmo valor relativo em duas partes:
+
+```text
+shareA = mask(slot)
+shareB = (ptrtoint(target) - ptrtoint(table)) xor key xor shareA
+offset = shareA xor shareB xor key
+target = table + offset
+```
+
+Cada share fica em um global separado com `zeroinitializer`; o inicializador preenche ambas em runtime. O call site faz dois loads voláteis antes da reconstrução. O modo dual-share é limitado a `scope=function` nesta versão e aumenta memória/leitura por chamada em comparação com a tabela simples. Ele não é criptografia forte e não elimina o símbolo do grafo de dependências.
 
 A tabela possui um estado de inicialização:
 
@@ -40,7 +49,7 @@ Em cache hit, o resolver retorna o ponteiro armazenado. Em cache miss, o `switch
 
 O resolver não mascara símbolos importados: as referências aos destinos continuam presentes no código gerado. Por compatibilidade com Android e para manter o grafo de dependências auditável, chamadas a declarações externas são ignoradas por padrão (`external=skip`). `external=include` apenas as encaminha pelo modo de indireção selecionado; não remove o símbolo importado nem substitui a resolução do linker por `dlopen`/`dlsym`.
 
-`mode=resolver` exige `scope=function`. Para uma tabela compartilhada por módulo, selecione explicitamente `mode=table,scope=module`.
+`mode=resolver` e `mode=dual` exigem `scope=function`. Para uma tabela compartilhada por módulo, selecione explicitamente `mode=table,scope=module`.
 
 ## O que cada pass transforma
 
@@ -65,8 +74,8 @@ O `indgv` mantém acessos atômicos e voláteis nas instruções originais: o pa
 - `prob`: probabilidade de selecionar cada candidato.
 - `maxSites`: limite de candidatos transformados.
 - `level`: nível de intensidade aceito pelo pass.
-- `scope=function|module`: no modo `table`, escolhe tabela por função ou tabela compartilhada pelo módulo.
-- `mode=resolver|table`: resolver runtime por função (padrão) ou tabela criptografada legada.
+- `scope=function|module`: o modo `table` aceita tabela por função ou compartilhada; `resolver` e `dual` exigem função.
+- `mode=resolver|table|dual`: resolver runtime (padrão), tabela relativa legada ou tabela dual-share por função.
 - `cache=0|1`: habilita/desabilita o cache atômico do resolver (padrão `1`).
 - `external=skip|include`: chamadas a declarações externas permanecem diretas por padrão.
 
