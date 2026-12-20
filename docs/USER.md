@@ -702,6 +702,35 @@ __attribute__((annotate("obf: vcall(prob=35,indexStrength=2,decoyMin=2,decoyMax=
 
 ---
 
+### foutline
+
+Extracts selected non-entry basic blocks into private helper functions. This is different
+from `fpart`, which extracts natural loops. The first version only outlines simple
+branch/return blocks with no PHIs, allocas, pointers crossing the boundary, EH,
+`invoke`, `callbr`, `indirectbr`, `musttail`, inline assembly, operand bundles,
+varargs, stack-sensitive intrinsics, or `returns_twice`.
+
+| Key | Default | Range | Meaning |
+|---|---:|---:|---|
+| `prob` | 25 | 0–100 | Probability (%) for each eligible block. |
+| `maxSites` | 2 | 0–128 | Outlined blocks per function (0 = unlimited). |
+| `minInsts` | 4 | 3–4096 | Minimum instructions in a candidate block. |
+| `maxInsts` | 96 | `minInsts`–4096 | Maximum instructions in a candidate block. |
+
+Example:
+
+```c
+__attribute__((annotate("obf: foutline(prob=70,maxSites=2,minInsts=5,maxInsts=96)")))
+```
+
+Outlined helpers receive `noinline`, but LTO and the linker may still affect the final
+binary boundary. Every extraction introduces a real call, so avoid hot paths and measure
+runtime cost. See [Function Outline](FUNCTION_OUTLINE.md) for the eligibility rules.
+
+Runs after `fpart` and before BCF, flattening, indirect calls/branches, and VM.
+
+---
+
 ### fw
 
 Adds one or more private forwarding wrappers to selected direct call sites.
