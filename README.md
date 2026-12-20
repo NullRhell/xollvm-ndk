@@ -31,7 +31,7 @@ Consulte [`docs/CALLS.md`](docs/CALLS.md) para a arquitetura dos passes de chama
 - `structaccess`: reescreve GEPs diretos de campos de structs como offsets de bytes, sem alterar layout.
 - `aliasaccess`: roteia acessos diretos a allocas locais elegíveis por slots de ponteiro.
 - `bcf`, `flattening`, `split`: transformações de fluxo de controle.
-- `fpart`: extrai loops naturais elegíveis para funções auxiliares.
+- `fpart`: extrai loops naturais elegíveis para funções auxiliares. `foutline`: extrai blocos básicos simples para helpers, com elegibilidade restrita.
 - `strenc`: criptografia de strings literais elegíveis.
 - `fw`: cria cadeias privadas de wrappers por call site, com configuração independente por função.
 - `icall`: resolver runtime privado por função (padrão), cache atômico e tabela legada opcional. `vcall`: despacho virtual com entradas decoy.
