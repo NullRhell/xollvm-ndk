@@ -1,6 +1,6 @@
 # Passes indiretos: `indbr`, `icall` e `indgv`
 
-O recurso **Indirect Call** é disponibilizado pelo passe `icall` e pelos aliases `callhiding`, `call-hiding` e `callhide`. Por padrão, ele usa um resolver runtime privado por função, com despacho por ID e cache atômico opcional. `mode=table` mantém a tabela legada de offsets relativos codificados; `mode=dual` divide esses offsets em duas shares XOR armazenadas em globals privadas separadas. `mode=polymorphic` usa um resolver privado com cadeia de comparações e ordem de destinos permutada por função. `mode=percallsite` cria uma tabela de um único destino, chave e inicializador independentes para cada call site. A configuração é independente por função, por meio da anotação `obf:`.
+O recurso **Indirect Call** é disponibilizado pelo passe `icall` e pelos aliases `callhiding`, `call-hiding` e `callhide`. Por padrão, ele usa um resolver runtime privado por função, com despacho por ID e cache atômico opcional. `mode=table` mantém a tabela legada de offsets relativos codificados; `mode=dual` divide esses offsets em duas shares XOR armazenadas em globals privadas separadas. `mode=polymorphic` usa um resolver privado cuja topologia é escolhida por função entre cadeia de comparações com ordem de destinos permutada e árvore binária de faixas de IDs. `mode=percallsite` cria uma tabela de um único destino, chave e inicializador independentes para cada call site. A configuração é independente por função, por meio da anotação `obf:`.
 
 `indbr` e `indgv` continuam usando tabelas de endereços. Os três passes têm escopos próprios; não compartilham necessariamente a mesma implementação nem os mesmos parâmetros.
 
@@ -27,7 +27,7 @@ Cada share fica em um global separado com `zeroinitializer`; o inicializador pre
 
 ## Resolver polimórfico
 
-`mode=polymorphic` cria um resolver privado por função, mas usa uma cadeia de comparações `icmp` + `br` em vez do `switch` de `mode=resolver`. A ordem dos IDs testados é permutada com a RNG da função; os IDs passados pelos call sites continuam associados aos destinos corretos. Isso muda a estrutura do despacho, não a visibilidade dos símbolos dos destinos. O parâmetro `cache` não se aplica a este modo. O custo de busca é linear no número de destinos, portanto pode ser mais caro que o resolver com `switch` em funções com muitos destinos.
+`mode=polymorphic` cria um resolver privado por função, mas usa uma topologia diferente do `switch` de `mode=resolver`: por função, escolhe entre uma cadeia `icmp eq` + `br` com IDs permutados ou uma árvore binária de faixas com `icmp uge` + `br`. Os IDs passados pelos call sites continuam associados aos destinos corretos. Isso muda a estrutura do despacho, não a visibilidade dos símbolos dos destinos. O parâmetro `cache` não se aplica a este modo. O custo de busca é linear no número de destinos, portanto pode ser mais caro que o resolver com `switch` em funções com muitos destinos.
 
 ## Decodificação por call site
 
