@@ -17,7 +17,8 @@
 // state 2 with release ordering. Other threads wait using acquire loads.
 // The acquire/release pair makes the completed table visible to all callers.
 //
-// Use sites volatile-load, xor the key back, add the table base, and inttoptr.
+// Legacy use sites volatile-load one encoded slot. Dual-share use sites load two
+// volatile shares and XOR them with the key. Both add the table base and inttoptr.
 // ============================================================================
 
 #include "llvm/ADT/ArrayRef.h"
