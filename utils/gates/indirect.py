@@ -86,6 +86,40 @@ def icall_transformed(obf_ir: str) -> Optional[str]:
     return None
 
 
+@register("icall_dual_share_transformed", needs="ir")
+def icall_dual_share_transformed(obf_ir: str) -> Optional[str]:
+    """Both XOR shares must be emitted separately and decoded at the call site."""
+    body = _body(obf_ir)
+    if not body:
+        return "obf_target body missing"
+    for callee in ("callee_a", "callee_b"):
+        if re.search(rf"call\b[^\n]*@{callee}\b", body):
+            return f"direct @{callee} call survived in dual-share mode"
+    if not re.search(r"call\b[^\n]*@atoi\b", body):
+        return "external @atoi should remain direct by default"
+    if not re.search(r"call\b[^\n]*@printf\b", body):
+        return "vararg @printf should remain direct"
+    share_lines = [
+        line for line in obf_ir.splitlines()
+        if ".obf.icall.dual.obf_target." in line and "global" in line
+    ]
+    if len(share_lines) != 2:
+        return f"expected two private share globals, found {len(share_lines)}"
+    if any("zeroinitializer" not in line for line in share_lines):
+        return "dual-share globals must use zeroinitializer (no static pointer relocations)"
+    if len(re.findall(r"load volatile i64", body)) < 2:
+        return "call site must load both shares volatile"
+    if "xor i64" not in body or "inttoptr i64" not in body:
+        return "call site does not reconstruct the pointer from both shares"
+    if "ptrtoint ptr @callee_a" not in obf_ir or "ptrtoint ptr @callee_b" not in obf_ir:
+        return "runtime initializer must materialize both target addresses"
+    if len(re.findall(r"store volatile i64", obf_ir)) < 4:
+        return "runtime initializer must publish both shares for each target"
+    if "__obf_icall_resolver_" in obf_ir:
+        return "dual-share mode unexpectedly emitted the resolver backend"
+    return None
+
+
 @register("icall_resolver_cached", needs="ir")
 def icall_resolver_cached(obf_ir: str) -> Optional[str]:
     if "__obf_icall_resolver_" not in obf_ir:
