@@ -1,4 +1,4 @@
-name: Build LLVM 21 (manual)
+name: "Build • LLVM 21"
 
 # Manual build of xollvm against stock LLVM 21.1.8 (matches Android NDK r30's
 # clang 21.0.0). Reuses the upstream build.yml recipe, which builds the
