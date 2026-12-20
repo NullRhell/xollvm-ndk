@@ -39,6 +39,33 @@ jobs:
             -DCMAKE_BUILD_TYPE=Release
           cmake --build build --target Obfuscator -- -j2
 
+      - name: Regressão runtime dos passes indbr, icall e indgv
+        run: |
+          TOOL_DIR="$RUNNER_TEMP/llvm21-obf-tools"
+          mkdir -p "$TOOL_DIR/bin"
+          cat > "$TOOL_DIR/bin/opt" <<'EOF'
+          #!/usr/bin/env bash
+          exec opt-21 -load-pass-plugin="$GITHUB_WORKSPACE/build/Obfuscator.so" "$@"
+          EOF
+          cat > "$TOOL_DIR/bin/clang" <<'EOF'
+          #!/usr/bin/env bash
+          exec clang-21 "$@"
+          EOF
+          cat > "$TOOL_DIR/bin/clang++" <<'EOF'
+          #!/usr/bin/env bash
+          exec clang++-21 "$@"
+          EOF
+          chmod +x "$TOOL_DIR/bin/opt" "$TOOL_DIR/bin/clang" "$TOOL_DIR/bin/clang++"
+
+          python utils/obf_runtime_tests.py --build-dir "$TOOL_DIR" \
+            --filter rt_indbr --seeds 1 --quick --no-metrics --o2-gate
+          python utils/obf_runtime_tests.py --build-dir "$TOOL_DIR" \
+            --filter rt_icall --seeds 1 --quick --no-metrics --o2-gate
+          python utils/obf_runtime_tests.py --build-dir "$TOOL_DIR" \
+            --filter rt_indgv --seeds 1 --quick --no-metrics --o2-gate
+          python utils/obf_runtime_tests.py --build-dir "$TOOL_DIR" \
+            --filter rt_indirect_combo --seeds 1 --quick --no-metrics --o2-gate
+
       - name: Smoke test do watermark visível no IR e no binário
         run: |
           printf 'int main(void) { return 0; }\n' > archaic-watermark.c
