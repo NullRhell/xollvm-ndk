@@ -127,6 +127,8 @@ def icall_abi_invoke(obf_ir: str) -> Optional[str]:
         return "direct invoke to @may_throw survived"
     if not re.search(r"invoke\b[^\n]*%icall\.target", body):
         return "invoke was not converted to an indirect called operand"
+    if body.count("load volatile i64") < 2:
+        return "invoke is missing the API Call Indirection layer"
     for attr in ("sret(", "byval(", "signext", "zeroext"):
         if attr not in obf_ir:
             return f"ABI regression fixture did not emit expected attribute {attr}"
