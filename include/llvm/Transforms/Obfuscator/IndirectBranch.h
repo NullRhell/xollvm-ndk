@@ -5,8 +5,8 @@
 
 namespace llvm {
 
-	/// indbr — replace direct branches with indirectbr through an encrypted
-	/// blockaddress table. See EncryptedPtrTable.h for the PIC strategy.
+	/// indbr — replace eligible direct branches with indirectbr using
+	/// independently XOR-encoded block addresses in volatile stack cells.
 	class IndirectBranchPass : public ObfPassInfoMixin<IndirectBranchPass> {
 	public:
 		PreservedAnalyses run(Function& F, FunctionAnalysisManager& AM);

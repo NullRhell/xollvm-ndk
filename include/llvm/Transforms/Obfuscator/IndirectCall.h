@@ -5,13 +5,13 @@
 
 namespace llvm {
 
-	/// icall — replace eligible direct calls/invokes with indirect calls.
-	/// The default runtime-resolver mode is function-local; mode=table keeps
-	/// the legacy encrypted pointer-table implementation.
-	class IndirectCallPass : public ObfPassInfoMixin<IndirectCallPass> {
-	public:
-		PreservedAnalyses run(Function& F, FunctionAnalysisManager& AM);
-		static bool isRequired() { return true; }
-	};
+  /// icall — replace eligible direct calls/invokes with indirect calls.
+  /// Each eligible call site owns an independent encrypted relative-address
+  /// cell. No shared pointer table, initializer, or guard is emitted.
+  class IndirectCallPass : public ObfPassInfoMixin<IndirectCallPass> {
+  public:
+    PreservedAnalyses run(Function& F, FunctionAnalysisManager& AM);
+    static bool isRequired() { return true; }
+  };
 
 } // namespace llvm

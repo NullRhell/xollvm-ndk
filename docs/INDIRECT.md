@@ -1,99 +1,61 @@
-# Passes indiretos: `indbr`, `icall` e `indgv`
+# Indirect passes: indbr, icall, indgv
 
-O recurso **Indirect Call** é disponibilizado pelo passe `icall` e pelos aliases `callhiding`, `call-hiding` e `callhide`. Por padrão, ele usa um resolver runtime privado por função, com despacho por ID e cache atômico opcional. `mode=table` mantém a tabela legada de offsets relativos codificados; `mode=dual` divide esses offsets em duas shares XOR armazenadas em globals privadas separadas. `mode=polymorphic` usa um resolver privado cuja topologia é escolhida por função entre cadeia de comparações com ordem de destinos permutada e árvore binária de faixas de IDs. `mode=percallsite` cria uma tabela de um único destino, chave e inicializador independentes para cada call site. A configuração é independente por função, por meio da anotação `obf:`.
+The three passes are independent implementations. They do not include, link, or use
+`EncryptedPtrTable`, and they do not share a pointer pool, initializer, or guard.
 
-`indbr` e `indgv` continuam usando tabelas de endereços. Os três passes têm escopos próprios; não compartilham necessariamente a mesma implementação nem os mesmos parâmetros.
+## indbr — indirect basic-block branches
 
-## Compatibilidade com PIC e Android
+Converts eligible direct conditional and unconditional branches into `indirectbr`.
+Each destination is encoded independently in a function-local stack cell using XOR.
+The cell is written and read with volatile memory operations before the decoded
+block address is passed to `indirectbr`.
 
-A tabela usada por `mode=table` é uma variável global privada do tipo `[N x i64]`, inicializada com `zeroinitializer` e preenchida por uma função inicializadora. O modo padrão `mode=resolver` não usa essa tabela: cria um resolver privado por função com um `switch` sobre IDs compactos. `mode=polymorphic` também usa um resolver, mas sem `switch`: cada ID é comparado numa cadeia de branches condicionais cuja ordem é embaralhada por função.
+- Scope: function-local only; `scope=module` is rejected.
+- Skips EH/funclet edges and unsupported CFG edges.
+- Splits critical edges before conversion when LLVM can do so safely.
+- Requires integral 64-bit pointers; other targets are left unchanged.
+- Uses stack storage, not a global table or global constructor.
 
-A tabela legada usa:
+## icall — indirect function calls
 
-```text
-enc = (ptrtoint(target) - ptrtoint(table)) xor key
-```
+Each eligible direct `call` or `invoke` receives its own private scalar `i64`
+relative-address cell. The initializer stores:
 
-O modo dual-share armazena o mesmo valor relativo em duas partes:
+`encoded = (target_address - cell_address) + key`
 
-```text
-shareA = mask(slot)
-shareB = (ptrtoint(target) - ptrtoint(table)) xor key xor shareA
-offset = shareA xor shareB xor key
-target = table + offset
-```
+At the call site, the pass performs a volatile load, removes the key, adds the
+cell address, converts the result back to a function pointer, and replaces the
+called operand. Each call site has a distinct cell and key.
 
-Cada share fica em um global separado com `zeroinitializer`; o inicializador preenche ambas em runtime. O call site faz dois loads voláteis antes da reconstrução. O modo dual-share é limitado a `scope=function` nesta versão e aumenta memória/leitura por chamada em comparação com a tabela simples. Ele não é criptografia forte e não elimina o símbolo do grafo de dependências.
+- No `EncryptedPtrTable`, pointer array, runtime resolver, constructor, or guard.
+- Requires integral 64-bit pointers.
+- Only local-linkage or non-default-visibility targets are eligible. Imported,
+  default-visible/preemptible, vararg, intrinsic, already-indirect, generated,
+  inline-assembly, `musttail`, and `callbr` sites remain unchanged.
+- `external=include` does not override ELF interposition/PIC safety.
+- The implementation is always per-callsite; legacy `mode`, `cache`, and
+  `scope` options do not select alternate backends.
 
-## Resolver polimórfico
+This is obfuscation, not cryptography. A static analyst can recover the
+relative-address arithmetic and key.
 
-`mode=polymorphic` cria um resolver privado por função, mas usa uma topologia diferente do `switch` de `mode=resolver`: por função, escolhe entre uma cadeia `icmp eq` + `br` com IDs permutados ou uma árvore binária de faixas com `icmp uge` + `br`. Os IDs passados pelos call sites continuam associados aos destinos corretos. Isso muda a estrutura do despacho, não a visibilidade dos símbolos dos destinos. O parâmetro `cache` não se aplica a este modo. O custo de busca é linear no número de destinos, portanto pode ser mais caro que o resolver com `switch` em funções com muitos destinos.
+## indgv — indirect global references
 
-## Decodificação por call site
+Rewrites eligible references to global variables through a private resolver
+created for the containing function. The resolver uses a switch over a constant
+global ID and returns the corresponding global address. It is separate from
+the call and branch passes; no pointer table or shared decoder is emitted.
 
-`mode=percallsite` cria, para cada chamada selecionada, uma tabela privada de um slot, uma chave aleatória própria e uma função inicializadora/guard próprios. Call sites que chamam a mesma função não compartilham o slot nem a chave. A decodificação acontece no próprio call site, com load volátil, XOR e reconstrução do endereço relativo. Isso aumenta o número de globals, inicializadores e chamadas de inicialização; é uma opção de diversidade estrutural, não uma opção de baixo overhead. `cache` e `scope=module` não se aplicam; o modo exige `scope=function`.
+- Scope: function-local only; `scope=module` is rejected.
+- TLS, non-zero address spaces, compiler metadata, special sections, appending
+  globals, and unsupported uses are skipped.
+- PHI and constant-expression uses are materialized only where insertion is
+  legal. EH-sensitive uses remain direct.
+- The resolver is private, noinline, optnone, and nounwind.
 
-A tabela possui um estado de inicialização:
+## Compatibility and validation
 
-- `0`: ainda não inicializada;
-- `1`: uma thread assumiu a inicialização;
-- `2`: inicialização concluída.
-
-O caminho de inicialização usa compare-exchange e operações atômicas acquire/release. As threads concorrentes aguardam a publicação do estado concluído. Os acessos `volatile` aos slots não são usados como mecanismo de sincronização.
-
-> **Validação pendente:** a implementação do protocolo atômico precisa ser compilada e exercitada em testes concorrentes nas arquiteturas suportadas. A presença das instruções atômicas no LLVM IR, isoladamente, não prova ausência de condições de corrida em execução.
-
-O endereço relativo é calculado em tempo de execução, permitindo que a tabela acompanhe o endereço efetivo do módulo após ASLR. A compatibilidade final com cada ABI deve ser confirmada por build e inspeção do ELF gerado.
-
-## Runtime resolver do `icall`
-
-O modo padrão é `mode=resolver`. Para cada função anotada, o pass cria:
-
-- um resolver privado que recebe um ID e retorna o endereço do destino;
-- um mapa de IDs local à função;
-- por padrão, um cache privado por destino, inicializado em zero e acessado com load `acquire` e store `release`.
-
-Em cache hit, o resolver retorna o ponteiro armazenado. Em cache miss, o `switch` seleciona o destino e publica o ponteiro. Misses concorrentes para o mesmo ID podem publicar o mesmo endereço imutável usando operações atômicas. `cache=0` desativa o cache e executa o `switch` em todas as chamadas.
-
-O resolver não mascara símbolos importados: as referências aos destinos continuam presentes no código gerado. Por compatibilidade com Android e para manter o grafo de dependências auditável, chamadas a declarações externas são ignoradas por padrão (`external=skip`). `external=include` apenas as encaminha pelo modo de indireção selecionado; não remove o símbolo importado nem substitui a resolução do linker por `dlopen`/`dlsym`.
-
-`mode=resolver`, `mode=dual`, `mode=polymorphic` e `mode=percallsite` exigem `scope=function`. Para uma tabela compartilhada por módulo, selecione explicitamente `mode=table,scope=module`.
-
-## O que cada pass transforma
-
-| Pass | Transforma | Mantém sem alteração |
-|---|---|---|
-| `indbr` | `br` e `br` condicionais | `switch`, `indirectbr`, branches em regiões EH e arestas de unwind de `invoke` |
-| `icall` | `call` e `invoke` diretos para funções conhecidas | intrinsics, inline asm, `musttail`, varargs, `llvm.*` e funções auxiliares do xOLLVM |
-| `indgv` | usos de variáveis globais em instruções | TLS, `llvm.*`, metadados, buffers do `strenc`, address spaces não nulos, inline asm e regiões EH não regraváveis |
-
-O `indbr` divide arestas críticas antes de transformar o terminador em `indirectbr`. Todos os `blockaddress` emitidos são listados como destinos válidos do `indirectbr` correspondente.
-
-O `indgv` mantém acessos atômicos e voláteis nas instruções originais: o pass substitui o endereço usado, não remove os qualificadores de memória da operação. Variáveis TLS ficam diretas porque seu endereço depende da thread.
-
-## Ordem do pipeline
-
-- `indbr`: depois de `bcf`, `split` e `flattening`; antes de `adec`. É incompatível com `vm`.
-- `icall`: depois de `flattening` e `vm`, antes de `vcall`. O modo `resolver` é privado por função; `mode=table` pode usar `scope=module`.
-- `indgv`: depois dos passes de CFG e antes de `vm`.
-
-## Parâmetros
-
-- `prob`: probabilidade de selecionar cada candidato.
-- `maxSites`: limite de candidatos transformados.
-- `level`: nível de intensidade aceito pelo pass.
-- `scope=function|module`: o modo `table` aceita tabela por função ou compartilhada; `resolver`, `dual`, `polymorphic` e `percallsite` exigem função.
-- `mode=resolver|table|dual|polymorphic|percallsite`: switch com resolver (padrão), tabela relativa legada, tabela dual-share, resolver de cadeia de branches permutada ou tabela/chave/decodificação independente por call site.
-- `cache=0|1`: habilita/desabilita o cache atômico de `mode=resolver` (padrão `1`); ignorado pelos outros modos.
-- `external=skip|include`: chamadas a declarações externas permanecem diretas por padrão.
-
-Exemplo:
-
-```cmake
-target_compile_options(minha_lib PRIVATE
-    "SHELL:-mllvm -enable-obfuscation"
-    "SHELL:-mllvm -obf-default=indbr(level=2),icall(level=2),indgv(level=2)"
-)
-```
-
-Consulte também o [guia de uso](USER.md) e o [guia de testes](TESTS.md).
+The no-table implementations are intended for LLVM 21 / Android NDK r30,
+AArch64. The build and runtime behavior must still be verified on the target
+toolchain. Use `-obf-verbose` to inspect per-function conversion counts and
+skip reasons.
