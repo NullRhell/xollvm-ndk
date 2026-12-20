@@ -16,7 +16,7 @@ A linha de desenvolvimento documentada nesta página está na branch **[Archaic]
 - [Documentação](#documentação)
 - [Início rápido](#início-rápido)
 - [Recursos](#recursos)
-- [Backends de chamadas indiretas](#backends-de-chamadas-indiretas-icall)
+- [Passes indiretos sem tabela compartilhada](#passes-indiretos-sem-tabela-compartilhada)
 - [Builds e releases](#builds-e-releases)
 - [Compatibilidade e limitações](#compatibilidade-e-limitações)
 - [Estrutura do projeto](#estrutura-do-projeto)
@@ -106,12 +106,15 @@ A presença de um pass nesta lista não significa que ele seja aplicado automati
 `indbr`, `icall` e `indgv` agora têm implementações independentes. Nenhum dos
 três inclui ou utiliza `EncryptedPtrTable`.
 
-- `indbr`: converte branches elegíveis em `indirectbr`, usando endereços de
-  blocos codificados individualmente em células locais da pilha (`volatile`).
+- `indbr`: converte branches elegíveis em `indirectbr`, usando células locais
+  com máscara derivada em runtime; EH, blocos inalcançáveis e loops são
+  ignorados por padrão (`loops=include` é opt-in).
 - `icall`: converte chamadas diretas elegíveis em chamadas indiretas. Cada
-  callsite tem sua própria célula escalar de endereço relativo e chave.
+  callsite tem sua própria célula escalar de endereço relativo e chave; loops
+  são ignorados por padrão (`loops=include` é opt-in e `maxSites` limita o custo).
 - `indgv`: substitui referências elegíveis a globais por chamadas a um resolver
-  privado e local à função.
+  privado por função, com IDs de switch dispersos; constantes agregadas e
+  ConstantExpr suportadas são materializadas, enquanto aliases/EH ficam diretos.
 
 O `icall` atual exige ponteiros integrais de 64 bits e só transforma destinos
 com linkage local ou visibilidade ELF não-default. Imports, símbolos
