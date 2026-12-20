@@ -2,6 +2,7 @@
 
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringExtras.h"
+#include "llvm/ADT/Triple.h"
 #include "llvm/ADT/Statistic.h"
 #include "llvm/Analysis/LoopInfo.h"
 #include "llvm/IR/Constants.h"
@@ -208,6 +209,13 @@ PreservedAnalyses IndirectCallPass::run(Function &F,
   }
 
   const DataLayout &DL = F.getParent()->getDataLayout();
+  Triple TT(F.getParent()->getTargetTriple());
+  if (!TT.isOSBinFormatELF()) {
+    if (ObfVerbose)
+      errs() << "[icall] " << F.getName()
+             << ": relative-address cells require an ELF target\n";
+    return PreservedAnalyses::all();
+  }
   if (DL.getPointerSizeInBits(0) != 64 || DL.isNonIntegralAddressSpace(0)) {
     if (ObfVerbose)
       errs() << "[icall] " << F.getName()
