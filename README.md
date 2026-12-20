@@ -1,121 +1,187 @@
-# xOLLVM — LLVM 21.1.8 / Android NDK r30
+# xOLLVM
 
-O **xOLLVM** estende LLVM/Clang com passes de obfuscação para C/C++. A linha de desenvolvimento está na branch [Archaic](https://github.com/YanRhell/xollvm-ndk/tree/Archaic).
+**LLVM 21.1.8 · Android NDK r30 · C/C++ obfuscation**
 
-> **Referência:** LLVM 21.1.8. Consulte as execuções do CI para identificar exatamente quais plataformas e formatos foram compilados. Um build host não comprova compatibilidade de todas as ABIs Android.
+O **xOLLVM** estende LLVM/Clang com passes de obfuscação para código C e C++. O projeto reúne transformações de fluxo de controle, expressões, strings, acessos a dados, chamadas indiretas e virtualização de funções.
 
-Consulte [`docs/CALLS.md`](docs/CALLS.md) para a arquitetura dos passes de chamadas.
+A linha de desenvolvimento documentada nesta página está na branch **[Archaic](https://github.com/YanRhell/xollvm-ndk/tree/Archaic)**. Para usar os recursos descritos aqui, confira essa branch e os workflows associados.
 
-## Comece por aqui
+> **Importante:** os pacotes publicados são toolchains para sistemas host. Eles não são bibliotecas Android já compiladas para todas as ABIs. Compile e valide cada ABI do aplicativo separadamente.
+
+---
+
+## Sumário
+
+- [Visão geral](#visão-geral)
+- [Documentação](#documentação)
+- [Início rápido](#início-rápido)
+- [Recursos](#recursos)
+- [Backends de chamadas indiretas](#backends-de-chamadas-indiretas-icall)
+- [Builds e releases](#builds-e-releases)
+- [Compatibilidade e limitações](#compatibilidade-e-limitações)
+- [Estrutura do projeto](#estrutura-do-projeto)
+- [Licença](#licença)
+
+## Visão geral
+
+| Item | Referência |
+|---|---|
+| Branch de desenvolvimento | [`Archaic`](https://github.com/YanRhell/xollvm-ndk/tree/Archaic) |
+| LLVM upstream | `llvmorg-21.1.8` |
+| Android NDK de referência | `r30` |
+| Build 0.2 | [Release `v0.2.0`](https://github.com/YanRhell/xollvm-ndk/releases/tag/v0.2.0) |
+| Build 0.3 | [Workflow de compilação](https://github.com/YanRhell/xollvm-ndk/actions/workflows/21-build-v0.3.yml) |
+
+O projeto distribui toolchains integradas e plugins carregáveis. A disponibilidade de cada pacote, plataforma e arquitetura deve ser conferida nos artefatos da execução correspondente.
+
+## Documentação
 
 | Objetivo | Guia |
 |---|---|
-| Instalar e integrar ao Android Studio | [Compilação](docs/BUILD.md) |
-| Usar anotações e parâmetros | [Guia do usuário](docs/USER.md) |
-| Escolher perfis e selecionar funções | [Perfis](docs/PERFIS.md) |
-| Particionar loops individualmente | [Function Partitioning](docs/FUNCTION_PARTITIONING.md) |
-| Extrair blocos básicos para helpers | [Function Outline](docs/FUNCTION_OUTLINE.md) |
-| Embaralhar operações independentes | [Shuffle Operations](docs/SHUFFLE_OPERATIONS.md) |
-| Ofuscar acessos a campos de structs | [Struct Access](docs/STRUCT_ACCESS.md) |
-| Alias Access em variáveis locais | [Alias Access](docs/ALIAS_ACCESS.md) |
-| Duplicar blocos básicos elegíveis | [Basic Block Duplication](docs/BASIC_BLOCK_DUPLICATION.md) |
-| Revisão de strings, indirect calls e anti-decompiler | [Revisão técnica](docs/STRING_CALL_SECURITY_REVIEW.md) |
-| Marcar/verificar o binário final | [Binary Watermarking](docs/BINARY_WATERMARKING.md) |
-| Executar regressões | [Testes](docs/TESTS.md) |
-| Entender o código | [Índice técnico](docs/README.md) |
-| Ver achados e limitações | [Auditoria](docs/PHASE1_AUDIT.md) |
+| Compilar e integrar ao Android Studio | [Build e instalação](https://github.com/YanRhell/xollvm-ndk/blob/Archaic/docs/BUILD.md) |
+| Anotações, parâmetros e opções de linha de comando | [Guia do usuário](https://github.com/YanRhell/xollvm-ndk/blob/Archaic/docs/USER.md) |
+| Perfis de compilação | [Perfis](https://github.com/YanRhell/xollvm-ndk/blob/Archaic/docs/PERFIS.md) |
+| Arquitetura dos passes de chamadas | [Calls](https://github.com/YanRhell/xollvm-ndk/blob/Archaic/docs/CALLS.md) |
+| `icall`, `indbr` e `indgv` | [Passes indiretos](https://github.com/YanRhell/xollvm-ndk/blob/Archaic/docs/INDIRECT.md) |
+| Function Partitioning | [Particionamento de funções](https://github.com/YanRhell/xollvm-ndk/blob/Archaic/docs/FUNCTION_PARTITIONING.md) |
+| Function Outline | [Extração de blocos para helpers](https://github.com/YanRhell/xollvm-ndk/blob/Archaic/docs/FUNCTION_OUTLINE.md) |
+| Shuffle Operations | [Embaralhamento de operações](https://github.com/YanRhell/xollvm-ndk/blob/Archaic/docs/SHUFFLE_OPERATIONS.md) |
+| Struct Access | [Acessos a structs](https://github.com/YanRhell/xollvm-ndk/blob/Archaic/docs/STRUCT_ACCESS.md) |
+| Alias Access | [Acessos por aliases](https://github.com/YanRhell/xollvm-ndk/blob/Archaic/docs/ALIAS_ACCESS.md) |
+| Basic Block Duplication | [Duplicação de blocos](https://github.com/YanRhell/xollvm-ndk/blob/Archaic/docs/BASIC_BLOCK_DUPLICATION.md) |
+| Strings, chamadas e anti-decompiler | [Revisão técnica](https://github.com/YanRhell/xollvm-ndk/blob/Archaic/docs/STRING_CALL_SECURITY_REVIEW.md) |
+| Marcação do binário | [Binary Watermarking](https://github.com/YanRhell/xollvm-ndk/blob/Archaic/docs/BINARY_WATERMARKING.md) |
+| Regressões e validações | [Testes](https://github.com/YanRhell/xollvm-ndk/blob/Archaic/docs/TESTS.md) |
+| Índice técnico | [Documentação de desenvolvimento](https://github.com/YanRhell/xollvm-ndk/blob/Archaic/docs/README.md) |
+| Auditoria e limitações conhecidas | [Auditoria da fase 1](https://github.com/YanRhell/xollvm-ndk/blob/Archaic/docs/PHASE1_AUDIT.md) |
 
-## Recursos principais
+## Início rápido
 
-- `constenc`, `substitution`, `mba` e `shuffle`: proteção de constantes/operações e reordenação local de instruções independentes. O `mba` inclui `strategy=linear` para identidades lineares em AND/OR/XOR sem ruído runtime.
-- `structaccess`: reescreve GEPs diretos de campos de structs como offsets de bytes, sem alterar layout.
-- `aliasaccess`: roteia acessos diretos a allocas locais elegíveis por slots de ponteiro.
-- `bcf`, `flattening`, `split`: transformações de fluxo de controle.
-- `fpart`: extrai loops naturais elegíveis para funções auxiliares. `foutline`: extrai blocos básicos simples para helpers, com elegibilidade restrita e suporte a pointers somente para allocas estáticas no entry block.
-- `strenc`: criptografia de strings literais elegíveis.
-- `fw`: cria cadeias privadas de wrappers por call site, com configuração independente por função.
-- `icall`: resolver runtime privado por função (`mode=resolver`), tabela relativa legada (`mode=table`), dual-share (`mode=dual`), resolver com cadeia de branches permutada (`mode=polymorphic`) e tabela/chave/decodificação independentes por call site (`mode=percallsite`). Os dois últimos modos exigem `scope=function`. `vcall`: despacho virtual com entradas decoy.
-- `indbr`, `indgv`: indirecionamento de branches e referências a globais. `fpart` é por função; `fmerge` é global por módulo.
-- `vm`: virtualização de funções elegíveis.
-- Binary Watermarking: `-obf-watermark` insere mensagens/ASCII art no código compilado, com referência preservada para IDA/Ghidra; `binary_watermark.py` grava metadados pós-link na seção `.xollvm`.
-
-## Build 0.3 — estado atual da branch Archaic
-
-A **Build 0.3** compila o estado da branch `Archaic` no commit de lançamento, mantendo LLVM 21.1.8 e Android NDK r30 como referências. Ela reutiliza a matriz de toolchains da Build 0.2 e publica uma release separada (`v0.3.0`), sem sobrescrever a versão anterior.
-
-Além dos recursos anteriores, esta linha incorpora a evolução de chamadas indiretas e virtuais:
-
-- `icall(mode=dual)`: codificação dual-share com duas partes independentes e reconstrução no callsite.
-- `icall(mode=polymorphic)`: topologias de resolução diferentes por função (cadeia de branches ou árvore de faixas).
-- `icall(mode=percallsite)`: tabela, chave, inicialização e decodificação privadas por ponto de chamada.
-- `icall(mode=resolver)` e `icall(mode=table)`: modos anteriores preservados.
-- `vcall`: opções de opacidade de nomes de vtables, entradas decoy, variação de índices, merge e codificação de tabela.
-- Atualizações de documentação, gates e casos de regressão relacionados a chamadas indiretas.
-
-Os novos modos `polymorphic` e `percallsite`, assim como `dual`, exigem `scope=function`. Os testes automatizados do workflow verificam a compilação e os smoke tests gerais; isso não equivale a validação runtime de todas as combinações ou ABIs Android.
-
-[Executar/consultar Build 0.3](https://github.com/YanRhell/xollvm-ndk/actions/workflows/21-build-v0.3.yml) · [Release v0.3.0](https://github.com/YanRhell/xollvm-ndk/releases/tag/v0.3.0)
-
-## Build 0.2 — toolchains e release
-
-A **Build 0.2** usa LLVM 21.1.8 e Android NDK r30. O workflow principal compila:
-
-- Windows x64, Linux x86_64, Linux ARM64 e macOS ARM64 (Clang + opt + llvm-objcopy com xOLLVM integrado).
-- Plugins carregáveis para Linux x86_64 e macOS ARM64.
-- Windows x64 com triple padrão GNU, preparado para integração com Android Studio/NDK r30.
-
-[Executar/consultar Build 0.2](https://github.com/YanRhell/xollvm-ndk/actions/workflows/20-build-v0.2.yml) · [Workflow Windows NDK r30](https://github.com/YanRhell/xollvm-ndk/actions/workflows/11-build-windows-ndk-r30.yml) · [Release v0.2.0](https://github.com/YanRhell/xollvm-ndk/releases/tag/v0.2.0)
-
-A release `v0.2.0` é publicada automaticamente somente quando um commit enviado à branch `Archaic` contém `[release]` na mensagem e todos os jobs terminam com sucesso. Ela inclui os pacotes, plugins e um manifesto SHA-256. As distribuições host não são binários Android para todas as ABIs: valide `arm64-v8a`, `armeabi-v7a`, `x86` e `x86_64` separadamente.
-
-## Exemplo de anotação por função
+A ofuscação pode ser selecionada por função com `annotate`:
 
 ```cpp
 #define OBF(spec) __attribute__((annotate("obf: " spec)))
 
-OBF("constenc(prob=60),substitution(loop=1),fpart(minBlocks=2,minInsts=8)")
-int calcular(int n) {
-    int total = 0;
-    for (int i = 0; i < n; ++i)
-        total += (i * 3) ^ 7;
-    return total;
+OBF("mba,bcf,substitution")
+int calcular(int valor) {
+    int resultado = valor * 3 + 7;
+
+    for (int i = 0; i < valor; ++i)
+        resultado += (i ^ resultado);
+
+    return resultado;
 }
 ```
 
-## Watermark visível no código compilado
+Para ativar o pipeline globalmente na compilação, use as opções do driver LLVM:
 
-```bash
-clang app.cpp -O2 -mllvm -enable-obfuscation \
-  -mllvm -obf-watermark='ARCHAIC | MeuProduto | Build 42' -o app
+```cmake
+target_compile_options(minha_lib PRIVATE
+    "SHELL:-mllvm -enable-obfuscation"
+    "SHELL:-mllvm -obf-default=mba,bcf,indbr,icall,indgv,strenc"
+)
 ```
 
-Para mensagens/ASCII art com referência no decompilador, consulte [Binary Watermarking](docs/BINARY_WATERMARKING.md).
-## Marcar um binário depois do link
+No CMake do Android, mantenha cada par `SHELL:-mllvm <opção>` separado. Consulte o [Guia do usuário](https://github.com/YanRhell/xollvm-ndk/blob/Archaic/docs/USER.md) para escopo, parâmetros, exclusões, seeds e regras de compatibilidade.
 
-```bash
-python3 utils/binary_watermark.py embed build/libapp.so --id "app:1.0.0:build-42"
-python3 utils/binary_watermark.py verify build/libapp.so
+## Recursos
+
+Os passes podem ser combinados conforme a função, o escopo e as regras de compatibilidade documentadas.
+
+| Área | Passes | Finalidade |
+|---|---|---|
+| Expressões e constantes | `mba`, `constenc`, `substitution`, `shuffle` | Reescrita de operações, proteção de constantes elegíveis e diversificação de instruções. |
+| Fluxo de controle | `bcf`, `flattening`, `split`, `indbr` | Alteração da estrutura do grafo de controle e indirecionamento de branches. |
+| Chamadas | `fw`, `icall`, `vcall` | Wrappers por call site, chamadas indiretas e despacho virtual. |
+| Strings e dados | `strenc`, `indgv`, `structaccess`, `aliasaccess` | Criptografia de strings elegíveis e indirecionamento de acessos a dados. |
+| Estrutura de funções | `fpart`, `foutline`, `fmerge`, `bbdup` | Particionamento, extração, combinação e duplicação de estruturas elegíveis. |
+| Proteção e virtualização | `vm`, `adec`, `shield`, `sdiff` | Virtualização de funções elegíveis e transformações voltadas à análise/decompilação. |
+
+**Binary Watermarking** oferece duas etapas distintas: `-obf-watermark` pode inserir uma mensagem no código compilado; `utils/binary_watermark.py` grava ou verifica metadados pós-link na seção `.xollvm`.
+
+A presença de um pass nesta lista não significa que ele seja aplicado automaticamente. A seleção é feita por anotação, pragma ou opções globais, respeitando as condições de elegibilidade de cada transformação.
+
+## Backends de chamadas indiretas (`icall`)
+
+A Build 0.3 amplia os backends de `icall`. Os modos anteriores continuam disponíveis.
+
+| Modo | Funcionamento | Observações |
+|---|---|---|
+| `resolver` | Resolver runtime privado por função, com despacho por ID. | `cache` opcional; é o modo padrão documentado. |
+| `table` | Tabela de offsets relativos codificados. | Aceita `scope=function` ou `scope=module`. |
+| `dual` | Divide o offset relativo em duas shares XOR armazenadas separadamente e reconstruídas no call site. | Também aceita os aliases `dual-share` e `dualshare`; exige `scope=function`. |
+| `polymorphic` | Resolver com topologia variável por função: cadeia de branches com destinos permutados ou árvore binária de faixas de IDs. | Exige `scope=function`; não usa o cache do resolver. |
+| `percallsite` | Cada call site recebe tabela, chave, inicializador/guard e decodificação próprios. | Exige `scope=function`; aumenta a quantidade de estado e trabalho de inicialização. |
+
+Regras importantes:
+
+- `resolver`, `dual`, `polymorphic` e `percallsite` exigem `scope=function`.
+- `scope=module` é suportado por `mode=table`.
+- O parâmetro `cache` só altera o comportamento de `mode=resolver`.
+- `dual` e `percallsite` acrescentam operações de memória; não são opções de overhead mínimo.
+- Os modos alteram a representação e o despacho, mas não removem as referências aos símbolos de destino do binário. As shares XOR não equivalem a criptografia forte.
+
+Exemplo:
+
+```cpp
+OBF("icall(prob=100,mode=polymorphic,scope=function)")
+int executar(int valor) {
+    return valor + 1;
+}
 ```
 
-Execute após o link e antes de assinar/empacotar. O watermark é metadado identificador, não assinatura digital nem prova inviolável de autoria.
+Para os detalhes internos, custos e limitações, consulte [docs/INDIRECT.md](https://github.com/YanRhell/xollvm-ndk/blob/Archaic/docs/INDIRECT.md) e [docs/CALLS.md](https://github.com/YanRhell/xollvm-ndk/blob/Archaic/docs/CALLS.md).
 
-## Estrutura
+## Builds e releases
 
-- `include/`: interfaces e configurações.
-- Arquivos `.cpp`: passes e pipeline.
-- `registration/`: registro do plugin.
-- `profiles/`: perfis de compilação.
-- `utils/`: seletor, testes e ferramentas.
-- `.github/workflows/`: CI e builds de toolchain.
-- `docs/`: guias e auditorias.
+### Build 0.3 — LLVM 21 / Android NDK r30
 
-## Boas práticas
+A Build 0.3 compila o estado da branch `Archaic` e reutiliza a matriz de toolchains. Ela inclui os novos backends `dual`, `polymorphic` e `percallsite` de `icall`, junto com os casos de regressão, gates de IR e documentação relacionados.
 
-1. Comece com `fast` ou `balanced`; aumente a proteção gradualmente.
-2. Concentre passes caros em funções críticas.
-3. Use `-obf-seed` fixo durante depuração.
-4. Ative `-obf-verify` e compare o comportamento antes/depois.
-5. Não combine `vm` e `flattening` na mesma função.
-6. Ofuscação e watermark não substituem validação no servidor, gestão de segredos ou assinatura digital.
+- [Abrir workflow Build 0.3](https://github.com/YanRhell/xollvm-ndk/actions/workflows/21-build-v0.3.yml)
+- [Ver execuções do GitHub Actions](https://github.com/YanRhell/xollvm-ndk/actions?query=branch%3AArchaic)
 
-Consulte [LICENSE](LICENSE) e preserve os avisos de terceiros.
+A publicação de `v0.3.0` ocorre pelo job de release depois que os builds necessários terminam com sucesso. Uma execução manual do workflow compila os artefatos, mas não solicita por si só a publicação da release.
+
+### Build 0.2 — LLVM 21 / Android NDK r30
+
+A Build 0.2 é a versão publicada anterior e oferece:
+
+- Toolchains para Windows x64, Linux x86_64, Linux ARM64 e macOS ARM64.
+- Plugin carregável para Linux x86_64 e macOS ARM64.
+- Toolchain Windows com triple padrão `x86_64-w64-windows-gnu`, voltada à integração com Android Studio/NDK r30.
+- Manifesto `SHA256SUMS.txt` para conferir a integridade dos arquivos.
+
+Links:
+
+- [Release `v0.2.0`](https://github.com/YanRhell/xollvm-ndk/releases/tag/v0.2.0)
+- [Workflow Build 0.2](https://github.com/YanRhell/xollvm-ndk/actions/workflows/20-build-v0.2.yml)
+- [Workflow Windows NDK r30](https://github.com/YanRhell/xollvm-ndk/actions/workflows/11-build-windows-ndk-r30.yml)
+- [Workflow reutilizável de toolchain e plugins](https://github.com/YanRhell/xollvm-ndk/blob/Archaic/.github/workflows/10-build-reusable.yml)
+
+## Compatibilidade e limitações
+
+- A base LLVM desta linha é `llvmorg-21.1.8`; o Android NDK de referência é r30.
+- O pacote Windows com triple GNU é o indicado para a integração Windows/Android Studio documentada.
+- Toolchains host não são bibliotecas Android prontas. Compile e valide separadamente `arm64-v8a`, `armeabi-v7a`, `x86` e `x86_64`.
+- Os smoke tests verificam a compilação e os caminhos básicos do pipeline. Eles não substituem testes runtime de todos os modos, combinações de passes, ABIs, LTO ou aplicações reais.
+- `vm` não deve ser combinado com `flattening` ou `indbr` na mesma função.
+- Passes com transformação estrutural podem aumentar tamanho do binário, tempo de compilação e custo de execução. Aplique-os seletivamente e meça o resultado no aplicativo de destino.
+- Ofuscação e watermark não substituem validação de segurança, proteção de segredos, assinatura de código ou controles no servidor.
+
+## Estrutura do projeto
+
+| Caminho | Conteúdo |
+|---|---|
+| `include/` | Interfaces, opções e configurações dos passes. |
+| Arquivos `.cpp` na raiz | Implementações dos passes e componentes do pipeline. |
+| `registration/` | Registro do plugin e integração com LLVM. |
+| `profiles/` | Perfis de compilação. |
+| `utils/` | Ferramentas, casos de teste e gates de validação. |
+| `.github/workflows/` | CI, builds e publicação de releases. |
+| `.github/RELEASE_NOTES_*.md` | Notas das versões. |
+| `docs/` | Guias de uso, arquitetura e auditorias. |
+
+## Licença
+
+Consulte o arquivo [LICENSE](https://github.com/YanRhell/xollvm-ndk/blob/Archaic/LICENSE) e preserve os avisos e licenças de terceiros.
