@@ -317,7 +317,8 @@ static void collectInstructionUses(Value *Root, Function &F,
 
 PreservedAnalyses IndirectGlobalPass::run(Function &F,
                                           FunctionAnalysisManager &AM) {
-  if (F.isDeclaration() || llvm::obf::isObfGenerated(F))
+  if (F.isDeclaration() || llvm::obf::isObfGenerated(F) ||
+      F.hasFnAttribute(Attribute::Naked))
     return PreservedAnalyses::all();
 
   llvm::obf::FuncPassCtx Ctx(F, AM, "indgv");
