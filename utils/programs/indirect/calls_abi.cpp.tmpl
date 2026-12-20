@@ -1,0 +1,46 @@
+#include <cstdint>
+#include <cstdio>
+
+struct BigValue {
+    uint64_t a;
+    uint64_t b;
+    uint64_t c;
+};
+
+static __attribute__((noinline)) BigValue make_big(uint64_t x) {
+    return BigValue{x + 1u, x + 2u, x + 3u};
+}
+static __attribute__((noinline)) void copy_big(BigValue value, BigValue *out) {
+    *out = value;
+}
+static __attribute__((noinline)) int8_t signed_value(int8_t x) {
+    return static_cast<int8_t>(x + 1);
+}
+static __attribute__((noinline)) uint8_t unsigned_value(uint8_t x) {
+    return static_cast<uint8_t>(x + 2u);
+}
+static __attribute__((noinline)) int may_throw(int x) {
+    if (x == 7)
+        throw x;
+    return x + 3;
+}
+
+__attribute__((noinline, annotate("{annotation}")))
+uint64_t obf_target(uint64_t x) {
+    BigValue first = make_big(x);
+    BigValue second{};
+    copy_big(first, &second);
+    int result = static_cast<int>(signed_value(-3));
+    result += static_cast<int>(unsigned_value(250u));
+    try {
+        result += may_throw(static_cast<int>(x & 7u));
+    } catch (int caught) {
+        result += caught;
+    }
+    return second.a + second.b + second.c + static_cast<uint64_t>(result);
+}
+
+int main() {
+    std::printf("%llu\n", static_cast<unsigned long long>(obf_target(7u)));
+    return 0;
+}
