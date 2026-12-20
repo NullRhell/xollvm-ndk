@@ -707,12 +707,12 @@ __attribute__((annotate("obf: vcall(prob=35,indexStrength=2,decoyMin=2,decoyMax=
 ### foutline
 
 Extracts selected non-entry basic blocks into private helper functions. This is different
-from `fpart`, which extracts natural loops. The first version only outlines simple
-unconditional-branch/return blocks with no PHIs or allocas inside the block; scalar pointers may cross
-the boundary only when they reference static entry-block allocas outside the alloca/stack-special
-ABI cases. Other pointer inputs/outputs, EH,
-`invoke`, `callbr`, `indirectbr`, `musttail`, inline assembly, operand bundles,
-varargs, stack-sensitive intrinsics, or `returns_twice`.
+from `fpart`, which extracts natural loops. The first version only outlines simple unconditional-branch/return blocks with no PHIs
+or allocas inside the block. Scalar pointers may cross the boundary only when they reference
+static entry-block allocas in the normal alloca address space and are not marked `swifterror`
+or `inalloca`. Other pointer inputs and all pointer outputs are rejected. The pass also skips
+EH regions, `invoke`, `callbr`, `indirectbr`, `musttail`, inline assembly, operand bundles,
+varargs, stack-sensitive intrinsics, and `returns_twice`.
 
 | Key | Default | Range | Meaning |
 |---|---:|---:|---|
