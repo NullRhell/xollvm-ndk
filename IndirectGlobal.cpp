@@ -90,6 +90,43 @@ static bool containsGV(const Value *V, const GlobalVariable *GV) {
   return false;
 }
 
+static bool canMaterialize(const Constant *C, const GlobalVariable *GV) {
+  if (C == GV)
+    return true;
+  if (isa<GlobalValue>(C))
+    return false;
+  if (const auto *CE = dyn_cast<ConstantExpr>(C)) {
+    switch (CE->getOpcode()) {
+    case Instruction::GetElementPtr:
+    case Instruction::PtrToInt:
+    case Instruction::IntToPtr:
+    case Instruction::AddrSpaceCast:
+    case Instruction::BitCast:
+      break;
+    default:
+      return !containsGV(CE, GV);
+    }
+    for (const Use &U : CE->operands()) {
+      auto *Op = dyn_cast<Constant>(U.get());
+      if (Op && containsGV(Op, GV) && !canMaterialize(Op, GV))
+        return false;
+    }
+    return true;
+  }
+  if (const auto *Agg = dyn_cast<ConstantAggregate>(C)) {
+    if (isa<VectorType>(Agg->getType()) &&
+        cast<VectorType>(Agg->getType())->getElementCount().isScalable())
+      return false;
+    for (const Use &U : Agg->operands()) {
+      auto *Op = dyn_cast<Constant>(U.get());
+      if (Op && containsGV(Op, GV) && !canMaterialize(Op, GV))
+        return false;
+    }
+    return true;
+  }
+  return !containsGV(C, GV);
+}
+
 /// Materialize supported constant-expression and aggregate trees into
 /// instructions, replacing only GV with Repl. Unsupported expression kinds
 /// return nullptr so their original use remains unchanged.
@@ -403,6 +440,10 @@ PreservedAnalyses IndirectGlobalPass::run(Function &F,
             llvm::obf::isInEHRegion(Pred))
           continue;
 
+        auto *Root = dyn_cast<Constant>(UPtr->get());
+        if (UPtr->get() != GV && (!Root || !canMaterialize(Root, GV)))
+          continue;
+
         Value *&Resolved = PredResolved[Pred];
         if (!Resolved) {
           IRBuilder<> B(Pred->getTerminator());
@@ -414,9 +455,6 @@ PreservedAnalyses IndirectGlobalPass::run(Function &F,
 
         Value *Replacement = Resolved;
         if (UPtr->get() != GV) {
-          auto *Root = dyn_cast<Constant>(UPtr->get());
-          if (!Root)
-            continue;
           IRBuilder<> B(Pred->getTerminator());
           Replacement = materialize(Root, B, GV, Resolved);
           if (!Replacement)
@@ -431,6 +469,10 @@ PreservedAnalyses IndirectGlobalPass::run(Function &F,
       if (!useIsRewriteable(I))
         continue;
 
+      auto *Root = dyn_cast<Constant>(UPtr->get());
+      if (UPtr->get() != GV && (!Root || !canMaterialize(Root, GV)))
+        continue;
+
       Function *R = GetResolver();
       if (!R)
         continue;
@@ -439,9 +481,6 @@ PreservedAnalyses IndirectGlobalPass::run(Function &F,
       Value *Replacement = Resolved;
 
       if (UPtr->get() != GV) {
-        auto *Root = dyn_cast<Constant>(UPtr->get());
-        if (!Root)
-          continue;
         Replacement = materialize(Root, B, GV, Resolved);
         if (!Replacement)
           continue;
