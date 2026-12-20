@@ -19,6 +19,7 @@
 #include "llvm/Transforms/Obfuscator/PassCtx.h"
 #include "llvm/Transforms/Obfuscator/Utils.h"
 
+#include <algorithm>
 #include <cctype>
 #include <cstdint>
 #include <string>
@@ -313,7 +314,7 @@ PreservedAnalyses IndirectCallPass::run(Function &F,
   if (Mode != "resolver" && Mode != "table" && Mode != "dual" &&
       Mode != "polymorphic" && Mode != "percallsite") {
     errs() << "[icall] " << F.getName() << ": invalid mode '" << Mode
-           << "' (expected resolver, table, dual, polymorphic, or percallsite)\\n";
+           << "' (expected resolver, table, dual, polymorphic, or percallsite)\n";
     return PreservedAnalyses::all();
   }
   if ((Mode == "resolver" || Mode == "dual" || Mode == "polymorphic" ||
