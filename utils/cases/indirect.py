@@ -115,7 +115,7 @@ def register(reg: Registry, **_opts) -> None:
                 "indirect.globals_constexpr", annotation=ann_gv),
             gates=["indgv_nested_constexpr"], category="pass")
 
-    reg.add(name="rt_indgv_phi_incoming", passes=["indgv"],
+    reg.add(name="rt_indgv_conditional_pointer", passes=["indgv"],
             ann_override=ann_gv,
             src_override=programs.render(
                 "indirect.globals_phi", annotation=ann_gv),
