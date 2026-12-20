@@ -235,6 +235,8 @@ PreservedAnalyses IndirectBranchPass::run(Function &F,
   SmallVector<BranchSite, 32> Sites;
   Sites.reserve(Candidates.size());
   for (Instruction *Term : Candidates) {
+    if (Cfg.maxSites && Sites.size() >= Cfg.maxSites)
+      break;
     SmallVector<Instruction *, 4> SplitTerms;
     const bool EdgesReady = splitCriticalEdges(Term, SplitTerms);
     if (!SplitTerms.empty())
@@ -246,6 +248,8 @@ PreservedAnalyses IndirectBranchPass::run(Function &F,
     if (buildSite(Term, S))
       Sites.push_back(S);
     for (Instruction *ET : SplitTerms) {
+      if (Cfg.maxSites && Sites.size() >= Cfg.maxSites)
+        break;
       BranchSite ES;
       if (buildSite(ET, ES))
         Sites.push_back(ES);
