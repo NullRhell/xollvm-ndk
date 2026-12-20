@@ -22,6 +22,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cstdint>
+#include <functional>
 #include <string>
 
 using namespace llvm;
@@ -187,7 +188,8 @@ static Function *buildRuntimeResolver(Function &Owner,
 static Function *buildPolymorphicResolver(Function &Owner,
                                           ArrayRef<Function *> Callees,
                                           ArrayRef<unsigned> Order,
-                                          StringRef Name) {
+                                          StringRef Name,
+                                          bool BalancedTree) {
   if (Callees.empty() || Order.size() != Callees.size())
     return nullptr;
   Module &M = *Owner.getParent();
@@ -210,26 +212,60 @@ static Function *buildPolymorphicResolver(Function &Owner,
   Argument *Id = Resolver->getArg(0);
   Id->setName("callee.id");
 
-  SmallVector<BasicBlock *, 32> Tests;
-  SmallVector<BasicBlock *, 32> Hits;
-  for (unsigned Pos = 0; Pos < Order.size(); ++Pos) {
-    Tests.push_back(BasicBlock::Create(
-        C, "poly.test." + std::to_string(Pos), Resolver));
-    Hits.push_back(BasicBlock::Create(
-        C, "poly.hit." + std::to_string(Pos), Resolver));
-  }
-
   IRBuilder<> EB(Entry);
-  EB.CreateBr(Tests.front());
-  for (unsigned Pos = 0; Pos < Order.size(); ++Pos) {
-    BasicBlock *Next = Pos + 1 < Order.size() ? Tests[Pos + 1] : Invalid;
-    IRBuilder<> TB(Tests[Pos]);
-    Value *Match = TB.CreateICmpEQ(
-        Id, ConstantInt::get(cast<IntegerType>(I32), Order[Pos]),
-        "poly.id.match");
-    TB.CreateCondBr(Match, Hits[Pos], Next);
-    IRBuilder<> HB(Hits[Pos]);
-    HB.CreateRet(Callees[Order[Pos]]);
+  if (BalancedTree) {
+    Value *InRange = EB.CreateICmpULT(
+        Id, ConstantInt::get(cast<IntegerType>(I32), Callees.size()),
+        "poly.id.valid");
+    BasicBlock *TreeRoot = BasicBlock::Create(C, "poly.tree.root", Resolver);
+    EB.CreateCondBr(InRange, TreeRoot, Invalid);
+
+    unsigned NodeIndex = 0;
+    std::function<BasicBlock *(unsigned, unsigned)> BuildTree =
+        [&](unsigned Begin, unsigned End) -> BasicBlock * {
+      BasicBlock *Node = BasicBlock::Create(
+          C, "poly.tree." + std::to_string(NodeIndex++), Resolver);
+      if (End - Begin == 1) {
+        IRBuilder<> LB(Node);
+        LB.CreateRet(Callees[Begin]);
+        return Node;
+      }
+      unsigned Mid = Begin + (End - Begin) / 2;
+      BasicBlock *Left = BuildTree(Begin, Mid);
+      BasicBlock *Right = BuildTree(Mid, End);
+      IRBuilder<> NB(Node);
+      Value *GoRight = NB.CreateICmpUGE(
+          Id, ConstantInt::get(cast<IntegerType>(I32), Mid),
+          "poly.tree.side");
+      NB.CreateCondBr(GoRight, Right, Left);
+      return Node;
+    };
+    // BuildTree creates the root node itself; redirect the entry guard to it.
+    BasicBlock *Root = BuildTree(0, static_cast<unsigned>(Callees.size()));
+    TreeRoot->eraseFromParent();
+    Entry->getTerminator()->eraseFromParent();
+    IRBuilder<> Rewire(Entry);
+    Rewire.CreateCondBr(InRange, Root, Invalid);
+  } else {
+    SmallVector<BasicBlock *, 32> Tests;
+    SmallVector<BasicBlock *, 32> Hits;
+    for (unsigned Pos = 0; Pos < Order.size(); ++Pos) {
+      Tests.push_back(BasicBlock::Create(
+          C, "poly.test." + std::to_string(Pos), Resolver));
+      Hits.push_back(BasicBlock::Create(
+          C, "poly.hit." + std::to_string(Pos), Resolver));
+    }
+    EB.CreateBr(Tests.front());
+    for (unsigned Pos = 0; Pos < Order.size(); ++Pos) {
+      BasicBlock *Next = Pos + 1 < Order.size() ? Tests[Pos + 1] : Invalid;
+      IRBuilder<> TB(Tests[Pos]);
+      Value *Match = TB.CreateICmpEQ(
+          Id, ConstantInt::get(cast<IntegerType>(I32), Order[Pos]),
+          "poly.id.match");
+      TB.CreateCondBr(Match, Hits[Pos], Next);
+      IRBuilder<> HB(Hits[Pos]);
+      HB.CreateRet(Callees[Order[Pos]]);
+    }
   }
 
   IRBuilder<> IB(Invalid);
@@ -393,8 +429,10 @@ PreservedAnalyses IndirectCallPass::run(Function &F,
         unsigned J = PolyRng.range(I);
         std::swap(Order[I - 1], Order[J]);
       }
+      bool BalancedTree = PolyRng.range(2) != 0;
       Resolver = buildPolymorphicResolver(
-          F, Callees, Order, "__obf_icall_poly_" + symSuffix(F));
+          F, Callees, Order, "__obf_icall_poly_" + symSuffix(F),
+          BalancedTree);
     }
     if (!Resolver)
       return PreservedAnalyses::all();
