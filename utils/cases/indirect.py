@@ -89,6 +89,26 @@ def register(reg: Registry, **_opts) -> None:
             src_override=calls(ann_call_dual),
             gates=["icall_dual_share_transformed"], category="pass")
 
+    # Polymorphic resolver uses a per-function permuted comparison chain,
+    # deliberately separate from resolver's switch-based dispatch.
+    ann_call_poly = ann_specs([pass_spec("icall", {
+        "prob": 100, "mode": "polymorphic", "scope": "function"
+    })])
+    reg.add(name="rt_icall_polymorphic", passes=["icall"],
+            ann_override=ann_call_poly,
+            src_override=calls(ann_call_poly),
+            gates=["icall_polymorphic_transformed"], category="pass")
+
+    # Per-callsite mode allocates an independent one-target encrypted table,
+    # key and initializer for every transformed direct call.
+    ann_call_per_site = ann_specs([pass_spec("icall", {
+        "prob": 100, "mode": "percallsite", "scope": "function"
+    })])
+    reg.add(name="rt_icall_percallsite", passes=["icall"],
+            ann_override=ann_call_per_site,
+            src_override=calls(ann_call_per_site),
+            gates=["icall_percallsite_transformed"], category="pass")
+
     # Keep explicit coverage for the legacy encrypted-pointer-table backend.
     ann_call_table = ann_specs([pass_spec("icall", {
         "prob": 100, "mode": "table"
