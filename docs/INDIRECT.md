@@ -1,61 +1,164 @@
-# Indirect passes: indbr, icall, indgv
+# Passes indiretos — Archaic
 
-The three passes are independent implementations. They do not include, link, or use
-`EncryptedPtrTable`, and they do not share a pointer pool, initializer, or guard.
+`indbr`, `icall` e `indgv` são implementações independentes. Nenhum deles
+inclui ou utiliza `EncryptedPtrTable`; não compartilham tabelas, pools de
+ponteiros, resolvers ou inicializadores globais. Os três também não usam
+`dlopen`/`dlsym`.
 
-## indbr — indirect basic-block branches
+## indbr — branches indiretos
 
-Converts eligible direct conditional and unconditional branches into `indirectbr`.
-Each destination is encoded independently in a function-local stack cell using XOR.
-The cell is written and read with volatile memory operations before the decoded
-block address is passed to `indirectbr`.
+Transforma branches condicionais/incondicionais elegíveis em `indirectbr`.
 
-- Scope: function-local only; `scope=module` is rejected.
-- Skips EH/funclet edges and unsupported CFG edges.
-- Splits critical edges before conversion when LLVM can do so safely.
-- Requires integral 64-bit pointers; other targets are left unchanged.
-- Uses stack storage, not a global table or global constructor.
+1. Cada destino recebe uma célula `alloca i64` própria na entry block.
+2. O endereço do destino é obtido por `blockaddress` e convertido para i64.
+3. Um mask é derivado em runtime do endereço da célula XOR um salt por aresta.
+4. O valor codificado é armazenado com `store volatile`.
+5. O pass executa `load volatile`, decodifica e produz o endereço para `indirectbr`.
 
-## icall — indirect function calls
+O salt literal não é a chave XOR final, mas isso é somente uma barreira modesta
+à leitura estática: o IR contém a derivação completa e não constitui criptografia.
 
-Each eligible direct `call` or `invoke` receives its own private scalar `i64`
-relative-address cell. The initializer stores:
+Elegibilidade e segurança:
+- Requer ponteiros integrais de 64 bits no address space 0.
+- Rejeita origem/destino em EH/funclet, terminadores EH explícitos, destinos
+  terminados em `unreachable` e blocos sem nó na `DominatorTree`.
+- Critical edges são divididas antes da conversão quando possível.
+- Qualquer alteração de CFG invalida as análises: o pass retorna
+  `PreservedAnalyses::none()`, inclusive quando uma divisão parcial não é seguida
+  de conversão.
+- Por padrão, branches dentro de loops são ignorados para reduzir custo em
+  caminhos potencialmente quentes. `loops=include` permite incluí-los.
+- `scope=module` não é suportado.
 
-`encoded = (target_address - cell_address) + key`
+Exemplo: `indbr(prob=70,maxSites=16,loops=skip)`.
 
-At the call site, the pass performs a volatile load, removes the key, adds the
-cell address, converts the result back to a function pointer, and replaces the
-called operand. Each call site has a distinct cell and key.
+## icall — chamadas indiretas
 
-- No `EncryptedPtrTable`, pointer array, runtime resolver, constructor, or guard.
-- Requires integral 64-bit pointers.
-- Only local-linkage or non-default-visibility targets are eligible. Imported,
-  default-visible/preemptible, vararg, intrinsic, already-indirect, generated,
-  inline-assembly, `musttail`, and `callbr` sites remain unchanged.
-- `external=include` does not override ELF interposition/PIC safety.
-- The implementation is always per-callsite; legacy `mode`, `cache`, and
-  `scope` options do not select alternate backends.
+Converte `CallInst` e `InvokeInst` diretas elegíveis em chamadas indiretas.
+Cada callsite possui um global escalar privado `i64` exclusivo.
 
-This is obfuscation, not cryptography. A static analyst can recover the
-relative-address arithmetic and key.
+Initializer:
 
-## indgv — indirect global references
+`encoded = (ptrtoint(target) - ptrtoint(cell)) + key`
 
-Rewrites eligible references to global variables through a private resolver
-created for the containing function. The resolver uses a switch over a constant
-global ID and returns the corresponding global address. It is separate from
-the call and branch passes; no pointer table or shared decoder is emitted.
+No callsite:
 
-- Scope: function-local only; `scope=module` is rejected.
-- TLS, non-zero address spaces, compiler metadata, special sections, appending
-  globals, and unsupported uses are skipped.
-- PHI and constant-expression uses are materialized only where insertion is
-  legal. EH-sensitive uses remain direct.
-- The resolver is private, noinline, optnone, and nounwind.
+`target = cell_address + (volatile_load(cell) - key)`
 
-## Compatibility and validation
+A célula é privada, alinhada em 8 bytes, `dso_local`, com metadata
+`obf.icall.cell`. O `indgv` ignora explicitamente essa metadata para não
+assumir a propriedade de células criadas pelo `icall`.
 
-The no-table implementations are intended for LLVM 21 / Android NDK r30,
-AArch64. The build and runtime behavior must still be verified on the target
-toolchain. Use `-obf-verbose` to inspect per-function conversion counts and
-skip reasons.
+Elegibilidade e preservação:
+- Requer integral pointers de 64 bits e address space 0.
+- Só transforma destinos com linkage local ou visibilidade ELF não-default.
+  Símbolos default-visible/preemptíveis e imports continuam diretos.
+- Ignora varargs, intrinsics, helpers gerados, chamadas já indiretas,
+  `musttail`, `callbr` e inline assembly.
+- Modifica somente o called operand do `CallBase`; o objeto original mantém
+  calling convention, atributos de retorno/parâmetro (`sret`, `byval`,
+  `signext`, `zeroext`), operand bundles, debug metadata e edges de
+  normal/unwind de `invoke`.
+- `external=include` não contorna as regras de PIC/interposição.
+- Por padrão, ignora callsites dentro de loops. `loops=include` permite
+  incluí-los.
+- `maxSites=N` limita o número de células por função; `0` não impõe limite.
+- Os parâmetros legados `mode`, `cache` e `scope` não selecionam backends.
+
+A expressão autorreferencial é uma hipótese de emissão ELF/PIC que deve ser
+validada com o `lld` exato do NDK r30. A validação isolada de IR não comprova
+`R_AARCH64_PREL64`, ausência de `TEXTREL`, `-z defs`, LTO ou runtime Android.
+A chave também é recuperável por análise estática; não é criptografia.
+
+## indgv — referências indiretas a globais
+
+Para cada função, o pass cria sob demanda um resolver privado que recebe um
+ID de 32 bits e retorna o endereço de uma global por meio de `switch`.
+Os IDs dos casos são aleatórios e dispersos por função; não são índices
+sequenciais. O resolver é independente e não compartilha dados com os outros
+passes.
+
+Materialização:
+- Referências diretas a `GlobalVariable` em instruções são substituídas por
+  chamadas ao resolver.
+- `ConstantExpr` aninhadas e constantes agregadas (arrays, structs e vetores
+  fixos) são percorridas e materializadas quando os opcodes e o ponto de
+  inserção são suportados.
+- PHI operands são resolvidos no predecessor correspondente, antes do
+  terminador, para que o valor domine a aresta.
+- O resolver é criado somente quando existe pelo menos uma referência que
+  pode ser reescrita.
+
+Limitações intencionais:
+- TLS, address spaces não-zero, appending globals, metadata/seções especiais,
+  globais pertencentes a outros passes e tipos não suportados permanecem diretos.
+- Aliases e usos em initializers de outras globais são module-level e não são
+  reescritos por este pass de função; referências através desses aliases podem
+  permanecer diretas.
+- EH/funclets, inline assembly, terminadores especiais e constant expressions
+  com opcode não suportado permanecem diretos.
+- O resolver é privado, `noinline`, `optnone` e `nounwind`. `optnone`
+  evita que o despacho seja reduzido a referências diretas durante a otimização,
+  mas aumenta tamanho de `.text` e limita otimizações do resolver.
+
+Exemplo: `indgv(prob=80,maxSites=24)`.
+
+## Opções compartilhadas
+
+| Opção | Comportamento |
+|---|---|
+| `prob=0..100` | Probabilidade de seleção. |
+| `maxSites=N` | Limite por função: branches/calls/globais conforme o pass. |
+| `level=1` | Defaults: probabilidade 40, limite 16. |
+| `level=2` | Defaults: probabilidade 70, limite 64. |
+| `level=3` | Defaults: probabilidade 100, sem limite. |
+| `loops=skip` | Padrão de `indbr` e `icall`: ignora blocos dentro de loops. |
+| `loops=include` | Permite transformar candidatos dentro de loops. |
+| `scope=module` | Rejeitado por `indbr` e `indgv`; ignorado por `icall`, que é sempre por callsite. |
+
+## Validação necessária
+
+### IR / verifier
+
+```bash
+opt -passes=obfuscation -S input.ll -o obf.ll -obf-seed=1 -obf-verbose
+opt -passes=verify obf.ll -disable-output
+opt -passes='default<O2>' obf.ll -S -o obf.o2.ll
+opt -passes=verify obf.o2.ll -disable-output
+```
+
+### AArch64 ELF PIC / shared object
+
+Use o clang e o lld fornecidos pelo NDK r30 (não um linker host genérico):
+
+```bash
+NDK_LLVM="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+"$NDK_LLVM/clang" --target=aarch64-linux-android24 -O0 -fPIC -c obf.ll -o obf.o
+"$NDK_LLVM/clang" --target=aarch64-linux-android24 -shared obf.o \
+  -Wl,-z,defs -Wl,-z,text -o libobf.so
+"$NDK_LLVM/llvm-readelf" -rW libobf.so
+"$NDK_LLVM/llvm-readelf" -dW libobf.so
+"$NDK_LLVM/llvm-objdump" -dr libobf.so
+```
+
+Repetir com `-O2`, LTO e ThinLTO, e verificar ausência de `TEXTREL`,
+relocações dinâmicas inesperadas e símbolos indefinidos. Para `icall`,
+inspecionar especialmente a relocação relativa da célula (esperada como
+`R_AARCH64_PREL64` ou equivalente suportado pelo lld da versão usada).
+
+### Casos de regressão obrigatórios
+
+- `indbr`: diamonds com PHI, critical edges, branches condicionais e
+  incondicionais, blocos inalcançáveis, loops quentes, landingpad/catchpad/
+  cleanuppad e destinos `unreachable`.
+- `icall`: `call` e `invoke`; local/hidden/protected/default-visible;
+  imports, COMDAT/linkonce_odr, LTO/ThinLTO; ABI com `sret`, `byval`,
+  `signext`, `zeroext`, operand bundles e exceções C++.
+- `indgv`: load/store de escalares e arrays, struct/array constants,
+  GEP/bitcast/ptrtoint aninhados, PHIs com múltiplos predecessores,
+  aliases, TLS, address spaces, atomic/volatile, inline asm e EH.
+- Todos: comparar execução baseline e ofuscada; medir tamanho do ELF,
+  número de relocations, custo por chamada/acesso e pressão de registradores.
+
+Os smoke tests do pipeline não substituem esses testes de link e runtime no
+dispositivo Android.
