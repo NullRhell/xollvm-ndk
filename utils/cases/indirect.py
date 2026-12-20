@@ -109,6 +109,12 @@ def register(reg: Registry, **_opts) -> None:
             src_override=globs(ann_gv), gates=["indgv_transformed"],
             category="pass")
 
+    reg.add(name="rt_indgv_nested_constexpr", passes=["indgv"],
+            ann_override=ann_gv,
+            src_override=programs.render(
+                "indirect.globals_constexpr", annotation=ann_gv),
+            gates=["indgv_nested_constexpr"], category="pass")
+
     reg.add(name="rt_indgv_atomic_volatile", passes=["indgv"],
             ann_override=ann_gv,
             src_override=programs.render(
