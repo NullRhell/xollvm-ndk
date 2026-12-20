@@ -20,6 +20,16 @@ def _private_scalar_cells(ir: str) -> list[str]:
     ]
 
 
+def _icall_elf_target(ir: str) -> bool:
+    match = re.search(r'target triple = "([^"]+)"', ir)
+    if not match:
+        return True
+    triple = match.group(1).lower()
+    return any(token in triple for token in (
+        "linux", "android", "freebsd", "netbsd", "openbsd", "solaris", "elf"
+    ))
+
+
 @register("indbr_transformed", needs="ir")
 def indbr_transformed(obf_ir: str) -> Optional[str]:
     body = _body(obf_ir)
@@ -44,6 +54,8 @@ def indbr_scope_rejected(obf_ir: str) -> Optional[str]:
 
 @register("icall_transformed", needs="ir")
 def icall_transformed(obf_ir: str) -> Optional[str]:
+    if not _icall_elf_target(obf_ir):
+        return None  # Relative scalar cells are intentionally ELF-only.
     body = _body(obf_ir)
     if not body:
         return "obf_target body missing"
@@ -65,6 +77,8 @@ def icall_transformed(obf_ir: str) -> Optional[str]:
 
 @register("icall_per_function_isolation", needs="ir")
 def icall_per_function_isolation(obf_ir: str) -> Optional[str]:
+    if not _icall_elf_target(obf_ir):
+        return None  # Relative scalar cells are intentionally ELF-only.
     primary = _body(obf_ir, "obf_target")
     secondary = _body(obf_ir, "obf_target_secondary")
     if not primary or not secondary:
@@ -81,6 +95,8 @@ def icall_per_function_isolation(obf_ir: str) -> Optional[str]:
 
 @register("icall_loop_skip", needs="ir")
 def icall_loop_skip(obf_ir: str) -> Optional[str]:
+    if not _icall_elf_target(obf_ir):
+        return None  # Relative scalar cells are intentionally ELF-only.
     body = _body(obf_ir)
     if re.search(r"call\b[^\n]*@outside_target\b", body):
         return "call outside the loop should have been converted"
@@ -91,6 +107,8 @@ def icall_loop_skip(obf_ir: str) -> Optional[str]:
 
 @register("icall_loop_include", needs="ir")
 def icall_loop_include(obf_ir: str) -> Optional[str]:
+    if not _icall_elf_target(obf_ir):
+        return None  # Relative scalar cells are intentionally ELF-only.
     body = _body(obf_ir)
     for callee in ("outside_target", "loop_target"):
         if re.search(rf"call\b[^\n]*@{callee}\b", body):
@@ -100,6 +118,8 @@ def icall_loop_include(obf_ir: str) -> Optional[str]:
 
 @register("icall_abi_invoke", needs="ir")
 def icall_abi_invoke(obf_ir: str) -> Optional[str]:
+    if not _icall_elf_target(obf_ir):
+        return None  # Relative scalar cells are intentionally ELF-only.
     body = _body(obf_ir)
     if not body:
         return "C++ ABI test caller body missing"
@@ -185,7 +205,9 @@ def indirect_combo_markers(obf_ir: str) -> Optional[str]:
     missing = []
     if "indirectbr" not in body:
         missing.append("indbr")
-    if "load volatile i64" not in body or "inttoptr i64" not in body:
+    if _icall_elf_target(obf_ir) and (
+        "load volatile i64" not in body or "inttoptr i64" not in body
+    ):
         missing.append("icall")
     if "__obf_indgv_resolve" not in obf_ir:
         missing.append("indgv")
