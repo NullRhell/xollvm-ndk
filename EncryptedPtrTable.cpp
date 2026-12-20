@@ -110,8 +110,9 @@ namespace llvm::obf {
 			return GV;
 		}
 
-		static void emitStores(IRBuilder<>& B, GlobalVariable* Table, uint64_t Key,
-			unsigned Base, ArrayRef<Constant*> Pointers) {
+		static void emitStores(IRBuilder<>& B, GlobalVariable* Table,
+			GlobalVariable* ShareTable, uint64_t Key, unsigned Base,
+			ArrayRef<Constant*> Pointers) {
 			LLVMContext& C = Table->getContext();
 			Type* I64 = Type::getInt64Ty(C);
 			auto* TableTy = cast<ArrayType>(Table->getValueType());
@@ -120,12 +121,33 @@ namespace llvm::obf {
 			for (unsigned i = 0; i < Pointers.size(); ++i) {
 				Value* Raw = B.CreatePtrToInt(Pointers[i], I64, "obf.enc.raw");
 				Value* Off = B.CreateSub(Raw, BaseV, "obf.enc.off");
-				Value* Enc = B.CreateXor(Off, KeyV, "obf.enc.xor");
-				Value* Gep = B.CreateInBoundsGEP(
+				Value* GepA = B.CreateInBoundsGEP(
 					TableTy, Table,
 					{ConstantInt::get(I64, 0), ConstantInt::get(I64, Base + i)},
-					"obf.enc.slot");
-				B.CreateStore(Enc, Gep)->setVolatile(true);
+					"obf.enc.share.a.slot");
+				if (ShareTable) {
+					auto* ShareTy = cast<ArrayType>(ShareTable->getValueType());
+					// Share A contains a per-slot mask. Share B is materialized
+					// from the runtime target address; neither global embeds a pointer.
+					uint64_t Mask = mix64(
+						Key ^ (0x9e3779b97f4a7c15ull *
+						       static_cast<uint64_t>(Base + i + 1)));
+					if (!Mask)
+						Mask = 0xd1b54a32d192ed03ull;
+					Value* MaskV = ConstantInt::get(I64, Mask);
+					Value* ShareB = B.CreateXor(
+						B.CreateXor(Off, KeyV, "obf.enc.share.b.key"),
+						MaskV, "obf.enc.share.b");
+					Value* GepB = B.CreateInBoundsGEP(
+						ShareTy, ShareTable,
+						{ConstantInt::get(I64, 0), ConstantInt::get(I64, Base + i)},
+						"obf.enc.share.b.slot");
+					B.CreateStore(MaskV, GepA)->setVolatile(true);
+					B.CreateStore(ShareB, GepB)->setVolatile(true);
+				} else {
+					Value* Enc = B.CreateXor(Off, KeyV, "obf.enc.xor");
+					B.CreateStore(Enc, GepA)->setVolatile(true);
+				}
 			}
 		}
 
@@ -138,16 +160,32 @@ namespace llvm::obf {
 		Type* I64 = Type::getInt64Ty(C);
 		auto* TableTy = cast<ArrayType>(Table->getValueType());
 		unsigned Index = Base + LocalIndex;
-		Value* Gep = B.CreateInBoundsGEP(
+		Value* GepA = B.CreateInBoundsGEP(
 			TableTy, Table,
 			{ConstantInt::get(I64, 0), ConstantInt::get(I64, Index)},
-			(Tag + ".slot").str());
-		LoadInst* Ld = B.CreateLoad(I64, Gep, (Tag + ".enc").str());
-		Ld->setVolatile(true);
-		Ld->setAlignment(Align(8));
-		Value* Off = B.CreateXor(Ld, ConstantInt::get(I64, Key), (Tag + ".off").str());
+			(Tag + ".share.a.slot").str());
+		LoadInst* ShareA = B.CreateLoad(I64, GepA, (Tag + ".share.a").str());
+		ShareA->setVolatile(true);
+		ShareA->setAlignment(Align(8));
+		Value* EncodedOffset = nullptr;
+		if (ShareTable) {
+			auto* ShareTy = cast<ArrayType>(ShareTable->getValueType());
+			Value* GepB = B.CreateInBoundsGEP(
+				ShareTy, ShareTable,
+				{ConstantInt::get(I64, 0), ConstantInt::get(I64, Index)},
+				(Tag + ".share.b.slot").str());
+			LoadInst* ShareB = B.CreateLoad(I64, GepB, (Tag + ".share.b").str());
+			ShareB->setVolatile(true);
+			ShareB->setAlignment(Align(8));
+			Value* Combined = B.CreateXor(ShareA, ShareB, (Tag + ".shares").str());
+			EncodedOffset = B.CreateXor(
+				Combined, ConstantInt::get(I64, Key), (Tag + ".off").str());
+		} else {
+			EncodedOffset = B.CreateXor(
+				ShareA, ConstantInt::get(I64, Key), (Tag + ".off").str());
+		}
 		Value* BaseV = B.CreatePtrToInt(Table, I64, (Tag + ".base").str());
-		Value* Addr = B.CreateAdd(Off, BaseV, (Tag + ".addr").str());
+		Value* Addr = B.CreateAdd(EncodedOffset, BaseV, (Tag + ".addr").str());
 		return B.CreateIntToPtr(Addr, PointerType::getUnqual(C), (Tag + ".ptr").str());
 	}
 
@@ -164,7 +202,7 @@ namespace llvm::obf {
 	}
 
 	EncryptedPtrTable EncryptedPtrTable::buildFunctionTable(Module& M, StringRef Name,
-		uint64_t KeyIn, ArrayRef<Constant*> Pointers) {
+		uint64_t KeyIn, ArrayRef<Constant*> Pointers, bool DualShare) {
 		EncryptedPtrTable T;
 		if (Pointers.empty())
 			return T;
@@ -176,11 +214,15 @@ namespace llvm::obf {
 		std::string GuardName = (".obf." + Name + ".guard").str();
 		std::string InitName = ("__obf_" + Name + "_init").str();
 		T.Table = makeTable(M, TabName, T.Count);
+		if (DualShare) {
+			std::string ShareName = (".obf." + Name + ".share").str();
+			T.ShareTable = makeTable(M, ShareName, T.Count);
+		}
 		T.Guard = makeGuard(M, GuardName);
 		T.InitFn = makeInitFunction(M, InitName, T.Guard, T.PublishInst);
 
 		IRBuilder<> B(T.PublishInst);
-		emitStores(B, T.Table, T.Key, /*Base=*/0, Pointers);
+		emitStores(B, T.Table, T.ShareTable, T.Key, /*Base=*/0, Pointers);
 		return T;
 	}
 
@@ -245,7 +287,7 @@ namespace llvm::obf {
 		T.Count = (unsigned)Pointers.size();
 
 		IRBuilder<> B(T.PublishInst);
-		emitStores(B, T.Table, T.Key, T.Base, Pointers);
+		emitStores(B, T.Table, nullptr, T.Key, T.Base, Pointers);
 		return T;
 	}
 
