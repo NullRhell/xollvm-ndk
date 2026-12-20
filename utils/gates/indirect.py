@@ -149,15 +149,15 @@ def indgv_nested_constexpr(obf_ir: str) -> Optional[str]:
     return None
 
 
-@register("indgv_phi_incoming", needs="ir")
-def indgv_phi_incoming(obf_ir: str) -> Optional[str]:
+@register("indgv_conditional_pointer", needs="ir")
+def indgv_conditional_pointer(obf_ir: str) -> Optional[str]:
     body = _body(obf_ir)
     if "@g_phi_a" in body or "@g_phi_b" in body:
-        return "direct global address survived in PHI incoming value"
-    if "phi ptr" not in body:
-        return "fixture did not produce the expected pointer PHI"
+        return "direct global address survived in conditional pointer selection"
+    if "select i1" not in body and "phi ptr" not in body:
+        return "fixture did not produce a conditional pointer selection"
     if "__obf_indgv_resolve" not in obf_ir:
-        return "private resolver for PHI incoming values is missing"
+        return "private resolver for conditional pointer selection is missing"
     return None
 
 
