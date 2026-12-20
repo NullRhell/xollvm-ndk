@@ -31,6 +31,8 @@ namespace llvm::obf {
 	class EncryptedPtrTable {
 	public:
 		GlobalVariable* Table = nullptr;
+		/// Second XOR share, present only for the dual-share encoding.
+		GlobalVariable* ShareTable = nullptr;
 		GlobalVariable* Guard = nullptr;
 		Function* InitFn = nullptr;
 		Instruction* PublishInst = nullptr;
@@ -48,9 +50,10 @@ namespace llvm::obf {
 		/// Call the synchronized initializer at function entry.
 		void arm(Function& F) const;
 
-		/// Private per-function table sized exactly to Pointers.
+		/// Private per-function table sized exactly to Pointers. When DualShare
+		/// is true, each encoded relative pointer is split across two globals.
 		static EncryptedPtrTable buildFunctionTable(Module& M, StringRef Name,
-			uint64_t Key, ArrayRef<Constant*> Pointers);
+			uint64_t Key, ArrayRef<Constant*> Pointers, bool DualShare = false);
 
 		/// Module-scoped table (fixed capacity). Returns an empty table when
 		/// the shared capacity is exhausted; the caller should fall back to
