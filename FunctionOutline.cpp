@@ -186,7 +186,7 @@ PreservedAnalyses FunctionOutlinePass::run(Function &F,
 
     SetVector<Value *> Inputs, Outputs;
     Extractor.findInputsOutputs(Inputs, Outputs, SinkCandidates);
-    if (hasUnsafeOutlineInputs(Inputs))
+    if (hasUnsafeOutlineInputs(Inputs) || Outputs.size() > 1)
       continue;
 
     // Only extract when outputs can be represented directly by the helper's
