@@ -1,4 +1,4 @@
-name: Build LLVM 21 Windows NDK (GNU default triple)
+name: "Build • LLVM 21 • Windows NDK"
 
 # Windows-only rebuild of the xollvm LLVM 21.1.8 toolchain for the Android NDK r30.
 # Mirrors the windows-2022 "toolchain" job of build.yml, with ONE change:
