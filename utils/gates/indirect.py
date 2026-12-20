@@ -137,6 +137,18 @@ def indgv_transformed(obf_ir: str) -> Optional[str]:
     return None
 
 
+@register("indgv_nested_constexpr", needs="ir")
+def indgv_nested_constexpr(obf_ir: str) -> Optional[str]:
+    body = _body(obf_ir)
+    if "@g_constexpr" in body:
+        return "direct @g_constexpr reference survived nested ConstantExpr rewrite"
+    if "ptrtoint" not in body or "getelementptr" not in body:
+        return "nested ptrtoint/GEP expression was not materialized into instructions"
+    if "__obf_indgv_resolve" not in obf_ir:
+        return "private resolver for nested ConstantExpr is missing"
+    return None
+
+
 @register("indgv_atomic_volatile", needs="ir")
 def indgv_atomic_volatile(obf_ir: str) -> Optional[str]:
     body = _body(obf_ir)
