@@ -32,7 +32,7 @@ jobs:
       llvm_ref: ${{ inputs.llvm22_ref }}
 
   build23:
-    uses: ./.github/workflows/build.yml
+    uses: ./.github/workflows/10-build-reusable.yml
     with:
       llvm_major: '23'
       llvm_ref: ${{ inputs.llvm23_ref }}
