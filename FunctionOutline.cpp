@@ -89,7 +89,7 @@ static bool isOutlineCandidate(const Function &F, const BasicBlock &BB,
 
     if (const auto *CB = dyn_cast<CallBase>(&I)) {
       if (CB->isMustTailCall() || CB->isInlineAsm() ||
-          CB->hasOperandBundles() || CB->getFunctionType()->isVarArg() ||
+          CB->getNumOperandBundles() != 0 || CB->getFunctionType()->isVarArg() ||
           CB->hasFnAttr(Attribute::ReturnsTwice) ||
           isFrameSensitiveCall(*CB))
         return false;
@@ -179,7 +179,12 @@ PreservedAnalyses FunctionOutlinePass::run(Function &F,
     if (!Extractor.isEligible())
       continue;
 
-    SetVector<Value *> Inputs, Outputs, SinkCandidates;
+    CodeExtractorAnalysisCache CEAC(F);
+    SetVector<Value *> SinkCandidates, HoistCandidates;
+    BasicBlock *CommonExit = nullptr;
+    Extractor.findAllocas(CEAC, SinkCandidates, HoistCandidates, CommonExit);
+
+    SetVector<Value *> Inputs, Outputs;
     Extractor.findInputsOutputs(Inputs, Outputs, SinkCandidates);
     if (hasUnsafeOutlineInputs(Inputs))
       continue;
@@ -197,7 +202,6 @@ PreservedAnalyses FunctionOutlinePass::run(Function &F,
     if (UnsafeOutput)
       continue;
 
-    CodeExtractorAnalysisCache CEAC(F);
     Function *OutlinedFn = Extractor.extractCodeRegion(CEAC);
     if (!OutlinedFn)
       continue;
