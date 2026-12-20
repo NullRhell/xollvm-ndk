@@ -61,7 +61,7 @@ static bool nameBlocked(StringRef Name) {
 static bool isEligibleGlobal(const GlobalVariable *GV) {
   if (!GV || GV->isThreadLocal() || GV->getAddressSpace() != 0 ||
       nameBlocked(GV->getName()) || GV->hasMetadata("obf.owned.se") ||
-      GV->hasAppendingLinkage())
+      GV->hasMetadata("obf.icall.cell") || GV->hasAppendingLinkage())
     return false;
 
   if (GV->hasSection()) {
