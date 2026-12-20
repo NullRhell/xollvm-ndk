@@ -247,14 +247,17 @@ PreservedAnalyses IndirectCallPass::run(Function &F,
     Mode = PC->params.at("mode");
   for (char &Ch : Mode)
     Ch = static_cast<char>(std::tolower(static_cast<unsigned char>(Ch)));
-  if (Mode != "resolver" && Mode != "table") {
+  if (Mode == "dual-share" || Mode == "dualshare")
+    Mode = "dual";
+  if (Mode != "resolver" && Mode != "table" && Mode != "dual") {
     errs() << "[icall] " << F.getName() << ": invalid mode '" << Mode
-           << "' (expected resolver or table)\n";
+           << "' (expected resolver, table, or dual)\n";
     return PreservedAnalyses::all();
   }
-  if (Mode == "resolver" && Cfg.moduleScope) {
+  if ((Mode == "resolver" || Mode == "dual") && Cfg.moduleScope) {
     errs() << "[icall] " << F.getName()
-           << ": mode=resolver requires scope=function; use mode=table for module scope\n";
+           << ": mode=" << Mode
+           << " requires scope=function; use mode=table for module scope\n";
     return PreservedAnalyses::all();
   }
 
@@ -340,7 +343,6 @@ PreservedAnalyses IndirectCallPass::run(Function &F,
   } else {
     DenseMap<Function *, unsigned> SlotOf;
     SmallVector<Constant *, 32> Ptrs;
-
     auto SlotFor = [&](Function *Callee) -> unsigned {
       auto It = SlotOf.find(Callee);
       if (It != SlotOf.end())
@@ -350,16 +352,21 @@ PreservedAnalyses IndirectCallPass::run(Function &F,
       SlotOf[Callee] = Idx;
       return Idx;
     };
-
     for (CallBase *CB : Sites)
       SlotFor(CB->getCalledFunction());
     CalleeCount = static_cast<unsigned>(Ptrs.size());
 
-    std::string Name = "icall." + symSuffix(F);
+    const bool DualShare = Mode == "dual";
+    std::string Name = DualShare
+                           ? "icall.dual." + symSuffix(F)
+                           : "icall." + symSuffix(F);
     uint64_t Key = Ctx.R.fork("key").u64();
     llvm::obf::EncryptedPtrTable Table;
-
-    if (Cfg.moduleScope) {
+    if (DualShare) {
+      // Keep the first dual-share implementation function-local.
+      Table = llvm::obf::EncryptedPtrTable::buildFunctionTable(
+          *F.getParent(), Name, Key, Ptrs, /*DualShare=*/true);
+    } else if (Cfg.moduleScope) {
       uint64_t ModKey = llvm::obf::mix64(
           Ctx.MasterSeed ^ llvm::obf::fnv1a64("icall.module"));
       Table = llvm::obf::EncryptedPtrTable::buildModuleTable(
@@ -375,10 +382,8 @@ PreservedAnalyses IndirectCallPass::run(Function &F,
       Table = llvm::obf::EncryptedPtrTable::buildFunctionTable(
           *F.getParent(), Name, Key, Ptrs);
     }
-
     if (Table.empty())
       return PreservedAnalyses::all();
-
     Table.arm(F);
     for (CallBase *CB : Sites) {
       Function *Callee = CB->getCalledFunction();
