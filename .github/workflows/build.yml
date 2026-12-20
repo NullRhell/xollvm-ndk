@@ -1,12 +1,12 @@
 name: Build (reusable)
 
-# Reusable build for ONE stock-LLVM version. Called by release.yml once per
-# supported LLVM major (22, 23). Produces, for that version:
+# Reusable build for one stock-LLVM version. Build 0.2 calls this for
+# llvmorg-21.1.8. Produces, for that version:
 #   * toolchain  — stock LLVM + clang/opt with the obfuscator linked in
 #                  statically (LLVM_EXTERNAL_PROJECTS extension), Linux + Windows.
 #   * plugin       — loadable Obfuscator.so (-fpass-plugin), Linux.
 #   * plugin-macos — loadable Obfuscator.dylib (-fpass-plugin), macOS arm64.
-# Artifacts are suffixed with `llvm<major>` so both versions coexist in one run.
+# Artifacts are suffixed with `llvm<major>` so versioned toolchains can coexist in one run.
 on:
   workflow_call:
     inputs:

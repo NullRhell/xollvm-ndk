@@ -1,7 +1,8 @@
-name: "Build 0.1"
+name: "Build 0.2 — LLVM 21.1.8"
 
-# Windows x64, Linux x86_64 e macOS ARM64.
-# Execução solicitada pelo usuário: rebuild completo Build 0.1.
+# Build 0.2: host toolchains for Windows, Linux x86_64, Linux ARM64 and macOS ARM64,
+# loadable plugins for Linux/macOS, plus the Windows NDK r30 GNU-triple toolchain.
+# A push whose commit message contains [release] publishes v0.2.0 after every build succeeds.
 on:
   push:
     branches: [Archaic]
@@ -9,13 +10,12 @@ on:
     branches: [Archaic]
   workflow_dispatch:
 
-# Mantém somente a execução mais recente deste fluxo por branch.
 concurrency:
-  group: build-0-1-toolchains-${{ github.ref }}
+  group: build-0-2-toolchains-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build21:
@@ -23,3 +23,46 @@ jobs:
     with:
       llvm_major: '21'
       llvm_ref: 'llvmorg-21.1.8'
+
+  build-ndk:
+    uses: ./.github/workflows/build-llvm21-win-ndk.yml
+
+  publish:
+    name: Publish Build 0.2 release
+    if: github.event_name == 'push' && contains(github.event.head_commit.message, '[release]')
+    needs: [build21, build-ndk]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout release notes
+        uses: actions/checkout@v4
+
+      - name: Download all build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Generate SHA-256 manifest
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$(find artifacts -maxdepth 1 -type f -print -quit)"
+          cd artifacts
+          find . -maxdepth 1 -type f ! -name SHA256SUMS.txt -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v0.2.0
+          target_commitish: ${{ github.sha }}
+          name: "xOLLVM Build 0.2 — LLVM 21.1.8 / NDK r30"
+          body_path: .github/RELEASE_NOTES_v0.2.md
+          draft: false
+          prerelease: false
+          files: artifacts/*
+          fail_on_unmatched_files: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

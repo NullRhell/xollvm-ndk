@@ -2,27 +2,31 @@
 
 Este guia cobre a linha **LLVM 21.1.8** da branch `Archaic`, incluindo builds de host, integração com Android NDK r30 e execução no Termux.
 
-## 1. Matriz de toolchains
+## 1. Matriz de toolchains — Build 0.2
 
 | Plataforma | Workflow | Artefato |
 |---|---|---|
-| Windows x64 | [Build LLVM 21](../.github/workflows/build-llvm21.yml) | Clang + opt + llvm-objcopy com xOLLVM integrado |
+| Windows x64 | [Build 0.2](../.github/workflows/build-llvm21.yml) | Clang + opt + llvm-objcopy com xOLLVM integrado |
 | Linux x86_64 | [Build LLVM 21](../.github/workflows/build-llvm21.yml) | Clang + opt + llvm-objcopy com xOLLVM integrado |
 | Linux ARM64 | [Build LLVM 21](../.github/workflows/build-llvm21.yml) | Clang + opt + llvm-objcopy com xOLLVM integrado |
 | macOS ARM64 | [Build LLVM 21](../.github/workflows/build-llvm21.yml) | Clang + opt + llvm-objcopy com xOLLVM integrado |
-| Windows / Android NDK r30 | [Build Windows NDK](../.github/workflows/build-llvm21-win-ndk.yml) | Toolchain Windows com triple padrão GNU |
+| Windows / Android NDK r30 | [Build 0.2 — Windows NDK](../.github/workflows/build-llvm21-win-ndk.yml) | Toolchain Windows com triple padrão GNU |
 | Termux / Android ARM64 | [Script local](../scripts/build-termux.sh) | Build para o LLVM instalado no Termux; não é um NDK completo |
 
-O workflow LLVM 21 roda em push e pull request para `Archaic`, além de aceitar execução manual. Cada sistema é um job independente. O workflow NDK é separado porque usa configurações específicas para o host Windows e integração Android Studio.
+O workflow Build 0.2 roda em push e pull request para `Archaic`, além de aceitar execução manual. O job reutilizável do Windows NDK r30 é chamado pelo workflow principal, portanto seus artefatos entram na mesma execução e na release. Ele também pode ser executado isoladamente.
 
-## 2. Baixar os artefatos
+## 2. Baixar os artefatos da Build 0.2
 
 1. Abra [GitHub Actions](https://github.com/YanRhell/xollvm-ndk/actions/workflows/build-llvm21.yml).
 2. Escolha uma execução concluída.
 3. Abra o job da plataforma desejada e baixe o artefato correspondente.
 4. Extraia o pacote e confira os executáveis em `bin/`: `clang`, `opt` e `llvm-objcopy`.
 
-Para Android Studio no Windows, execute também o workflow NDK r30 e baixe `xollvm-windows-llvm21-ndk-gnu-triple`. Mantenha uma cópia original do NDK para rollback.
+Para Android Studio no Windows, baixe também o artefato `xollvm-windows-llvm21-ndk-gnu-triple`. Mantenha uma cópia original do NDK para rollback.
+
+### Release v0.2.0
+
+Quando todos os jobs terminam com sucesso, um push para `Archaic` cujo commit message contém `[release]` publica `v0.2.0`. A release reúne os pacotes Windows/Linux/macOS, os plugins carregáveis, o pacote Windows NDK r30 e `SHA256SUMS.txt`. A publicação é automática e pública; não use o marcador em commits comuns.
 
 ## 3. Compilar o plugin carregável no Linux
 
