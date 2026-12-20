@@ -825,9 +825,12 @@ function**, with a local ID map and (by default) a private atomic cache per
 unique callee. The resolver dispatches by ID on a cache miss; cache hits still
 pay for one resolver call and an atomic acquire load.
 
-`mode=table` selects the legacy encrypted pointer table. It supports
-`scope=function` or `scope=module`; resolver mode requires
-`scope=function`. External declarations such as libc and Android APIs are
+`mode=table` selects the legacy relative-pointer table and supports
+`scope=function` or `scope=module`. `mode=dual` splits each relative address
+into two XOR shares stored in separate private tables; both shares are loaded
+volatile and reconstructed at the call site. Dual-share currently requires
+`scope=function`. Resolver and dual-share modes require `scope=function`.
+External declarations such as libc and Android APIs are
 left as direct imports by default. `external=include` routes them through the selected indirection mode; it does **not** hide their names or remove ELF dependencies.
 This pass does not use `dlopen`/`dlsym` to mask imports.
 
@@ -845,9 +848,9 @@ forwarding wrapper, while wrapper bodies are not recursively transformed.
 | `prob` | 100 | 0–100 | Probability (%) of converting an eligible call. |
 | `maxSites` / `max` / `sites` | 0 | 0–100000 | Cap on converted calls (0 = no cap). |
 | `level` | 0 | 0–3 | Presets for probability and maxSites. |
-| `mode` | `resolver` | `resolver` / `table` | Per-function runtime resolver or legacy encrypted pointer table. |
+| `mode` | `resolver` | `resolver` / `table` / `dual` | Runtime resolver, legacy relative-pointer table, or per-function dual-XOR-share table. `dual-share` is also accepted. |
 | `cache` | 1 | 0 / 1, false / true, off / on | Atomic per-callee cache; used only by resolver mode. |
-| `scope` | `function` | `function` / `module` | Resolver requires function; table mode supports both. |
+| `scope` | `function` | `function` / `module` | Resolver and dual-share require function; table mode supports both. |
 | `external` | `skip` | `skip` / `include` | Whether external declarations are routed through the resolver; imports remain visible. |
 
 ```c
