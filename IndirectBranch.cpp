@@ -190,10 +190,11 @@ PreservedAnalyses IndirectBranchPass::run(Function& F, FunctionAnalysisManager& 
 	Sites.reserve(Candidates.size());
 	for (Instruction* Term : Candidates) {
 		SmallVector<Instruction*, 4> SplitTerms;
-		if (!splitCriticalEdges(Term, SplitTerms))
-			continue;
+		const bool EdgesReady = splitCriticalEdges(Term, SplitTerms);
 		if (!SplitTerms.empty())
 			SplitAny = true;
+		if (!EdgesReady)
+			continue;
 		// Re-read successors after any splits.
 		BranchSite S;
 		if (!buildSite(Term, S))
