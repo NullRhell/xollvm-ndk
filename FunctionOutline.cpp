@@ -16,6 +16,7 @@
 #include "llvm/Transforms/Obfuscator/ObfuscationConfig.h"
 #include "llvm/Transforms/Obfuscator/ObfuscationOptions.h"
 #include "llvm/Transforms/Obfuscator/PassCtx.h"
+#include "llvm/Transforms/Obfuscator/Utils.h"
 #include "llvm/Transforms/Utils/CodeExtractor.h"
 
 #include <string>
