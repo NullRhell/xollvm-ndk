@@ -209,34 +209,29 @@ static Function *buildPolymorphicResolver(Function &Owner,
   BasicBlock *Invalid = BasicBlock::Create(C, "invalid", Resolver);
   Argument *Id = Resolver->getArg(0);
   Id->setName("callee.id");
-  IRBuilder<> EB(Entry);
-  EB.CreateBr(BasicBlock::Create(C, "poly.test.0", Resolver));
 
+  SmallVector<BasicBlock *, 32> Tests;
+  SmallVector<BasicBlock *, 32> Hits;
   for (unsigned Pos = 0; Pos < Order.size(); ++Pos) {
-    BasicBlock *Test = nullptr;
-    for (BasicBlock &BB : *Resolver)
-      if (BB.getName() == "poly.test." + std::to_string(Pos)) {
-        Test = &BB;
-        break;
-      }
-    if (!Test)
-      return nullptr;
-    BasicBlock *Next = Pos + 1 < Order.size()
-                           ? BasicBlock::Create(C, "poly.test." +
-                                                       std::to_string(Pos + 1),
-                                                Resolver)
-                           : Invalid;
-    BasicBlock *Hit = BasicBlock::Create(C, "poly.hit." +
-                                                 std::to_string(Pos),
-                                         Resolver);
-    IRBuilder<> TB(Test);
+    Tests.push_back(BasicBlock::Create(
+        C, "poly.test." + std::to_string(Pos), Resolver));
+    Hits.push_back(BasicBlock::Create(
+        C, "poly.hit." + std::to_string(Pos), Resolver));
+  }
+
+  IRBuilder<> EB(Entry);
+  EB.CreateBr(Tests.front());
+  for (unsigned Pos = 0; Pos < Order.size(); ++Pos) {
+    BasicBlock *Next = Pos + 1 < Order.size() ? Tests[Pos + 1] : Invalid;
+    IRBuilder<> TB(Tests[Pos]);
     Value *Match = TB.CreateICmpEQ(
         Id, ConstantInt::get(cast<IntegerType>(I32), Order[Pos]),
         "poly.id.match");
-    TB.CreateCondBr(Match, Hit, Next);
-    IRBuilder<> HB(Hit);
+    TB.CreateCondBr(Match, Hits[Pos], Next);
+    IRBuilder<> HB(Hits[Pos]);
     HB.CreateRet(Callees[Order[Pos]]);
   }
+
   IRBuilder<> IB(Invalid);
   IB.CreateRet(ConstantPointerNull::get(cast<PointerType>(PtrTy)));
   return Resolver;
