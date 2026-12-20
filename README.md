@@ -14,6 +14,7 @@ Consulte [`docs/CALLS.md`](docs/CALLS.md) para a arquitetura dos passes de chama
 | Usar anotações e parâmetros | [Guia do usuário](docs/USER.md) |
 | Escolher perfis e selecionar funções | [Perfis](docs/PERFIS.md) |
 | Particionar loops individualmente | [Function Partitioning](docs/FUNCTION_PARTITIONING.md) |
+| Extrair blocos básicos para helpers | [Function Outline](docs/FUNCTION_OUTLINE.md) |
 | Embaralhar operações independentes | [Shuffle Operations](docs/SHUFFLE_OPERATIONS.md) |
 | Ofuscar acessos a campos de structs | [Struct Access](docs/STRUCT_ACCESS.md) |
 | Alias Access em variáveis locais | [Alias Access](docs/ALIAS_ACCESS.md) |
