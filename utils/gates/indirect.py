@@ -115,6 +115,10 @@ def icall_dual_share_transformed(obf_ir: str) -> Optional[str]:
         return "runtime initializer must materialize both target addresses"
     if len(re.findall(r"store volatile i64", obf_ir)) < 4:
         return "runtime initializer must publish both shares for each target"
+    if ".guard" not in obf_ir or "cmpxchg" not in obf_ir:
+        return "dual-share initializer is missing its atomic initialization guard"
+    if "load atomic i8" not in obf_ir or "store atomic i8" not in obf_ir:
+        return "dual-share initializer is missing acquire/release publication"
     if "__obf_icall_resolver_" in obf_ir:
         return "dual-share mode unexpectedly emitted the resolver backend"
     return None
