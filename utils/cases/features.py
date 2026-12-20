@@ -8,6 +8,15 @@ from ._common import Registry, ann_extra
 
 
 def register(reg: Registry, **_opts) -> None:
+    _FOUTLINE = "obf: foutline(prob=100,maxSites=1,minInsts=5,maxInsts=40)"
+    reg.add(
+        name="rt_foutline_scalar_block", passes=["foutline"],
+        ann_override=_FOUTLINE,
+        src_override=programs.render(
+            "foutline.basic", annotation=_FOUTLINE),
+        gates=["foutline"], category="feature",
+    )
+
     _LINEAR_MBA = "obf: mba(strategy=linear,prob=100,maxSites=32)"
     for op in ("and", "or", "xor"):
         reg.add(
