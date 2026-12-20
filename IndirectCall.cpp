@@ -357,7 +357,7 @@ PreservedAnalyses IndirectCallPass::run(Function &F,
   }
 
   bool UseCache = true;
-  if (!parseCachePolicy(*PC, UseCache)) {
+  if (Mode == "resolver" && !parseCachePolicy(*PC, UseCache)) {
     errs() << "[icall] " << F.getName()
            << ": cache must be 0/1, false/true, or off/on\n";
     return PreservedAnalyses::all();
