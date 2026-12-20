@@ -217,9 +217,6 @@ static Function *buildPolymorphicResolver(Function &Owner,
     Value *InRange = EB.CreateICmpULT(
         Id, ConstantInt::get(cast<IntegerType>(I32), Callees.size()),
         "poly.id.valid");
-    BasicBlock *TreeRoot = BasicBlock::Create(C, "poly.tree.root", Resolver);
-    EB.CreateCondBr(InRange, TreeRoot, Invalid);
-
     unsigned NodeIndex = 0;
     std::function<BasicBlock *(unsigned, unsigned)> BuildTree =
         [&](unsigned Begin, unsigned End) -> BasicBlock * {
@@ -240,12 +237,8 @@ static Function *buildPolymorphicResolver(Function &Owner,
       NB.CreateCondBr(GoRight, Right, Left);
       return Node;
     };
-    // BuildTree creates the root node itself; redirect the entry guard to it.
     BasicBlock *Root = BuildTree(0, static_cast<unsigned>(Callees.size()));
-    TreeRoot->eraseFromParent();
-    Entry->getTerminator()->eraseFromParent();
-    IRBuilder<> Rewire(Entry);
-    Rewire.CreateCondBr(InRange, Root, Invalid);
+    EB.CreateCondBr(InRange, Root, Invalid);
   } else {
     SmallVector<BasicBlock *, 32> Tests;
     SmallVector<BasicBlock *, 32> Hits;
