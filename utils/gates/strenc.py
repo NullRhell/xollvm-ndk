@@ -83,8 +83,9 @@ def strenc_percent_literal(obf_ir: str) -> Optional[str]:
     # A percent in ordinary text is not a printf directive and should be
     # encrypted by default. A real "%s" format directive stays plaintext
     # unless encfmt=1 is explicitly requested.
-    if "100% complete" in obf_ir:
-        return "ordinary percent-containing text remained plaintext"
+    for phrase in ("100% complete", "50% discount", "10% of target"):
+        if phrase in obf_ir:
+            return f"ordinary percent-containing text remained plaintext: {phrase!r}"
     if "%s" not in obf_ir:
         return "printf format string was unexpectedly encrypted by default"
     return None
@@ -94,8 +95,9 @@ def strenc_percent_literal(obf_ir: str) -> Optional[str]:
 def strenc_format_optin(obf_ir: str) -> Optional[str]:
     # encfmt=1 should encrypt both the format directive and ordinary
     # percent-containing text in this isolated fixture.
-    if "100% complete" in obf_ir:
-        return "ordinary percent-containing text remained plaintext with encfmt=1"
+    for phrase in ("100% complete", "50% discount", "10% of target"):
+        if phrase in obf_ir:
+            return f"ordinary percent-containing text remained plaintext with encfmt=1: {phrase!r}"
     if "%s" in obf_ir:
         return "printf format directive remained plaintext despite encfmt=1"
     if "__strenc_chacha_decrypt" not in obf_ir:
