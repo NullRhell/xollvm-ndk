@@ -7,9 +7,9 @@ Este guia cobre a linha **LLVM 21.1.8** da branch `Archaic`, incluindo builds de
 | Plataforma | Workflow | Artefato |
 |---|---|---|
 | Windows x64 | [Build 0.2](../.github/workflows/build-llvm21.yml) | Clang + opt + llvm-objcopy com xOLLVM integrado |
-| Linux x86_64 | [Build LLVM 21](../.github/workflows/build-llvm21.yml) | Clang + opt + llvm-objcopy com xOLLVM integrado |
-| Linux ARM64 | [Build LLVM 21](../.github/workflows/build-llvm21.yml) | Clang + opt + llvm-objcopy com xOLLVM integrado |
-| macOS ARM64 | [Build LLVM 21](../.github/workflows/build-llvm21.yml) | Clang + opt + llvm-objcopy com xOLLVM integrado |
+| Linux x86_64 | [Build 0.2](../.github/workflows/build-llvm21.yml) | Clang + opt + llvm-objcopy com xOLLVM integrado |
+| Linux ARM64 | [Build 0.2](../.github/workflows/build-llvm21.yml) | Clang + opt + llvm-objcopy com xOLLVM integrado |
+| macOS ARM64 | [Build 0.2](../.github/workflows/build-llvm21.yml) | Clang + opt + llvm-objcopy com xOLLVM integrado |
 | Windows / Android NDK r30 | [Build 0.2 — Windows NDK](../.github/workflows/build-llvm21-win-ndk.yml) | Toolchain Windows com triple padrão GNU |
 | Termux / Android ARM64 | [Script local](../scripts/build-termux.sh) | Build para o LLVM instalado no Termux; não é um NDK completo |
 

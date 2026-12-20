@@ -39,15 +39,17 @@ Consulte [`docs/CALLS.md`](docs/CALLS.md) para a arquitetura dos passes de chama
 - `vm`: virtualização de funções elegíveis.
 - Binary Watermarking: `-obf-watermark` insere mensagens/ASCII art no código compilado, com referência preservada para IDA/Ghidra; `binary_watermark.py` grava metadados pós-link na seção `.xollvm`.
 
-## Toolchains e builds automatizados
+## Build 0.2 — toolchains e release
 
-O workflow [Build LLVM 21](.github/workflows/build-llvm21.yml) compila a distribuição integrada para Windows x64, Linux x86_64, Linux ARM64 e macOS ARM64.
+A **Build 0.2** usa LLVM 21.1.8 e Android NDK r30. O workflow principal compila:
 
-O workflow [Windows NDK r30](.github/workflows/build-llvm21-win-ndk.yml) compila a distribuição Windows com triple padrão GNU para integração com Android Studio.
+- Windows x64, Linux x86_64, Linux ARM64 e macOS ARM64 (Clang + opt + llvm-objcopy com xOLLVM integrado).
+- Plugins carregáveis para Linux x86_64 e macOS ARM64.
+- Windows x64 com triple padrão GNU, preparado para integração com Android Studio/NDK r30.
 
-[Executar builds LLVM 21](https://github.com/YanRhell/xollvm-ndk/actions/workflows/build-llvm21.yml) · [Build Windows NDK](https://github.com/YanRhell/xollvm-ndk/actions/workflows/build-llvm21-win-ndk.yml)
+[Executar/consultar Build 0.2](https://github.com/YanRhell/xollvm-ndk/actions/workflows/build-llvm21.yml) · [Workflow Windows NDK r30](https://github.com/YanRhell/xollvm-ndk/actions/workflows/build-llvm21-win-ndk.yml) · [Release v0.2.0](https://github.com/YanRhell/xollvm-ndk/releases/tag/v0.2.0)
 
-As distribuições host incluem Clang, opt e llvm-objcopy. O build host não gera automaticamente binários Android para todas as ABIs: valide `arm64-v8a`, `armeabi-v7a`, `x86` e `x86_64` separadamente.
+A release `v0.2.0` é publicada automaticamente somente quando um commit enviado à branch `Archaic` contém `[release]` na mensagem e todos os jobs terminam com sucesso. Ela inclui os pacotes, plugins e um manifesto SHA-256. As distribuições host não são binários Android para todas as ABIs: valide `arm64-v8a`, `armeabi-v7a`, `x86` e `x86_64` separadamente.
 
 ## Exemplo de anotação por função
 
