@@ -293,7 +293,12 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           cd install
-          tar --zstd -cf ../xollvm-linux-llvm${{ inputs.llvm_major }}-Release.tar.zst .
+          case "${{ matrix.os }}" in
+            linux) ARCH=x86_64 ;;
+            linux-arm64) ARCH=arm64 ;;
+            *) echo "Unsupported Linux matrix entry: ${{ matrix.os }}" >&2; exit 1 ;;
+          esac
+          tar --zstd -cf "../xollvm-linux-${ARCH}-llvm${{ inputs.llvm_major }}-Release.tar.zst" .
 
       - name: Package (macOS ARM64)
         if: runner.os == 'macOS'
