@@ -9,9 +9,9 @@ compartilham tabelas ou decodificadores.
 | Pass | Escopo | Transformação | Custo / observação |
 |---|---|---|---|
 | `fw` | Por função e callsite | Cria wrappers privados entre chamador e destino. | Cada camada é uma chamada real; aumenta tamanho e latência. |
-| `icall` | Por callsite | Converte chamadas diretas elegíveis usando uma célula escalar de endereço relativo, única por chamada. | Load volátil e aritmética de decode; só destinos locais/hidden/protected em ponteiros integrais de 64 bits. |
+| `icall` | Por callsite | Converte chamadas diretas elegíveis usando uma célula escalar de endereço relativo, única por chamada. | Load volátil e aritmética de decode; só destinos locais/hidden/protected em ponteiros integrais de 64 bits; ignora loops por padrão. |
 | `vcall` | Seleção por função | Usa despacho virtual, variação de índice e entradas decoy. | Mais pesado que `icall`; testar com LTO e ABI C++. |
-| `indbr` | Por função | Converte branches elegíveis em `indirectbr` com endereços XOR em células locais da pilha. | Altera o CFG; não é um indirect call. Requer ponteiros integrais de 64 bits. |
+| `indbr` | Por função | Converte branches elegíveis em `indirectbr` com máscara derivada da célula em stack slots locais. | Altera o CFG; ignora loops por padrão, invalida análises de CFG e requer ponteiros integrais de 64 bits. |
 | `indgv` | Por função | Redireciona referências elegíveis a globais por um resolver privado por função. | Uma chamada ao resolver por referência reescrita; TLS e usos especiais permanecem diretos. |
 | `adec(callTrampoline)` | Por função, dentro do orçamento ADec | Converte `CallInst` elegíveis em chamadas via slot volátil local. | Técnica interna do ADec; não cobre `invoke`. |
 | `fpart` | Por função | Extrai uma região de loop para função auxiliar. | Muda fronteiras de função e ABI local; rejeita regiões não suportadas. |
@@ -24,11 +24,13 @@ compartilham tabelas ou decodificadores.
   chave, soma o endereço da célula e converte o resultado para ponteiro de
   função. Não há `EncryptedPtrTable`, resolver runtime, inicializador ou guard.
 - **`indbr`:** cada destino de branch é codificado por XOR em uma célula
-  `alloca` da função, usando store/load volátil. EH/funclets e arestas
-  incompatíveis são ignorados; arestas críticas são divididas quando possível.
+  `alloca` da função, usando store/load volátil e máscara derivada do endereço
+  da célula. EH/funclets, blocos inalcançáveis e destinos `unreachable` são
+  ignorados; arestas críticas são divididas quando possível.
 - **`indgv`:** cria um resolver privado por função, com despacho `switch`
-  por ID, para devolver o endereço de cada global selecionada. Não compartilha
-  estado com `icall` ou `indbr`.
+  por IDs dispersos por função, para devolver o endereço de cada global
+  selecionada. ConstantExpr aninhadas e agregados suportados são materializados;
+  aliases, EH e opcodes não suportados permanecem diretos. Não compartilha estado.
 
 Os três passes não usam `EncryptedPtrTable`. `indbr` e `indgv` rejeitam
 `scope=module`; `icall` é sempre por callsite e os parâmetros legados
@@ -52,7 +54,8 @@ Os três passes não usam `EncryptedPtrTable`. `indbr` e `indgv` rejeitam
 3. `fw`, `fpart`, `icall`, `vcall`, `indbr` e `indgv` são passes de
    função; seleção, orçamento e estruturas locais são independentes por função.
 4. `scope=module` é rejeitado por `indbr` e `indgv`. `icall` ignora o
-   escopo legado e mantém células independentes por callsite.
+   escopo legado e mantém células independentes por callsite. `loops=skip` é
+   o padrão para `indbr` e `icall`; `loops=include` permite os candidatos em loops.
 5. `strenc`, `aes_stub` e `fmerge` são passes de módulo.
 
 ## Técnicas externas pesquisadas
