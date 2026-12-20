@@ -122,6 +122,7 @@ In C++ you can also use the attribute syntax:
 | Expression / data-flow | `mba` | — |
 | Expression / data-flow | `substitution` | `sub` |
 | Expression / data-flow | `sdiff` | — |
+| Function structure | `foutline` | `function-outline`, `functionoutline`, `outline` |
 | Call hardening | `vcall` | — |
 | Call indirection | `fw` | `functionwrapper`, `function-wrapper`, `funcwrap` |
 | CFG | `indbr` | `ibr`, `indirectbr`, `indirect-br` |
