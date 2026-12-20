@@ -1,0 +1,12 @@
+#include <stdint.h>
+
+__attribute__((noinline, annotate("{annotation}")))
+int32_t obf_target(int32_t x, int32_t y, int32_t z) {{
+    if (x > y)
+        return (((x * 7) + y) ^ z) + ((x | z) & 0x7f);
+    return (x - y) ^ (z + 19);
+}}
+
+int main(void) {{
+    return (int)(obf_target(17, 4, 23) & 0xff);
+}}
