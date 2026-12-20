@@ -72,12 +72,15 @@ static bool isOutlineCandidate(const Function &F, const BasicBlock &BB,
       llvm::obf::isInEHRegion(const_cast<BasicBlock *>(&BB)))
     return false;
 
-  // Keep the first implementation deliberately narrow: ordinary branch/return
-  // blocks only. CodeExtractor can handle more complex terminators, but they
-  // multiply the EH/CFG cases that need target-specific runtime coverage.
-  if (!isa<BranchInst>(BB.getTerminator()) &&
-      !isa<ReturnInst>(BB.getTerminator()))
+  // Keep the first implementation deliberately narrow: unconditional
+  // branch/return blocks only. Conditional multi-exit regions are left to a
+  // later version with dedicated PHI and multi-exit runtime coverage.
+  if (const auto *BI = dyn_cast<BranchInst>(BB.getTerminator())) {
+    if (!BI->isUnconditional())
+      return false;
+  } else if (!isa<ReturnInst>(BB.getTerminator())) {
     return false;
+  }
 
   if (!BB.phis().empty())
     return false;
