@@ -78,6 +78,12 @@ void VMImpl::buildIntegrityHashCtor() {
 	if (!Cfg.hardened || !Cfg.antiDebug) return;
 	if (!GVBytecode || E.BC.empty()) return;
 
+	// The image bytes may be patched by the loader or before process start.
+	// Tell LLVM not to substitute the IR initializer for the runtime value.
+	GVBytecode->setExternallyInitialized(true);
+	if (!GVBytecodeRT)
+		GVBytecode->setConstant(false); // failure path writes in-place
+
 	unsigned BCLen = (unsigned)E.BC.size();
 
 	//  Compile-time: compute FNV-1a over GVBytecode's initializer 
