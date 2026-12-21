@@ -187,6 +187,10 @@ VMPassConfig VMPassConfig::fromPassConfig(const PassConfig& PC) {
 	}
 	if (Cfg.antiDebug && !Cfg.hardened && Params.count("antidebug"))
 		errs() << "[vm] antiDebug requires hardened=1; antiDebug checks are inactive\n";
+	if (Cfg.threadedDispatch && Cfg.hardened && Cfg.antiDebug &&
+	    (Params.count("addispatchinterval") || Params.count("addispatchthreshold")))
+		errs() << "[vm] threadedDispatch removes the central dispatch gate; "
+		          "adDispatchInterval/adDispatchThreshold have no effect (handler checks remain)\n";
 
 	// The dispatch mask is rounded to a power of two by the emitter. Bound the
 	// input so the rounding loop cannot overflow and wrap to zero.
