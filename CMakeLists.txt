@@ -37,6 +37,11 @@ if(NOT DEFINED LLVM_MAIN_SRC_DIR)
   include_directories(SYSTEM ${LLVM_INCLUDE_DIRS})
   add_definitions(${LLVM_DEFINITIONS})
 endif()
+# LLVMCompat.h currently supports LLVM 21 through 23. Fail early rather than
+# allowing an accidental host LLVM to compile a partially compatible plugin.
+if(LLVM_VERSION_MAJOR LESS 21 OR LLVM_VERSION_MAJOR GREATER 23)
+  message(FATAL_ERROR "xOLLVM supports LLVM 21-23; found ${LLVM_PACKAGE_VERSION}")
+endif()
 
 
 # ---------------------------------------------------------------------------
@@ -56,10 +61,22 @@ if(TARGET clang AND NOT LLVM_OBFUSCATOR_LINK_INTO_TOOLS)
   set(_AES_CLANG_EXE "$<TARGET_FILE:clang>")
   set(_AES_CLANG_DEP clang)
 else()
-  find_program(_AES_CLANG_EXE NAMES clang clang-22 clang-21 clang-20 clang-19)
+  # The embedded bitcode must be produced by the same LLVM major version as
+  # the plugin. Prefer the matching compiler from this LLVM installation.
+  find_program(_AES_CLANG_EXE
+    NAMES clang-${LLVM_VERSION_MAJOR} clang
+    HINTS ${LLVM_TOOLS_BINARY_DIR})
   if(NOT _AES_CLANG_EXE)
-    message(FATAL_ERROR "aes stub: external clang not found (needed to break the "
-                        "LINK_INTO_TOOLS dependency cycle).")
+    message(FATAL_ERROR "aes stub: clang ${LLVM_VERSION_MAJOR} not found; set LLVM_TOOLS_BINARY_DIR or PATH")
+  endif()
+  execute_process(
+    COMMAND "${_AES_CLANG_EXE}" --version
+    OUTPUT_VARIABLE _AES_CLANG_VERSION_TEXT
+    ERROR_VARIABLE _AES_CLANG_VERSION_TEXT
+    RESULT_VARIABLE _AES_CLANG_VERSION_RC)
+  if(NOT _AES_CLANG_VERSION_RC EQUAL 0 OR
+     NOT _AES_CLANG_VERSION_TEXT MATCHES "clang version ${LLVM_VERSION_MAJOR}\\.")
+    message(FATAL_ERROR "aes stub: compiler must match LLVM ${LLVM_VERSION_MAJOR}; found: ${_AES_CLANG_VERSION_TEXT}")
   endif()
   set(_AES_CLANG_DEP "")
 endif()
