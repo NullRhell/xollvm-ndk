@@ -140,7 +140,10 @@ void VMImpl::buildIntegrityHashCtor() {
 		// Load byte from GVBytecode (const global, not the runtime copy)
 		Value* Ptr = B.CreateGEP(I8Ty, GVBytecode,
 			B.CreateSExt(Idx, I64Ty, "vm.hash.idx64"), "vm.hash.ptr");
-		Value* Byte = B.CreateLoad(I8Ty, Ptr, "vm.hash.byte");
+		LoadInst* Byte = B.CreateLoad(I8Ty, Ptr, "vm.hash.byte");
+		// This must remain a real memory read: the hash is intended to observe
+		// post-link bytecode bytes, not a value folded from the IR initializer.
+		Byte->setVolatile(true);
 		Value* ByteW = B.CreateZExt(Byte, I32Ty, "vm.hash.bw");
 
 		// FNV-1a h = (h ^ byte) * prime
@@ -165,10 +168,16 @@ void VMImpl::buildIntegrityHashCtor() {
 	{
 		IRBuilder<> B(FailBB);
 		GlobalVariable* Target = GVBytecodeRT ? GVBytecodeRT : GVBytecode;
+		// Without encBytecode there is no writable runtime mirror. Make the
+		// original bytecode global mutable before emitting the failure store;
+		// buildBytecodeGlobal normally emits it as constant.
+		Target->setConstant(false);
 		Value* Ptr = B.CreateGEP(I8Ty, Target, B.getInt64(0), "vm.hash.tgt");
-		Value* Old = B.CreateLoad(I8Ty, Ptr, "vm.hash.old");
+		LoadInst* Old = B.CreateLoad(I8Ty, Ptr, "vm.hash.old");
+		Old->setVolatile(true);
 		Value* Corrupted = B.CreateXor(Old, B.getInt8((uint8_t)0xFF), "vm.hash.bad");
-		B.CreateStore(Corrupted, Ptr);
+		StoreInst* CorruptStore = B.CreateStore(Corrupted, Ptr);
+		CorruptStore->setVolatile(true);
 		B.CreateBr(ExitBB);
 	}
 
