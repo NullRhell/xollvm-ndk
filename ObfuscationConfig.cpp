@@ -1673,8 +1673,11 @@ AntiDecompilerConfig AntiDecompilerConfig::fromPassConfig(const PassConfig& pc) 
 		auto boolParam = [&](const char* key) -> std::optional<bool> {
 			auto it = pc.params.find(key);
 			if (it == pc.params.end()) return std::nullopt;
-			return it->second != "0" && it->second != "false";
-			};
+			bool Value = false;
+			if (!parseBoolLoose(it->second, Value))
+				throw std::invalid_argument(std::string("invalid boolean for ") + key);
+			return Value;
+		};
 
 		if (auto v = boolParam("indirectBr"))      cfg.enableIndirectBr = *v;
 		if (auto v = boolParam("asmAntiDisasm"))    cfg.enableAsmAntiDisasm = *v;
