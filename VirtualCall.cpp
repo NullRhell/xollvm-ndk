@@ -415,22 +415,33 @@ namespace {
 		SmallVector<Constant*, kTableSize> Entries;
 		Entries.reserve(kTableSize);
 
-		for (unsigned i = 0; i < kTableSize; ++i) {
-			if (i == RealSlotOut) {
-				Entries.push_back(Callee);
+		unsigned DecoyCount = 0;
+		SmallVector<unsigned, kTableSize> DecoySlots;
+		if (HasDecoys) {
+			const unsigned MaxD = std::min<unsigned>(kTableSize - 1, Ctx.Cfg.decoyMax);
+			const unsigned MinD = std::min<unsigned>(MaxD, Ctx.Cfg.decoyMin);
+			if (MaxD > 0) {
+				const std::string DecoyDomain = Profile + ".layout";
+				llvm::obf::Rng DecoyRng(llvm::obf::deriveSeed(Ctx.MasterSeed, DecoyDomain));
+				DecoyCount = MinD + static_cast<unsigned>(
+					DecoyRng.range(static_cast<uint32_t>(MaxD - MinD + 1)));
+				for (unsigned I = 0; I < kTableSize; ++I)
+					if (I != RealSlotOut)
+						DecoySlots.push_back(I);
+				DecoyRng.shuffle(MutableArrayRef<unsigned>(DecoySlots.data(), DecoySlots.size()));
 			}
-			else {
-				
-				// Enhanced: optionally create decoy entries for some slots.
-				// (Never selected at runtime due to index construction.)
-				Function * Thunk = nullptr;
-				// NOTE: this function doesn't have Ctx; decoy selection is done by caller in merged mode.
-				// In non-merged mode, keep stable behavior by using normal thunks here.
-				Thunk = getOrCreateThunk(M, Callee, i);
+		}
+		uint32_t DecoyMask = 0;
+		for (unsigned I = 0; I < DecoyCount && I < DecoySlots.size(); ++I)
+			DecoyMask |= (1u << DecoySlots[I]);
 
-				// Opaque pointers: Function* is always `ptr`; no bitcast needed.
-				Entries.push_back(Thunk);
-			}
+		for (unsigned i = 0; i < kTableSize; ++i) {
+			if (i == RealSlotOut)
+				Entries.push_back(Callee);
+			else if (DecoyMask & (1u << i))
+				Entries.push_back(getOrCreateDecoyThunk(M, Callee, i));
+			else
+				Entries.push_back(getOrCreateThunk(M, Callee, i));
 		}
 
 		Constant* InitVal = ConstantArray::get(TableTy, Entries);
