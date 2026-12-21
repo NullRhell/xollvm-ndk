@@ -54,6 +54,8 @@ def opaque_families(ir: str) -> Optional[str]:
 def mba_boolean_false(ir: str) -> Optional[str]:
     # Explicit false values must disable the advanced MBA machinery rather
     # than being treated as true by the old string != "0" parser.
+    if "mba." not in ir:
+        return "no MBA rewrite marker found; the test did not exercise the pass"
     forbidden = ("mba.nl.", "mba.hd.", "mba.mm.", "mba.idz.",
                  "mba.noise", "obf.mba.noise", "sle.")
     leaked = [name for name in forbidden if name in ir]
