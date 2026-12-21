@@ -1,4 +1,5 @@
 #include "llvm/Transforms/Obfuscator/FunctionMerging.h"
+#include "llvm/Transforms/Obfuscator/TargetCompat.h"
 #include "llvm/Transforms/Obfuscator/ObfuscationAnnotationAnalysis.h"
 #include "llvm/Transforms/Obfuscator/ObfuscationConfig.h"
 #include "llvm/Transforms/Obfuscator/ObfuscationOptions.h"
@@ -357,6 +358,12 @@ namespace {
 		PointerType* PtrTy = PointerType::getUnqual(Ctx);
 
 		FunctionMergingConfig GroupCfg = resolveGroupConfig(Label, Members);
+		if (GroupCfg.dispatch == "indirectbr" &&
+		    !llvm::obf::TargetInfo::fromModule(M).SupportsIndirectBr) {
+			errs() << "fmerge: group '" << Label
+			       << "' requests indirectbr dispatch on an unsupported target; skipped\\n";
+			return false;
+		}
 		llvm::obf::Rng R = GroupRng;
 
 		// ── Super-function shell ──
