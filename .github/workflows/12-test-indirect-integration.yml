@@ -8,3 +8,5 @@ on:
 jobs:
   windows-ndk-r30:
     uses: ./.github/workflows/11-build-windows-ndk-r30.yml
+
+# Trigger corrected isolated build after pinning the AES stub compiler.
