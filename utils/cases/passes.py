@@ -40,6 +40,24 @@ def register(reg: Registry, **_opts) -> None:
             ann_override=ann_specs([pass_spec("vcall", {"prob": 100, "encTable": 1})]),
             gates=["seed_determinism"], category="pass")
 
+    # Two independently annotated callers share the same encrypted callee
+    # tables. This catches caller-derived key mismatches in encryptTable mode.
+    _vcall_shared_ann = ann_specs([
+        pass_spec("vcall", {"prob": 100, "encTable": 1})
+    ])
+    reg.add(
+        name="rt_vcall_enctable_multi_caller",
+        passes=["vcall"],
+        ann_override=_vcall_shared_ann,
+        src_override=programs.render(
+            "indirect.calls_multi",
+            annotation=_vcall_shared_ann,
+            annotation_secondary=_vcall_shared_ann,
+        ),
+        gates=["vcall_shared_enctable"],
+        category="pass",
+    )
+
     # StructAccess uses a real aggregate with direct constant field GEPs.
     _structaccess_ann = ann_specs([
         pass_spec("structaccess", {"prob": 100, "maxSites": 64})
