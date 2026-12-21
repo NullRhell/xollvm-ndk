@@ -506,21 +506,38 @@ ObfuscationConfig AnnotationParser::parseAnnotationString(
 
 
 
-	// Parse top-level budget params (not per-pass).
-	// Annotation syntax: obf: budget=40, budgetMax=50000, mba(...), bcf(...)
-	// Budget params can appear as standalone tokens in the annotation.
-	for (const auto& pc : config.passes) {
+	// Also accept budget overrides nested in a pass parameter list for
+	// backward compatibility. Parse the entire token and reject overflow.
+	auto ParseBudget = [](StringRef Key, const std::string& Text,
+	                      unsigned& Out) -> bool {
+		if (Text.empty() || Text.front() == '-') {
+			errs() << "Invalid budget value for " << Key << "\n";
+			return false;
+		}
 		try {
-			if (pc.params.count("budget"))
-				config.budgetMultiplier = (unsigned)std::stoul(pc.params.at("budget"));
-			if (pc.params.count("budgetMax"))
-				config.budgetHardCap = (unsigned)std::stoul(pc.params.at("budgetMax"));
-			if (pc.params.count("budgetMultiplier"))
-				config.budgetMultiplier = (unsigned)std::stoul(pc.params.at("budgetMultiplier"));
+			size_t Used = 0;
+			unsigned long long Value = std::stoull(Text, &Used, 10);
+			if (Used != Text.size() || Value > std::numeric_limits<unsigned>::max()) {
+				errs() << "Invalid budget value for " << Key << ": " << Text << "\n";
+				return false;
+			}
+			Out = static_cast<unsigned>(Value);
+			return true;
+		} catch (const std::exception& E) {
+			errs() << "Invalid budget value for " << Key << ": " << E.what() << "\n";
+			return false;
 		}
-		catch (const std::exception& e) {
-			errs() << "Error parsing budget parameters: " << e.what() << "\n";
-		}
+	};
+	for (const auto& pc : config.passes) {
+		if (auto It = pc.params.find("budget"); It != pc.params.end() &&
+		    !ParseBudget("budget", It->second, config.budgetMultiplier))
+			return ObfuscationConfig();
+		if (auto It = pc.params.find("budgetmax"); It != pc.params.end() &&
+		    !ParseBudget("budgetMax", It->second, config.budgetHardCap))
+			return ObfuscationConfig();
+		if (auto It = pc.params.find("budgetmultiplier"); It != pc.params.end() &&
+		    !ParseBudget("budgetMultiplier", It->second, config.budgetMultiplier))
+			return ObfuscationConfig();
 	}
 
 	return config;
