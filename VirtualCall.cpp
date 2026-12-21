@@ -3,9 +3,6 @@
 #include "llvm/ADT/Statistic.h"
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/SmallVector.h"
-#include <memory>
-#include <mutex>
-#include <unordered_map>
 #include "llvm/ADT/SmallString.h"
 #include "llvm/ADT/Twine.h"
 #include "llvm/IR/Type.h"
@@ -96,7 +93,8 @@ namespace {
 			uint32_t& RealSlotOut, uint64_t& KeyOut);
 
 		// merged mode
-		static MergedVTableInfo & getMergedInfo(Module & M);
+		static MergedVTableInfo getMergedInfo(Module & M);
+		static void storeMergedInfo(Module & M, const MergedVTableInfo & Info);
 		static GlobalVariable * getOrCreateMergedVTable(Module & M, Function * Callee, VCallCtx & Ctx, uint32_t & BaseOut, uint32_t & RealSlotOut);
 
 		// ----------------------------------------------------------------------------
@@ -245,6 +243,11 @@ namespace {
 		Function* Thunk =
 			Function::Create(FTy, GlobalValue::PrivateLinkage, Name, M);
 
+		// Preserve the callee's return/parameter ABI attributes on the wrapper.
+		// The thunk has the exact same FunctionType, so the AttributeList is
+		// applicable to both its definition and its forwarding call.
+		Thunk->setAttributes(Callee->getAttributes());
+
 		// Make it unattractive to inline/merge
 		Thunk->addFnAttr(Attribute::NoInline);
 		Thunk->addFnAttr(Attribute::Cold);
@@ -268,6 +271,7 @@ namespace {
 
 		CallInst* Call = B.CreateCall(FTy, Callee, Args);
 		Call->setCallingConv(Callee->getCallingConv());
+		Call->setAttributes(Callee->getAttributes());
 
 		// Return appropriately
 		if (FTy->getReturnType()->isVoidTy()) {
@@ -291,6 +295,8 @@ namespace {
 		FunctionType * FTy = Callee->getFunctionType();
 		Function * Thunk = Function::Create(FTy, GlobalValue::PrivateLinkage, Name, M);
 		
+		// Match the ABI contract used by callsites targeting this signature.
+		Thunk->setAttributes(Callee->getAttributes());
 		Thunk->addFnAttr(Attribute::NoInline);
 		Thunk->addFnAttr(Attribute::Cold);
 		Thunk->addFnAttr(Attribute::NoUnwind);
@@ -414,7 +420,12 @@ namespace {
 		// recomputing them is cheap and side-effect free.
 		RealSlotOut = getOrCreateRealSlot(M, Callee, Ctx.TableRng);
 
-		llvm::obf::Rng KLocal = Ctx.KeyRng.fork(Callee->getName());
+		// A table is shared by every caller of Callee. Its key must therefore
+		// be derived from module-stable and callee-stable material, not the
+		// current caller's function seed (Ctx.KeyRng).
+		const std::string KeyDomain =
+			(Twine("vcall.enc.table.") + Callee->getName()).str();
+		llvm::obf::Rng KLocal(llvm::obf::deriveSeed(Ctx.MasterSeed, KeyDomain));
 		uint64_t K = ((uint64_t)KLocal.u32() << 32) | KLocal.u32();
 		if (K == 0)
 			K = 0x9e3779b97f4a7c15ull;
@@ -485,14 +496,66 @@ namespace {
 	// ----------------------------------------------------------------------------
 	static const char* kMergedMDKey = "obf.vcall.merged.info";
 
-	MergedVTableInfo& VCallImpl::getMergedInfo(Module& M) {
-		static std::mutex MapMutex;
-		static std::unordered_map<Module*, std::unique_ptr<MergedVTableInfo>> Map;
-		std::lock_guard<std::mutex> Lock(MapMutex);
-		auto& Ptr = Map[&M];
-		if (!Ptr)
-			Ptr = std::make_unique<MergedVTableInfo>();
-		return *Ptr;
+	// Keep merged-vtable bookkeeping in module-owned metadata. A process-global
+	// Module* map outlives modules and can return stale state if an address is
+	// reused; named metadata follows the Module lifetime and is RAUW-aware.
+	MergedVTableInfo VCallImpl::getMergedInfo(Module& M) {
+		MergedVTableInfo Info;
+		NamedMDNode *NMD = M.getNamedMetadata(kMergedMDKey);
+		if (!NMD)
+			return Info;
+
+		for (MDNode *N : NMD->operands()) {
+			if (!N || N->getNumOperands() < 2)
+				continue;
+			auto *Kind = dyn_cast<MDString>(N->getOperand(0));
+			if (!Kind)
+				continue;
+
+			if (Kind->getString() == "table" && N->getNumOperands() == 3) {
+				auto *VAM = dyn_cast<ValueAsMetadata>(N->getOperand(1));
+				auto *SizeMD = dyn_cast<ConstantAsMetadata>(N->getOperand(2));
+				if (VAM)
+					Info.GV = dyn_cast<GlobalVariable>(VAM->getValue());
+				if (SizeMD)
+					if (auto *Size = dyn_cast<ConstantInt>(SizeMD->getValue()))
+						Info.Size = (unsigned)Size->getZExtValue();
+			}
+			else if (Kind->getString() == "callee" && N->getNumOperands() == 3) {
+				auto *VAM = dyn_cast<ValueAsMetadata>(N->getOperand(1));
+				auto *BaseMD = dyn_cast<ConstantAsMetadata>(N->getOperand(2));
+				Function *Callee = VAM ? dyn_cast<Function>(VAM->getValue()) : nullptr;
+				if (Callee && BaseMD)
+					if (auto *Base = dyn_cast<ConstantInt>(BaseMD->getValue()))
+						Info.BaseByCallee[Callee] = (unsigned)Base->getZExtValue();
+			}
+		}
+		return Info;
+	}
+
+	void VCallImpl::storeMergedInfo(Module& M, const MergedVTableInfo& Info) {
+		NamedMDNode *NMD = M.getOrInsertNamedMetadata(kMergedMDKey);
+		NMD->clearOperands();
+
+		LLVMContext &C = M.getContext();
+		Type *I32 = Type::getInt32Ty(C);
+		if (Info.GV) {
+			Metadata *Ops[] = {
+				MDString::get(C, "table"),
+				ValueAsMetadata::get(Info.GV),
+				ConstantAsMetadata::get(ConstantInt::get(I32, Info.Size))
+			};
+			NMD->addOperand(MDNode::get(C, Ops));
+		}
+
+		for (const auto &Entry : Info.BaseByCallee) {
+			Metadata *Ops[] = {
+				MDString::get(C, "callee"),
+				ValueAsMetadata::get(Entry.first),
+				ConstantAsMetadata::get(ConstantInt::get(I32, Entry.second))
+			};
+			NMD->addOperand(MDNode::get(C, Ops));
+		}
 	}
 
 	GlobalVariable* VCallImpl::getOrCreateMergedVTable(Module& M, Function* Callee, VCallCtx& Ctx,
@@ -502,7 +565,7 @@ namespace {
 		Type* PtrTy = PointerType::get(C, 0); // opaque ptr (AS0)
 		FunctionType* FTy = Callee->getFunctionType();
 
-		auto& Info = getMergedInfo(M);
+		MergedVTableInfo Info = getMergedInfo(M);
 
 		// Name per signature
 		std::string Name;
@@ -619,6 +682,7 @@ namespace {
 		Info.GV = NewGV;
 		Info.Size = (unsigned)NewElems.size();
 		Info.BaseByCallee[Callee] = BaseOut;
+		storeMergedInfo(M, Info);
 
 		return Info.GV;
 	}
