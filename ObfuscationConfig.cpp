@@ -12,6 +12,7 @@
 #include <stdexcept>
 #include <cctype>
 #include <initializer_list>
+#include <limits>
 
 using namespace llvm;
 
@@ -374,7 +375,7 @@ ObfuscationConfig AnnotationParser::parseAnnotationString(
 			std::string Error;
 			if (!parseParams(passSpec, Params, Error) || Params.size() != 1) {
 				errs() << "Error parsing top-level annotation parameter: "
-				       << Error << "\\n";
+				       << Error << "\n";
 				return ObfuscationConfig();
 			}
 			const auto& KV = *Params.begin();
@@ -389,7 +390,7 @@ ObfuscationConfig AnnotationParser::parseAnnotationString(
 					throw std::out_of_range("budget value is outside the supported range");
 			} catch (const std::exception& E) {
 				errs() << "Error parsing top-level annotation parameter '"
-				       << KV.first << "': " << E.what() << "\\n";
+				       << KV.first << "': " << E.what() << "\n";
 				return ObfuscationConfig();
 			}
 			if (Key == "budget" || Key == "budgetmultiplier")
@@ -398,7 +399,7 @@ ObfuscationConfig AnnotationParser::parseAnnotationString(
 				config.budgetHardCap = static_cast<unsigned>(Value);
 			else {
 				errs() << "Error: unknown top-level annotation parameter '"
-				       << KV.first << "'\\n";
+				       << KV.first << "'\n";
 				return ObfuscationConfig();
 			}
 			continue;
@@ -1229,7 +1230,6 @@ MBAConfig MBAConfig::fromPassConfig(const PassConfig& pc) {
 		RejectAliasPair("lineartermsmin", "termsmin");
 		RejectAliasPair("lineartermsmax", "termsmax");
 		RejectAliasPair("nonlinearweight", "nonlinearprob");
-		RejectAliasPair("enablenonlinear", "nonlinearprob"); // distinct meanings; do not reject
 		// The enable and short-name aliases are equivalent switches.
 		RejectAliasPair("enableinputzero", "inputzero");
 		RejectAliasPair("enablesle", "sle");
@@ -1329,7 +1329,7 @@ MBAConfig MBAConfig::fromPassConfig(const PassConfig& pc) {
 		GetBool("slereplace", cfg.sleReplace);
 	} catch (const std::exception& E) {
 		errs() << "Error parsing MBA parameters: " << E.what()
-		       << "; disabling pass for this function\\n";
+		       << "; disabling pass for this function\n";
 		cfg.enable = false;
 	}
 	return cfg;
