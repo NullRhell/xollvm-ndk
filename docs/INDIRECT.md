@@ -129,6 +129,7 @@ Exemplo: `indgv(prob=80,maxSites=24)`.
 | `level=3` | Defaults: probabilidade 100, sem limite. |
 | `loops=skip` | Padrão de `indbr` e `icall`: ignora blocos dentro de loops. |
 | `loops=include` | Permite transformar candidatos dentro de loops. |
+| `local=true` (`icall`) | Inclui destinos default-visible somente quando LLVM marca o símbolo como `dso_local`; não força símbolos preemptíveis/importados. |
 | `scope=module` | Rejeitado por `indbr` e `indgv`; ignorado por `icall`, que é sempre por callsite. |
 
 ## Validação necessária
