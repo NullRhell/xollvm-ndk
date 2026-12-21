@@ -930,14 +930,19 @@ ConstEncConfig ConstEncConfig::fromPassConfig(const PassConfig& pc) {
 		if (pc.params.count("minAbs")) {
 			cfg.minAbs = (unsigned)std::stoul(pc.params.at("minAbs"));
 		}
-		if (pc.params.count("encInt"))
-			cfg.encInt = (pc.params.at("encInt") != "0");
-		if (pc.params.count("encFP"))
-			cfg.encFP = (pc.params.at("encFP") != "0");
-		if (pc.params.count("wrapMBA"))
-			cfg.wrapMBA = (pc.params.at("wrapMBA") != "0");
-		if (pc.params.count("wrapMba"))
-			cfg.wrapMBA = (pc.params.at("wrapMba") != "0");
+		auto getBool = [&](const char *Key, bool &Dst) {
+			auto It = pc.params.find(Key);
+			if (It == pc.params.end())
+				return;
+			bool Value = false;
+			if (!parseBoolLoose(It->second, Value))
+				throw std::invalid_argument(std::string("invalid boolean for ") + Key);
+			Dst = Value;
+		};
+		getBool("encInt", cfg.encInt);
+		getBool("encFP", cfg.encFP);
+		getBool("wrapMBA", cfg.wrapMBA);
+		getBool("wrapMba", cfg.wrapMBA);
 	}
 	catch (const std::exception& e) {
 		errs() << "Error parsing ConstEnc parameters: " << e.what() << "\n";
