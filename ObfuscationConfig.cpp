@@ -1997,14 +1997,16 @@ ShieldConfig ShieldConfig::fromPassConfig(const PassConfig& pc) {
 	try {
 		if (P.count("maxSites"))
 			cfg.maxSites = std::stoul(P.at("maxSites"));
-		if (P.count("volatile"))
-			cfg.volatileBarriers = (P.at("volatile") != "0");
-		if (P.count("identity"))
-			cfg.opaqueIdentities = (P.at("identity") != "0");
-		if (P.count("dse"))
-			cfg.deadStoreProtect = (P.at("dse") != "0");
-		if (P.count("cfg"))
-			cfg.cfgGuards = (P.at("cfg") != "0");
+		auto GetBool = [&](const char* Key, bool& Out) {
+			auto It = P.find(Key);
+			if (It == P.end()) return;
+			if (!parseBoolLoose(It->second, Out))
+				throw std::invalid_argument(std::string("invalid boolean for ") + Key);
+		};
+		GetBool("volatile", cfg.volatileBarriers);
+		GetBool("identity", cfg.opaqueIdentities);
+		GetBool("dse", cfg.deadStoreProtect);
+		GetBool("cfg", cfg.cfgGuards);
 	}
 	catch (const std::exception& e) {
 		errs() << "Error parsing Shield parameters: " << e.what() << "\n";
