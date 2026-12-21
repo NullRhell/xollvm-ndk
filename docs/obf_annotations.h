@@ -242,9 +242,12 @@
 
 /*----------------------------------------------------------------------------
  * indgv                          alias: indirectgv         Indirect global
- *   direct global use -> load from an encrypted address table.
- *   Skips TLS, llvm.*, strenc-owned globals, and non-zero address spaces.
- *   Runs before vm.
+ *   direct global uses -> calls to an independent private resolver
+ *   per function (switch over dispersed IDs; no shared pointer table/pool).
+ *   Skips TLS, llvm.*, strenc-owned globals, icall cells, special sections,
+ *   aliases/module initializers, and unsupported address spaces/IR.
+ *   Runs before vm. The switch still contains recoverable global addresses;
+ *   this is indirection/obfuscation, not cryptographic pointer encryption.
  *
  *   prob, maxSites, level, scope   — same as indbr
  *
