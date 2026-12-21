@@ -44,7 +44,7 @@ def vcall_nonmerged_flags(obf_ir: str) -> Optional[str]:
 
     for callee in ("callee_a", "callee_b"):
         decoys = re.findall(
-            rf"^@__vcall_decoy\.{callee}\.\d+\s*=",
+            rf"^define [^\\n]*@__vcall_decoy\.{callee}\.\d+\\(",
             obf_ir, re.MULTILINE)
         if not 2 <= len(decoys) <= 3:
             return f"{callee}: expected 2..3 decoy thunks, got {len(decoys)}"
