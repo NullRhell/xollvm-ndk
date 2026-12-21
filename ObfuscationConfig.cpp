@@ -1193,43 +1193,104 @@ bool ConstEncConfig::validate() const {
 MBAConfig MBAConfig::fromPassConfig(const PassConfig& pc) {
 	MBAConfig cfg;
 	cfg.enable = pc.enabled;
+
+	// Normalize MBA parameter names locally. This keeps the public spelling
+	// case-insensitive without changing the spelling contract of other passes.
+	std::unordered_map<std::string, std::string> P;
+	for (const auto& KV : pc.params) {
+		std::string Key = toLowerCopy(KV.first);
+		P.emplace(std::move(Key), KV.second);
+	}
+
+	static const char* Allowed[] = {
+		"strategy", "preset", "prob", "depth", "maxdepth", "maxsites",
+		"lineartermsmin", "lineartermsmax", "termsmin", "termsmax",
+		"enablenonlinear", "nonlinearweight", "nonlinearprob",
+		"enablelayered", "layeredwindow", "layeredbudget",
+		"enableinputzero", "inputzero", "inputzeroweight",
+		"inputzeroreplace", "inputzerocount",
+		"enablesle", "sle", "sleweight", "slecount", "slereplace"
+	};
+
 	try {
-		// strategy=linear selects pure linear MBA identities for AND/OR/XOR.
-		// strategy=advanced retains the existing recursive/inflated pipeline.
-		if (pc.params.count("strategy")) {
-			const std::string& Strategy = pc.params.at("strategy");
+		for (const auto& KV : P) {
+			bool Known = std::any_of(std::begin(Allowed), std::end(Allowed),
+				[&](const char* Name) { return KV.first == Name; });
+			if (!Known)
+				throw std::invalid_argument("unknown MBA parameter '" + KV.first + "'");
+		}
+
+		auto RejectAliasPair = [&](const char* A, const char* B) {
+			if (P.count(A) && P.count(B))
+				throw std::invalid_argument(std::string("use only one of '") +
+					A + "' and '" + B + "'");
+		};
+		RejectAliasPair("depth", "maxdepth");
+		RejectAliasPair("lineartermsmin", "termsmin");
+		RejectAliasPair("lineartermsmax", "termsmax");
+		RejectAliasPair("nonlinearweight", "nonlinearprob");
+		RejectAliasPair("enablenonlinear", "nonlinearprob"); // distinct meanings; do not reject
+		// The enable and short-name aliases are equivalent switches.
+		RejectAliasPair("enableinputzero", "inputzero");
+		RejectAliasPair("enablesle", "sle");
+
+		auto GetUInt = [&](const char* Key, unsigned& Dst) {
+			auto It = P.find(Key);
+			if (It == P.end()) return;
+			if (It->second.empty() || It->second[0] == '-')
+				throw std::invalid_argument(std::string(Key) + " must be an unsigned integer");
+			size_t Used = 0;
+			unsigned long long V = std::stoull(It->second, &Used, 10);
+			if (Used != It->second.size() ||
+			    V > std::numeric_limits<unsigned>::max())
+				throw std::out_of_range(std::string(Key) + " is not a valid unsigned integer");
+			Dst = static_cast<unsigned>(V);
+		};
+		auto GetInt = [&](const char* Key, int& Dst) {
+			auto It = P.find(Key);
+			if (It == P.end()) return;
+			size_t Used = 0;
+			long long V = std::stoll(It->second, &Used, 10);
+			if (Used != It->second.size() ||
+			    V < std::numeric_limits<int>::min() ||
+			    V > std::numeric_limits<int>::max())
+				throw std::out_of_range(std::string(Key) + " is not a valid integer");
+			Dst = static_cast<int>(V);
+		};
+		auto GetBool = [&](const char* Key, bool& Dst) {
+			auto It = P.find(Key);
+			if (It == P.end()) return;
+			bool Value = false;
+			if (!parseBoolLoose(It->second, Value))
+				throw std::invalid_argument(std::string("invalid boolean for ") + Key);
+			Dst = Value;
+		};
+
+		// Presets are applied before explicit values, so explicit options win.
+		if (P.count("strategy")) {
+			std::string Strategy = toLowerCopy(P.at("strategy"));
 			if (Strategy == "linear")
 				cfg.linearOnly = true;
 			else if (Strategy == "advanced" || Strategy == "default")
 				cfg.linearOnly = false;
 			else
-				throw std::runtime_error("strategy must be linear or advanced");
+				throw std::invalid_argument("strategy must be linear or advanced");
 		}
-
-		// preset=<light|medium|high|max>: shortcut bundle applied BEFORE the
-		// explicit knobs below, so any explicit param in the annotation overrides
-		// the preset (same convention as the vm pass).
-		if (pc.params.count("preset")) {
-			const std::string& P = pc.params.at("preset");
-			if (P == "light") {
-				// Cheapest: basic MBA rewriting only, no inflation.
+		if (P.count("preset")) {
+			std::string Preset = toLowerCopy(P.at("preset"));
+			if (Preset == "light") {
 				cfg.prob = 40; cfg.maxDepth = 1;
 				cfg.enableNonLinear = false; cfg.enableLayered = false;
-			} else if (P == "medium") {
-				// Noise-slot inflation (nonlinear + layered) — the historical default.
+			} else if (Preset == "medium") {
 				cfg.prob = 50; cfg.maxDepth = 2;
 				cfg.enableNonLinear = true; cfg.nonLinearWeight = 20;
 				cfg.enableLayered = true;
-			} else if (P == "high") {
-				// Recommended: memory-free SLE zeros REPLACE the foldable noise-slot
-				// inflation. Strongest per cost — resists SMT and linear-MBA simplifiers,
-				// survives -O2.
+			} else if (Preset == "high") {
 				cfg.prob = 60; cfg.maxDepth = 2;
 				cfg.enableNonLinear = false; cfg.enableLayered = false;
 				cfg.enableSle = true; cfg.sleReplace = true;
 				cfg.sleWeight = 100; cfg.sleCount = 1;
-			} else if (P == "max") {
-				// Everything stacked: noise-slot inflation + SLE (augment) + input zeros.
+			} else if (Preset == "max") {
 				cfg.prob = 80; cfg.maxDepth = 3;
 				cfg.enableNonLinear = true; cfg.nonLinearWeight = 40;
 				cfg.enableLayered = true;
@@ -1237,81 +1298,38 @@ MBAConfig MBAConfig::fromPassConfig(const PassConfig& pc) {
 				cfg.sleWeight = 100; cfg.sleCount = 2;
 				cfg.enableInputZero = true; cfg.inputZeroWeight = 100;
 				cfg.inputZeroCount = 2;
-			}
-			else {
-				throw std::invalid_argument(
-					"preset must be light, medium, high, or max");
+			} else {
+				throw std::invalid_argument("preset must be light, medium, high, or max");
 			}
 		}
 
-		if (pc.params.count("prob")) {
-			cfg.prob = std::stoi(pc.params.at("prob"));
-		}
-		if (pc.params.count("depth")) {
-			cfg.maxDepth = (unsigned)std::stoul(pc.params.at("depth"));
-		}
-		if (pc.params.count("maxDepth")) {
-			cfg.maxDepth = (unsigned)std::stoul(pc.params.at("maxDepth"));
-
-		}
-		if (pc.params.count("maxSites")) {
-			cfg.maxSites = (unsigned)std::stoul(pc.params.at("maxSites"));
-
-		}
-
-		// Advanced MBA
-		if (pc.params.count("linearTermsMin"))
-			cfg.linearTermsMin = (unsigned)std::stoul(pc.params.at("linearTermsMin"));
-		if (pc.params.count("linearTermsMax"))
-			cfg.linearTermsMax = (unsigned)std::stoul(pc.params.at("linearTermsMax"));
-		// short aliases
-		if (pc.params.count("termsMin"))
-			cfg.linearTermsMin = (unsigned)std::stoul(pc.params.at("termsMin"));
-		if (pc.params.count("termsMax"))
-			cfg.linearTermsMax = (unsigned)std::stoul(pc.params.at("termsMax"));
-
-		auto getBool = [&](const char *Key, bool &Dst) {
-			auto It = pc.params.find(Key);
-			if (It == pc.params.end())
-				return;
-			bool Value = false;
-			if (!parseBoolLoose(It->second, Value))
-				throw std::invalid_argument(std::string("invalid boolean for ") + Key);
-			Dst = Value;
-		};
-
-		getBool("enableNonLinear", cfg.enableNonLinear);
-		if (pc.params.count("nonLinearWeight"))
-			cfg.nonLinearWeight = (unsigned)std::stoul(pc.params.at("nonLinearWeight"));
-		if (pc.params.count("nonLinearProb"))
-			cfg.nonLinearWeight = (unsigned)std::stoul(pc.params.at("nonLinearProb"));
-
-		getBool("enableLayered", cfg.enableLayered);
-		if (pc.params.count("layeredWindow"))
-			cfg.layeredWindow = (unsigned)std::stoul(pc.params.at("layeredWindow"));
-		if (pc.params.count("layeredBudget"))
-			cfg.layeredBudget = (unsigned)std::stoul(pc.params.at("layeredBudget"));
-
-		// Input-derived zeros (V1)
-		getBool("enableInputZero", cfg.enableInputZero);
-		getBool("inputZero", cfg.enableInputZero);
-		if (pc.params.count("inputZeroWeight"))
-			cfg.inputZeroWeight = (unsigned)std::stoul(pc.params.at("inputZeroWeight"));
-		getBool("inputZeroReplace", cfg.inputZeroReplace);
-		if (pc.params.count("inputZeroCount"))
-			cfg.inputZeroCount = (unsigned)std::stoul(pc.params.at("inputZeroCount"));
-
-		// SLE pool (V2)
-		getBool("enableSle", cfg.enableSle);
-		getBool("sle", cfg.enableSle);
-		if (pc.params.count("sleWeight"))
-			cfg.sleWeight = (unsigned)std::stoul(pc.params.at("sleWeight"));
-		if (pc.params.count("sleCount"))
-			cfg.sleCount = (unsigned)std::stoul(pc.params.at("sleCount"));
-		getBool("sleReplace", cfg.sleReplace);
-	}
-	catch (const std::exception& e) {
-		errs() << "Error parsing MBA parameters: " << e.what() << "\n";
+		GetInt("prob", cfg.prob);
+		GetUInt("depth", cfg.maxDepth);
+		GetUInt("maxdepth", cfg.maxDepth);
+		GetUInt("maxsites", cfg.maxSites);
+		GetUInt("lineartermsmin", cfg.linearTermsMin);
+		GetUInt("lineartermsmax", cfg.linearTermsMax);
+		GetUInt("termsmin", cfg.linearTermsMin);
+		GetUInt("termsmax", cfg.linearTermsMax);
+		GetBool("enablenonlinear", cfg.enableNonLinear);
+		GetUInt("nonlinearweight", cfg.nonLinearWeight);
+		GetUInt("nonlinearprob", cfg.nonLinearWeight);
+		GetBool("enablelayered", cfg.enableLayered);
+		GetUInt("layeredwindow", cfg.layeredWindow);
+		GetUInt("layeredbudget", cfg.layeredBudget);
+		GetBool("enableinputzero", cfg.enableInputZero);
+		GetBool("inputzero", cfg.enableInputZero);
+		GetUInt("inputzeroweight", cfg.inputZeroWeight);
+		GetBool("inputzeroreplace", cfg.inputZeroReplace);
+		GetUInt("inputzerocount", cfg.inputZeroCount);
+		GetBool("enablesle", cfg.enableSle);
+		GetBool("sle", cfg.enableSle);
+		GetUInt("sleweight", cfg.sleWeight);
+		GetUInt("slecount", cfg.sleCount);
+		GetBool("slereplace", cfg.sleReplace);
+	} catch (const std::exception& E) {
+		errs() << "Error parsing MBA parameters: " << E.what()
+		       << "; disabling pass for this function\\n";
 		cfg.enable = false;
 	}
 	return cfg;
