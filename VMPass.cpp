@@ -36,18 +36,50 @@ VMPassConfig VMPassConfig::fromPassConfig(const PassConfig& PC) {
 	VMPassConfig Cfg;
 	Cfg.enable = PC.enabled;
 
-	// preset=<medium|high|max>: shortcut bundle applied before explicit knobs
-	// below, so any explicit knob in the annotation overrides the preset.
-	// (The former `light` preset was removed: real-lift resilience bench on
-	// v0.8.0 showed it produced NEGATIVE resilience on straight-line code --
-	// attacker's opt-O3 folded the light-preset VM output smaller than the
-	// unobfuscated baseline it was hiding. Anyone who wants the same bundle
-	// can spell it out explicitly.)
-	auto It = PC.params.find("preset");
-	if (It != PC.params.end()) {
-		const std::string& P = It->second;
+	std::unordered_map<std::string, std::string> Params;
+	Params.reserve(PC.params.size());
+	for (const auto &KV : PC.params)
+		Params[StringRef(KV.first).lower()] = KV.second;
+
+	std::string ParseError;
+	auto getUInt = [&](StringRef Key, unsigned &Out) {
+		auto It = Params.find(Key.str());
+		if (It == Params.end() || !ParseError.empty())
+			return;
+		try {
+			size_t Consumed = 0;
+			unsigned long long Value = std::stoull(It->second, &Consumed, 10);
+			if (Consumed != It->second.size() ||
+			    Value > std::numeric_limits<unsigned>::max()) {
+				ParseError = (Key + " must be an unsigned integer").str();
+				return;
+			}
+			Out = static_cast<unsigned>(Value);
+		} catch (const std::exception &) {
+			ParseError = (Key + " must be an unsigned integer").str();
+		}
+	};
+	auto getBool = [&](StringRef Key, bool &Out) {
+		auto It = Params.find(Key.str());
+		if (It == Params.end() || !ParseError.empty())
+			return;
+		StringRef Value(It->second);
+		if (Value.equals_insensitive("1") || Value.equals_insensitive("true") ||
+		    Value.equals_insensitive("yes") || Value.equals_insensitive("on")) {
+			Out = true;
+		} else if (Value.equals_insensitive("0") || Value.equals_insensitive("false") ||
+		           Value.equals_insensitive("no") || Value.equals_insensitive("off")) {
+			Out = false;
+		} else {
+			ParseError = (Key + " must be 0/1, true/false, yes/no or on/off").str();
+		}
+	};
+
+	// Presets are applied before explicit options, so explicit values win.
+	auto PresetIt = Params.find("preset");
+	if (PresetIt != Params.end()) {
+		std::string P = StringRef(PresetIt->second).lower();
 		if (P == "medium") {
-			// current defaults; explicit for readability + stability
 			Cfg.obfRegIdx = true;
 			Cfg.encBytecode = true;
 			Cfg.handlerVariants = 3;
@@ -55,7 +87,6 @@ VMPassConfig VMPassConfig::fromPassConfig(const PassConfig& PC) {
 			Cfg.strongBytecode = true;
 			Cfg.blindTargets = true;
 		} else if (P == "high") {
-			// medium + hardened + threaded + keyed
 			Cfg.obfRegIdx = true;
 			Cfg.encBytecode = true;
 			Cfg.handlerVariants = 3;
@@ -66,10 +97,9 @@ VMPassConfig VMPassConfig::fromPassConfig(const PassConfig& PC) {
 			Cfg.threadedDispatch = true;
 			Cfg.keyedDispatch = true;
 		} else if (P == "max") {
-			// high + all remaining knobs on
 			Cfg.obfRegIdx = true;
 			Cfg.encBytecode = true;
-			Cfg.handlerVariants = 3;
+			Cfg.handlerVariants = 4;
 			Cfg.encDispatch = true;
 			Cfg.strongBytecode = true;
 			Cfg.blindTargets = true;
@@ -83,76 +113,97 @@ VMPassConfig VMPassConfig::fromPassConfig(const PassConfig& PC) {
 			Cfg.rollingRegKey = true;
 			Cfg.bindAntiDebug = true;
 			Cfg.randISA = true;
-			Cfg.perFnEngine = true;         // dedicated engine per virtualized fn
-			Cfg.metamorphicEngines = true;  // distinct handler body per engine
-			Cfg.handlerVariants = 4;        // M6: preset flip -- benchmarked K=4/8/16;
-			Cfg.handlerDecoys = 2;          // K=4 is the highest that keeps both opt
-			// AND the downstream clang -O0 compile of the resulting IR under the
-			// 180s harness cap (K=8: opt ~65s ok, but 373x-bloat IR blows clang
-			// -O0 past 180s; K=16: opt itself exceeds 180s). See docs/VM.md
-			// "Handler Polymorphism II" for the full writeup.
+			Cfg.perFnEngine = true;
+			Cfg.metamorphicEngines = true;
+			Cfg.handlerDecoys = 2;
+		} else {
+			errs() << "[vm] unknown preset '" << PresetIt->second
+			       << "'; using defaults plus explicit options\n";
 		}
-		// Unknown preset name: silently ignore, falls through to defaults +
-		// explicit knobs.
 	}
 
-	auto getUInt = [&](StringRef K, unsigned& O) {
-		auto It = PC.params.find(K.str());
-		if (It != PC.params.end()) O = (unsigned)std::stoul(It->second);
-		};
-	auto getBool = [&](StringRef K, bool& O) {
-		auto It = PC.params.find(K.str());
-		if (It != PC.params.end()) O = (It->second != "0" && It->second != "false");
-		};
-	getUInt("minBlocks", Cfg.minBlocks);
-	getUInt("maxBlocks", Cfg.maxBlocks);
-	getBool("obfRegIdx", Cfg.obfRegIdx);
-	getBool("encDispatch", Cfg.encDispatch);
-	getBool("encBytecode", Cfg.encBytecode);
-	getBool("constInStream", Cfg.constInStream);
-	getBool("strongBytecode", Cfg.strongBytecode);
-	getBool("blindTargets", Cfg.blindTargets);
-	getBool("lazyDecrypt", Cfg.lazyDecrypt);
+	getUInt("minblocks", Cfg.minBlocks);
+	getUInt("maxblocks", Cfg.maxBlocks);
+	getBool("obfregidx", Cfg.obfRegIdx);
+	getBool("encdispatch", Cfg.encDispatch);
+	getBool("encbytecode", Cfg.encBytecode);
+	getBool("constinstream", Cfg.constInStream);
+	getBool("strongbytecode", Cfg.strongBytecode);
+	getBool("blindtargets", Cfg.blindTargets);
+	getBool("lazydecrypt", Cfg.lazyDecrypt);
 	getBool("hardened", Cfg.hardened);
-	getBool("regEncrypt", Cfg.regEncrypt);
-	getBool("rollingRegKey", Cfg.rollingRegKey);
-	getBool("antiDebug", Cfg.antiDebug);
-	getUInt("adDispatchThreshold", Cfg.adDispatchThreshold);
-	getUInt("adHandlerThreshold", Cfg.adHandlerThreshold);
-	getUInt("adDispatchInterval", Cfg.adDispatchInterval);
-	getUInt("adHandlerProb", Cfg.adHandlerProb);
-	getBool("bindAntiDebug", Cfg.bindAntiDebug);
-	getUInt("handlerVariants", Cfg.handlerVariants);
-	getUInt("handlerDecoys", Cfg.handlerDecoys);
-	getBool("nestedVM", Cfg.nestedVM);
-	getUInt("nestedVMOpcodes", Cfg.nestedVMOpcodes);
-	getBool("nestedVMHardened", Cfg.nestedVMHardened);
-	getBool("threadedDispatch", Cfg.threadedDispatch);
-	getBool("keyedDispatch", Cfg.keyedDispatch);
-	getBool("superOps", Cfg.superOps);
-	getBool("randISA", Cfg.randISA);
-	getUInt("enginePoolSize", Cfg.enginePoolSize);
-	getBool("metamorphicEngines", Cfg.metamorphicEngines);
-	getBool("perFnEngine", Cfg.perFnEngine);
+	getBool("regencrypt", Cfg.regEncrypt);
+	getBool("rollingregkey", Cfg.rollingRegKey);
+	getBool("antidebug", Cfg.antiDebug);
+	getUInt("addispatchthreshold", Cfg.adDispatchThreshold);
+	getUInt("adhandlerthreshold", Cfg.adHandlerThreshold);
+	getUInt("addispatchinterval", Cfg.adDispatchInterval);
+	getUInt("adhandlerprob", Cfg.adHandlerProb);
+	getBool("bindantidebug", Cfg.bindAntiDebug);
+	getUInt("handlervariants", Cfg.handlerVariants);
+	getUInt("handlerdecoys", Cfg.handlerDecoys);
+	getBool("nestedvm", Cfg.nestedVM);
+	getUInt("nestedvmopcodes", Cfg.nestedVMOpcodes);
+	getBool("nestedvmhardened", Cfg.nestedVMHardened);
+	getBool("threadeddispatch", Cfg.threadedDispatch);
+	getBool("keyeddispatch", Cfg.keyedDispatch);
+	getBool("superops", Cfg.superOps);
+	getBool("randisa", Cfg.randISA);
+	getUInt("enginepoolsize", Cfg.enginePoolSize);
+	getBool("metamorphicengines", Cfg.metamorphicEngines);
+	getBool("perfnengine", Cfg.perFnEngine);
 
-	// lazyDecrypt requires encBytecode — nothing to defer if bytecode isn't encrypted.
-	if (!Cfg.encBytecode) Cfg.lazyDecrypt = false;
-	// hardened requires encBytecode (meaningful only with encrypted bytecode)
-	if (!Cfg.encBytecode) Cfg.hardened = false;
-	// constInStream requires encBytecode — the whole point is to hide constants
-	// in the encrypted stream instead of plaintext wrapper stores.
-	if (!Cfg.encBytecode) Cfg.constInStream = false;
-	// hardened implies regEncrypt — encrypted registers complement MBA-obscured handlers
+	if (!ParseError.empty()) {
+		errs() << "[vm] invalid configuration: " << ParseError
+		       << "; disabling pass\n";
+		Cfg.enable = false;
+		return Cfg;
+	}
+
+	// Explicitly report options whose prerequisites are not met instead of
+	// silently pretending that their requested feature was enabled.
+	if (!Cfg.encBytecode) {
+		if (Cfg.lazyDecrypt && Params.count("lazydecrypt"))
+			errs() << "[vm] lazyDecrypt requires encBytecode; disabling lazyDecrypt\n";
+		if (Cfg.hardened && Params.count("hardened"))
+			errs() << "[vm] hardened requires encBytecode; disabling hardened\n";
+		if (Cfg.constInStream && Params.count("constinstream"))
+			errs() << "[vm] constInStream requires encBytecode; disabling constInStream\n";
+		Cfg.lazyDecrypt = false;
+		Cfg.hardened = false;
+		Cfg.constInStream = false;
+	}
 	if (Cfg.hardened) Cfg.regEncrypt = true;
-	// bindAntiDebug requires hardened + antiDebug (its detection substrate)
-	if (!Cfg.hardened || !Cfg.antiDebug) Cfg.bindAntiDebug = false;
+	if ((!Cfg.hardened || !Cfg.antiDebug) && Cfg.bindAntiDebug) {
+		errs() << "[vm] bindAntiDebug requires hardened=1 and antiDebug=1; disabling bindAntiDebug\n";
+		Cfg.bindAntiDebug = false;
+	}
+	if (Cfg.antiDebug && !Cfg.hardened && Params.count("antidebug"))
+		errs() << "[vm] antiDebug requires hardened=1; antiDebug checks are inactive\n";
+
+	// The dispatch mask is rounded to a power of two by the emitter. Bound the
+	// input so the rounding loop cannot overflow and wrap to zero.
+	if (Cfg.adDispatchInterval == 0) Cfg.adDispatchInterval = 64;
+	if (Cfg.adDispatchInterval > (1u << 30)) {
+		errs() << "[vm] adDispatchInterval exceeds 2^30; clamping to 2^30\n";
+		Cfg.adDispatchInterval = (1u << 30);
+	}
+	if (Cfg.adHandlerProb > 100) {
+		errs() << "[vm] adHandlerProb exceeds 100; clamping to 100\n";
+		Cfg.adHandlerProb = 100;
+	}
 	if (Cfg.handlerVariants < 1) Cfg.handlerVariants = 1;
 	if (Cfg.handlerVariants > kMaxHandlerVariants) Cfg.handlerVariants = kMaxHandlerVariants;
 	if (Cfg.handlerDecoys > 3) Cfg.handlerDecoys = 3;
 	if (Cfg.enginePoolSize < 1) Cfg.enginePoolSize = 1;
-	// metamorphicEngines needs >1 engine to diversify across -- either an
-	// explicit pool or per-function engines.
-	if (Cfg.enginePoolSize < 2 && !Cfg.perFnEngine) Cfg.metamorphicEngines = false;
+	if (Cfg.nestedVMHardened) {
+		errs() << "[vm] nestedVMHardened is reserved and currently unsupported; disabling it\n";
+		Cfg.nestedVMHardened = false;
+	}
+	if (Cfg.enginePoolSize < 2 && !Cfg.perFnEngine && Cfg.metamorphicEngines) {
+		errs() << "[vm] metamorphicEngines requires enginePoolSize>=2 or perFnEngine=1; disabling it\n";
+		Cfg.metamorphicEngines = false;
+	}
 	return Cfg;
 }
 
