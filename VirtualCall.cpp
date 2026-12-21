@@ -203,8 +203,31 @@ namespace {
 		if (!Callee)
 			return false; // no bitcasts / no function pointers
 
+		// Opaque pointers allow a direct callee operand to be paired with an
+		// independently specified call-site FunctionType. A thunk is only ABI
+		// safe when both the call-site and the definition agree.
+		if (CI->getFunctionType() != Callee->getFunctionType() ||
+			CI->getCallingConv() != Callee->getCallingConv())
+			return false;
+
 		if (CI->isMustTailCall())
 			return false;
+
+		// These attributes impose special stack/register ownership rules that
+		// cannot be transparently forwarded through an extra wrapper frame.
+		if (Callee->hasFnAttribute(Attribute::Naked))
+			return false;
+		for (unsigned I = 0; I < CI->arg_size(); ++I) {
+			const AttributeList &CallAttrs = CI->getAttributes();
+			const AttributeList &FnAttrs = Callee->getAttributes();
+			auto HasUnsupportedABIAttr = [I](const AttributeList &Attrs) {
+				return Attrs.hasParamAttr(I, Attribute::InAlloca) ||
+					Attrs.hasParamAttr(I, Attribute::Preallocated) ||
+					Attrs.hasParamAttr(I, Attribute::SwiftError);
+			};
+			if (HasUnsupportedABIAttr(CallAttrs) || HasUnsupportedABIAttr(FnAttrs))
+				return false;
+		}
 
 		if (Callee->isDeclaration() || Callee->isIntrinsic())
 			return false;
