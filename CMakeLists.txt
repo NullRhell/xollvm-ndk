@@ -37,10 +37,10 @@ if(NOT DEFINED LLVM_MAIN_SRC_DIR)
   include_directories(SYSTEM ${LLVM_INCLUDE_DIRS})
   add_definitions(${LLVM_DEFINITIONS})
 endif()
-# LLVMCompat.h currently supports LLVM 21 through 23. Fail early rather than
+# LLVMCompat.h currently supports LLVM 21 through 24. Fail early rather than
 # allowing an accidental host LLVM to compile a partially compatible plugin.
-if(LLVM_VERSION_MAJOR LESS 21 OR LLVM_VERSION_MAJOR GREATER 23)
-  message(FATAL_ERROR "xOLLVM supports LLVM 21-23; found ${LLVM_PACKAGE_VERSION}")
+if(LLVM_VERSION_MAJOR LESS 21 OR LLVM_VERSION_MAJOR GREATER 24)
+  message(FATAL_ERROR "xOLLVM supports LLVM 21-24; found ${LLVM_PACKAGE_VERSION}")
 endif()
 
 
