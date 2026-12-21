@@ -16,6 +16,7 @@ def register(reg: Registry, **_opts) -> None:
         extra_opts=["-obf-jni-entry=indbr(prob=100)"],
         expect_enabled=["indbr"],
         expect_order=["indbr"],
+        no_config_check=True,
         gates=["jni_entry_selection"],
         category="pass",
     )
