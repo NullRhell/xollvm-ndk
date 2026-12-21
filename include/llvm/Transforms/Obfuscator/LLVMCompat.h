@@ -5,7 +5,7 @@
 
 namespace llvm {
 // LLVM 23 split BranchInst and made the required/optional pass policy explicit.
-// Keep those API changes here so LLVM 21--23 retain their original behaviour.
+// Keep those API changes here so LLVM 21--24 retain their original behaviour.
 template<class DerivedT>
 using ObfPassInfoMixin =
 #if LLVM_VERSION_MAJOR >= 23
