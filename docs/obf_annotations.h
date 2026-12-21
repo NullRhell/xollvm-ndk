@@ -97,8 +97,10 @@
 |*  - Comma-separated pass list (commas inside (...) are safe).              *|
 |*  - Params are key=value; bare values, "quoted values", 0/1, and           *|
 |*    true/false/yes/no/on/off are all accepted for bools.                   *|
-|*  - Unknown pass names are rejected with a warning; unknown params are     *|
-|*    ignored. Pass names are case-insensitive.                              *|
+|*  - Unknown pass names, malformed parameter lists and duplicate keys are *|
+|*    rejected. Some passes enforce strict option schemas; schema coverage   *|
+|*    is pass-specific, so unknown keys are not rejected by every pass yet.  *|
+|*  - Pass names and recognized option spellings are case-insensitive.        *|
 |*  - Multiple annotations on one function are merged (later params win).    *|
 |*  - Top-level budget knobs may appear as params on any pass:               *|
 |*        budget=N        IR-growth multiplier for this function             *|
