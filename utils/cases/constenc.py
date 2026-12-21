@@ -14,7 +14,7 @@ from ._common import Registry
 
 
 _ANN         = "obf: constenc(prob=100,minAbs=2)"
-_ANN_FP0     = "obf: constenc(prob=100,minAbs=2,encFP=0)"
+_ANN_FP0     = "obf: constenc(prob=100,minAbs=2,encFP=false,wrapMBA=false)"
 _ANN_WRAPMBA = "obf: constenc(prob=100,minAbs=2,wrapMBA=1)"
 _ANN_COMBO = ("obf: constenc(prob=100,minAbs=2), "
               "mba(prob=100,depth=2,maxSites=200), "
