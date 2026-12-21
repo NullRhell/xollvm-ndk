@@ -208,6 +208,42 @@ bool AnnotationParser::parseParams(
 	return true;
 }
 
+
+static std::string canonicalParamKey(StringRef Input) {
+	std::string Lower = Input.lower();
+	static const std::unordered_map<std::string, std::string> Names = {
+		{"maxsites", "maxSites"}, {"minblocks", "minBlocks"},
+		{"maxblocks", "maxBlocks"}, {"mininsts", "minInsts"},
+		{"maxinsts", "maxInsts"}, {"maxdepth", "maxDepth"},
+		{"lineartermsmin", "linearTermsMin"}, {"lineartermsmax", "linearTermsMax"},
+		{"enablenonlinear", "enableNonLinear"}, {"nonlinearweight", "nonLinearWeight"},
+		{"nonlinearprob", "nonLinearProb"}, {"enablelayered", "enableLayered"},
+		{"layeredwindow", "layeredWindow"}, {"layeredbudget", "layeredBudget"},
+		{"enableinputzero", "enableInputZero"}, {"inputzeroweight", "inputZeroWeight"},
+		{"inputzeroreplace", "inputZeroReplace"}, {"inputzerocount", "inputZeroCount"},
+		{"enablesle", "enableSle"}, {"sleweight", "sleWeight"},
+		{"slecount", "sleCount"}, {"slereplace", "sleReplace"},
+		{"encint", "encInt"}, {"encfp", "encFP"}, {"wrapmba", "wrapMBA"},
+		{"asmprob", "asmProb"}, {"ibrprob", "ibrProb"}, {"decoyprob", "decoyProb"},
+		{"callprob", "callProb"}, {"aliasprob", "aliasProb"},
+		{"fakeloopprob", "fakeLoopProb"}, {"rdtscprob", "rdtscProb"},
+		{"constlaunderprob", "constLaunderProb"},
+		{"decoystrength", "decoyStrength"}, {"stackstrength", "stackStrength"},
+		{"asminline", "asmInline"}, {"addispatchthreshold", "adDispatchThreshold"},
+		{"adhandlerthreshold", "adHandlerThreshold"},
+		{"addispatchinterval", "adDispatchInterval"},
+		{"adhandlerprob", "adHandlerProb"}, {"bindantidebug", "bindAntiDebug"},
+		{"handlervariants", "handlerVariants"}, {"handlerdecoys", "handlerDecoys"},
+		{"nestedvmopcodes", "nestedVMOpcodes"}, {"nestedvmhardened", "nestedVMHardened"},
+		{"threadeddispatch", "threadedDispatch"}, {"keyeddispatch", "keyedDispatch"},
+		{"superops", "superOps"}, {"randisa", "randISA"},
+		{"enginepoolsize", "enginePoolSize"}, {"metamorphicengines", "metamorphicEngines"},
+		{"perfnengine", "perFnEngine"}
+	};
+	auto It = Names.find(Lower);
+	return It == Names.end() ? Lower : It->second;
+}
+
 PassConfig AnnotationParser::parsePassConfig(const std::string& passSpec) {
 	PassConfig config;
 	std::string spec = passSpec;
@@ -295,6 +331,10 @@ PassConfig AnnotationParser::parsePassConfig(const std::string& passSpec) {
 			       << "': " << Error << "\n";
 			return config;
 		}
+		std::unordered_map<std::string, std::string> Canonical;
+		for (auto& KV : config.params)
+			Canonical.emplace(canonicalParamKey(KV.first), std::move(KV.second));
+		config.params = std::move(Canonical);
 	}
 
 	config.enabled = true;
