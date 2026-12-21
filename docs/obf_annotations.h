@@ -411,7 +411,7 @@
  *                            (needs hardened + antiDebug)
  *   adDispatchThreshold  (5000)  rdtsc cycle delta for the dispatch gate
  *   adHandlerThreshold   (5000)  rdtsc cycle delta for handler spot-checks (debounced)
- *   adDispatchInterval   (64)    check every N fetches (power of 2)
+ *   adDispatchInterval   (64)    rounded up to power of 2; max 2^30
  *   adHandlerProb        [0-100] (10)  % of handlers that carry a trap
  *
  *   (the removed useAES knob is accepted but ignored; AES is the only cipher)
