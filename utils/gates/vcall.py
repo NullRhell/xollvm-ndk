@@ -36,7 +36,7 @@ def vcall_shared_enctable(obf_ir: str) -> Optional[str]:
 @register("vcall_nonmerged_flags", needs="ir")
 def vcall_nonmerged_flags(obf_ir: str) -> Optional[str]:
     """Opaque names and decoy slots must work without mergeVTables."""
-    table_defs = re.findall(r"^@\.vt\.[0-9a-f]{32}\\s*=", obf_ir, re.MULTILINE)
+    table_defs = re.findall(r"^@\.vt\.[0-9a-f]{32}\s*=", obf_ir, re.MULTILINE)
     if len(table_defs) < 2:
         return f"expected opaque per-callee vtables; found {len(table_defs)}"
     if "@.vtable.callee_a" in obf_ir or "@.vtable.callee_b" in obf_ir:
@@ -44,7 +44,7 @@ def vcall_nonmerged_flags(obf_ir: str) -> Optional[str]:
 
     for callee in ("callee_a", "callee_b"):
         decoys = re.findall(
-            rf"^@__vcall_decoy\.{callee}\.\\d+\\s*=",
+            rf"^@__vcall_decoy\.{callee}\.\d+\s*=",
             obf_ir, re.MULTILINE)
         if not 2 <= len(decoys) <= 3:
             return f"{callee}: expected 2..3 decoy thunks, got {len(decoys)}"
