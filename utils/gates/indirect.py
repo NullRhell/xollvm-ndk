@@ -69,7 +69,7 @@ def icall_transformed(obf_ir: str) -> Optional[str]:
     if len(_private_scalar_cells(obf_ir)) < 3:
         return "per-callsite address/key scalar i64 cells are missing"
     if not re.search(
-        r'@["]?\\.k\\.[^=]*= private constant i64 [^,\\n]+, section "\\.rodata"',
+        r'@["]?\.k\.[^=]*= private constant i64 [^,\n]+, section "\.rodata"',
         obf_ir,
     ):
         return "per-callsite 64-bit target key is not stored in .rodata"
