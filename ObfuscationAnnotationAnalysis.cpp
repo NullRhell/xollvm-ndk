@@ -271,8 +271,8 @@ ObfuscationAnnotationAnalysis::run(Module& M, ModuleAnalysisManager& MAM) {
 			}
 			Cfg = AnnotationParser::parseAnnotations(&F);
 		}
-		// JNI policy is an opt-in base layer. Explicit per-function annotations
-		// override its parameters/pass choices; noobf was handled above.
+		// JNI policy is an opt-in base layer. The existing merged function config (global defaults plus explicit
+		// annotations) overrides its pass choices/parameters; noobf was handled above.
 		// -obf-all remains authoritative and is not mixed with this policy.
 		if (ObfAll.empty() && !JNIEntryConfig.passes.empty() && !Naked &&
 		    isJNIEntryPoint(F) && !excludedByName(F) && includedByName(F))
