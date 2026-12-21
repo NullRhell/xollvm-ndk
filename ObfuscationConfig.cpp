@@ -59,30 +59,151 @@ std::string AnnotationParser::extractObfuscationSpec(const std::string& annotati
 	return annotation;
 }
 
-std::unordered_map<std::string, std::string>
-AnnotationParser::parseParams(const std::string& paramStr)
-{
+bool AnnotationParser::parseParams(
+	const std::string& paramStr,
+	std::unordered_map<std::string, std::string>& params,
+	std::string& error) {
+	params.clear();
+	size_t I = 0;
+	auto SkipWS = [&]() {
+		while (I < paramStr.size() &&
+		       std::isspace(static_cast<unsigned char>(paramStr[I])))
+			++I;
+	};
+	auto IsKeyStart = [](unsigned char C) {
+		return std::isalpha(C) || C == '_';
+	};
+	auto IsKeyChar = [](unsigned char C) {
+		return std::isalnum(C) || C == '_';
+	};
 
-	std::unordered_map<std::string, std::string> params;
+	SkipWS();
+	if (I == paramStr.size())
+		return true;
 
-	if (paramStr.empty()) {
-		return params;
+	while (I < paramStr.size()) {
+		SkipWS();
+		if (I == paramStr.size()) {
+			error = "unexpected end after ','";
+			return false;
+		}
+		if (!IsKeyStart(static_cast<unsigned char>(paramStr[I]))) {
+			error = "expected parameter name near '" + paramStr.substr(I) + "'";
+			return false;
+		}
+
+		size_t KeyStart = I++;
+		while (I < paramStr.size() &&
+		       IsKeyChar(static_cast<unsigned char>(paramStr[I])))
+			++I;
+		std::string Key = paramStr.substr(KeyStart, I - KeyStart);
+		SkipWS();
+		if (I == paramStr.size() || paramStr[I] != '=') {
+			error = "expected '=' after parameter '" + Key + "'";
+			return false;
+		}
+		++I;
+		SkipWS();
+		if (I == paramStr.size()) {
+			error = "missing value for parameter '" + Key + "'";
+			return false;
+		}
+
+		std::string Value;
+		if (paramStr[I] == '"') {
+			++I;
+			bool Closed = false;
+			while (I < paramStr.size()) {
+				char C = paramStr[I++];
+				if (C == '\\' && I < paramStr.size()) {
+					Value += paramStr[I++];
+					continue;
+				}
+				if (C == '"') {
+					Closed = true;
+					break;
+				}
+				Value += C;
+			}
+			if (!Closed) {
+				error = "unterminated quoted value for parameter '" + Key + "'";
+				return false;
+			}
+			SkipWS();
+			if (I < paramStr.size() && paramStr[I] != ',') {
+				error = "unexpected text after quoted value for parameter '" + Key + "'";
+				return false;
+			}
+		} else {
+			size_t ValueStart = I;
+			int Nested = 0;
+			bool InQuote = false;
+			char Quote = 0;
+			for (; I < paramStr.size(); ++I) {
+				char C = paramStr[I];
+				if (InQuote) {
+					if (C == '\\' && I + 1 < paramStr.size()) {
+						++I;
+						continue;
+					}
+					if (C == Quote)
+						InQuote = false;
+					continue;
+				}
+				if (C == '"' || C == '\'') {
+					InQuote = true;
+					Quote = C;
+				} else if (C == '(') {
+					++Nested;
+				} else if (C == ')') {
+					if (Nested == 0) {
+						error = "unmatched ')' in value for parameter '" + Key + "'";
+						return false;
+					}
+					--Nested;
+				} else if (C == ',' && Nested == 0) {
+					break;
+				}
+			}
+			if (InQuote || Nested != 0) {
+				error = "unbalanced quote or parentheses in value for parameter '" + Key + "'";
+				return false;
+			}
+			Value = StringRef(paramStr).slice(ValueStart, I).trim().str();
+		}
+
+		if (Value.empty()) {
+			error = "empty value for parameter '" + Key + "'";
+			return false;
+		}
+		std::string CanonicalKey = Key;
+		std::transform(CanonicalKey.begin(), CanonicalKey.end(),
+		               CanonicalKey.begin(), [](unsigned char C) {
+			               return static_cast<char>(std::tolower(C));
+		               });
+		for (const auto& Existing : params) {
+			std::string ExistingKey = Existing.first;
+			std::transform(ExistingKey.begin(), ExistingKey.end(),
+			               ExistingKey.begin(), [](unsigned char C) {
+				               return static_cast<char>(std::tolower(C));
+			               });
+			if (ExistingKey == CanonicalKey) {
+				error = "duplicate parameter '" + Key + "'";
+				return false;
+			}
+		}
+		params.emplace(std::move(Key), std::move(Value));
+
+		SkipWS();
+		if (I == paramStr.size())
+			return true;
+		if (paramStr[I] != ',') {
+			error = "expected ',' near '" + paramStr.substr(I) + "'";
+			return false;
+		}
+		++I;
 	}
-
-	std::regex paramRe(R"((\w+)\s*=\s*(?:\"([^\"]*)\"|([^\s,]+)))");
-
-	auto begin = std::sregex_iterator(paramStr.begin(), paramStr.end(), paramRe);
-	auto end = std::sregex_iterator();
-
-	for (std::sregex_iterator i = begin; i != end; ++i) {
-		std::smatch match = *i;
-		std::string key = match[1].str();
-		std::string value = match[2].matched ? match[2].str() : match[3].str();
-
-		params[key] = value;
-	}
-
-	return params;
+	return true;
 }
 
 PassConfig AnnotationParser::parsePassConfig(const std::string& passSpec) {
