@@ -248,6 +248,15 @@ After bytecode emission, `VMImpl::run()` calls these builders in order:
     `buildAntiDebugGate()` (RDTSC timing traps), `buildIntegrityHashCtor()` (FNV-1a bytecode
     integrity check), and `buildCalleeXorCtor()` (callee XOR masking in `.init_array`).
 
+The FNV-1a constructor hashes the mapped `GVBytecode` image bytes (ciphertext when
+`encBytecode=1`). Its byte reads are volatile and the global is marked
+`externally_initialized` so the check observes the runtime image rather than a
+folded IR initializer. When no writable runtime mirror exists, the bytecode
+global is writable for the opt-in failure path. This is a lightweight tamper
+indicator only: FNV-1a is not a cryptographic MAC, the expected hash is embedded
+in the same binary, and this check does not authenticate the decrypted runtime
+buffer or the complete executable.
+
 ---
 
 ## ISA reference
