@@ -464,7 +464,20 @@ namespace {
 	// ----------------------------------------------------------------------------
 	GlobalVariable* VCallImpl::getOrCreateEncVTable(Module& M, Function* Callee, VCallCtx& Ctx,
 		uint32_t& RealSlotOut, uint64_t& KeyOut) {
-		std::string Name = (Twine(".vtable.enc.") + Callee->getName()).str();
+		const bool HasDecoys = Ctx.Cfg.addDecoyEntries;
+		const std::string Profile =
+			(Twine("vcall.vtable.enc.") + Callee->getName() +
+			 (HasDecoys ? (Twine(".decoy.") + Twine(Ctx.Cfg.decoyMin) + "." +
+			                Twine(Ctx.Cfg.decoyMax)) : Twine(""))).str();
+		std::string Name;
+		if (Ctx.Cfg.opaqueVTableNames) {
+			llvm::obf::Rng NameRng(llvm::obf::deriveSeed(Ctx.MasterSeed, Profile));
+			Name = (Twine(".vte.") + md5Hex(opaqueVTableName(Callee, NameRng.u32()))).str();
+		} else {
+			Name = (Twine(".vtable.enc.") + Callee->getName() +
+			        (HasDecoys ? (Twine(".decoy.") + Twine(Ctx.Cfg.decoyMin) +
+			                      "." + Twine(Ctx.Cfg.decoyMax)) : Twine(""))).str();
+		}
 
 		// Always resolve real slot + key deterministically (even if the table
 		// already exists) -- both are forked purely from stable seeds, so
@@ -502,9 +515,30 @@ namespace {
 		// Entry functions per slot -- mirrors the plaintext vtable layout.
 		SmallVector<Function*, kTableSize> Entries;
 		Entries.reserve(kTableSize);
+		unsigned DecoyCount = 0;
+		SmallVector<unsigned, kTableSize> DecoySlots;
+		if (HasDecoys) {
+			const unsigned MaxD = std::min<unsigned>(kTableSize - 1, Ctx.Cfg.decoyMax);
+			const unsigned MinD = std::min<unsigned>(MaxD, Ctx.Cfg.decoyMin);
+			if (MaxD > 0) {
+				const std::string DecoyDomain = Profile + ".layout";
+				llvm::obf::Rng DecoyRng(llvm::obf::deriveSeed(Ctx.MasterSeed, DecoyDomain));
+				DecoyCount = MinD + static_cast<unsigned>(
+					DecoyRng.range(static_cast<uint32_t>(MaxD - MinD + 1)));
+				for (unsigned I = 0; I < kTableSize; ++I)
+					if (I != RealSlotOut)
+						DecoySlots.push_back(I);
+				DecoyRng.shuffle(MutableArrayRef<unsigned>(DecoySlots.data(), DecoySlots.size()));
+			}
+		}
+		uint32_t DecoyMask = 0;
+		for (unsigned I = 0; I < DecoyCount && I < DecoySlots.size(); ++I)
+			DecoyMask |= (1u << DecoySlots[I]);
 		for (unsigned i = 0; i < kTableSize; ++i) {
 			if (i == RealSlotOut)
 				Entries.push_back(Callee);
+			else if (DecoyMask & (1u << i))
+				Entries.push_back(getOrCreateDecoyThunk(M, Callee, i));
 			else
 				Entries.push_back(getOrCreateThunk(M, Callee, i));
 		}
@@ -512,7 +546,7 @@ namespace {
 		// Ctor that fills the table at runtime: enc[i] = ptrtoint(entry_i) ^ K.
 		// Dedup by name so re-entry (shouldn't happen given the GV existence
 		// check above, but keep it robust) is safe.
-		std::string CtorName = (Twine("__vcall_init.") + Callee->getName()).str();
+		std::string CtorName = (Twine("__vcall_init.") + md5Hex(Name)).str();
 		Function* CtorFn = M.getFunction(CtorName);
 		if (!CtorFn) {
 			FunctionType* CtorTy = FunctionType::get(Type::getVoidTy(C), /*isVarArg=*/false);
