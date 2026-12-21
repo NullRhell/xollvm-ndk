@@ -256,10 +256,19 @@ PassConfig AnnotationParser::parsePassConfig(const std::string& passSpec) {
 		return config;
 	}
 
-	config.params = parseParams(spec.substr(start, end - start));
-	// For strenc_stub: the inner content is sub-pass specs, not key=val pairs.
-	// Store the raw inner string for later re-parsing.
-	config.rawInner = spec.substr(start, end - start);
+	const std::string Inner = spec.substr(start, end - start);
+	// strenc_stub contains nested pass specifications rather than key=value
+	// parameters; retain its raw body for the dedicated nested parser.
+	if (config.passName == "strenc_stub" || config.passName == "strenc-stub") {
+		config.rawInner = Inner;
+	} else {
+		std::string Error;
+		if (!parseParams(Inner, config.params, Error)) {
+			errs() << "Error parsing parameters for pass '" << config.passName
+			       << "': " << Error << "\\n";
+			return config;
+		}
+	}
 
 	config.enabled = true;
 	return config;
