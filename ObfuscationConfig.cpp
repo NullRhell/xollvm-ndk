@@ -112,7 +112,9 @@ bool AnnotationParser::parseParams(
 		}
 
 		std::string Value;
+		bool WasQuoted = false;
 		if (paramStr[I] == '"') {
+			WasQuoted = true;
 			++I;
 			bool Closed = false;
 			while (I < paramStr.size()) {
@@ -174,7 +176,7 @@ bool AnnotationParser::parseParams(
 			Value = StringRef(paramStr).slice(ValueStart, I).trim().str();
 		}
 
-		if (Value.empty()) {
+		if (Value.empty() && !WasQuoted) {
 			error = "empty value for parameter '" + Key + "'";
 			return false;
 		}
@@ -480,10 +482,11 @@ ObfuscationConfig AnnotationParser::parseAnnotationString(
 			std::transform(Key.begin(), Key.end(), Key.begin(),
 			               [](unsigned char C) { return static_cast<char>(std::tolower(C)); });
 			size_t Used = 0;
-			unsigned long Value = 0;
+			unsigned long long Value = 0;
 			try {
-				Value = std::stoul(KV.second, &Used, 10);
-				if (Used != KV.second.size() || Value > 100000000UL)
+				Value = std::stoull(KV.second, &Used, 10);
+				if (Used != KV.second.size() ||
+				    Value > std::numeric_limits<unsigned>::max())
 					throw std::out_of_range("budget value is outside the supported range");
 			} catch (const std::exception& E) {
 				errs() << "Error parsing top-level annotation parameter '"
