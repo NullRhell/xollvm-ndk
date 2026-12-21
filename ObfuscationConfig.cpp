@@ -1021,8 +1021,10 @@ MBAConfig MBAConfig::fromPassConfig(const PassConfig& pc) {
 				cfg.enableInputZero = true; cfg.inputZeroWeight = 100;
 				cfg.inputZeroCount = 2;
 			}
-			// Unknown preset name: silently ignored — falls through to defaults +
-			// whatever explicit knobs the annotation sets.
+			else {
+				throw std::invalid_argument(
+					"preset must be light, medium, high, or max");
+			}
 		}
 
 		if (pc.params.count("prob")) {
