@@ -304,34 +304,62 @@ ObfuscationConfig AnnotationParser::parseAnnotationString(
 
 	spec = specRef.str();
 
-	// Split by comma (but not commas inside parentheses)
+	// Split only on top-level commas. Reject malformed nesting/quotes and
+	// empty tokens instead of silently dropping malformed annotation pieces.
 	std::vector<std::string> passSpecs;
 	std::string current;
 	int parenDepth = 0;
+	char quote = 0;
+	bool escaped = false;
+	auto PushToken = [&]() -> bool {
+		std::string Token = StringRef(current).trim().str();
+		if (Token.empty()) {
+			errs() << "Error parsing obfuscation annotation: empty pass token\\n";
+			return false;
+		}
+		passSpecs.push_back(std::move(Token));
+		current.clear();
+		return true;
+	};
 
-	for (char c : spec) {
-		if (c == '(') {
-			parenDepth++;
-			current += c;
-		}
-		else if (c == ')') {
-			parenDepth--;
-			current += c;
-		}
-		else if (c == ',' && parenDepth == 0) {
-			if (!current.empty()) {
-				passSpecs.push_back(current);
-				current.clear();
+	for (char C : spec) {
+		if (quote) {
+			current += C;
+			if (escaped) {
+				escaped = false;
+			} else if (C == '\\\\') {
+				escaped = true;
+			} else if (C == quote) {
+				quote = 0;
 			}
+			continue;
 		}
-		else {
-			current += c;
+		if (C == '"' || C == '\\'') {
+			quote = C;
+			current += C;
+		} else if (C == '(') {
+			++parenDepth;
+			current += C;
+		} else if (C == ')') {
+			if (parenDepth == 0) {
+				errs() << "Error parsing obfuscation annotation: unexpected ')'\\n";
+				return config;
+			}
+			--parenDepth;
+			current += C;
+		} else if (C == ',' && parenDepth == 0) {
+			if (!PushToken())
+				return config;
+		} else {
+			current += C;
 		}
 	}
-
-	if (!current.empty()) {
-		passSpecs.push_back(current);
+	if (quote || parenDepth != 0) {
+		errs() << "Error parsing obfuscation annotation: unterminated quote or unbalanced parentheses\\n";
+		return config;
 	}
+	if (!PushToken())
+		return config;
 
 	// Parse each pass specification
 	for (const auto& passSpec : passSpecs) {
