@@ -77,6 +77,15 @@ namespace llvm {
 
 	static bool isVMEligible(Function& F, const FunctionObfContext& FOC,
 		const VMPassConfig& Cfg, raw_ostream* R = nullptr) {
+		const obf::TargetInfo TI = obf::TargetInfo::fromModule(*F.getParent());
+		if (TI.PointerSizeBits != 64 || F.getParent()->getDataLayout().isNonIntegralAddressSpace(0)) {
+			if (R) *R << "VM requires integral 64-bit pointers";
+			return false;
+		}
+		if (!TI.SupportsIndirectBr) {
+			if (R) *R << "target does not support indirectbr dispatch";
+			return false;
+		}
 		if (FOC.HasEHPad || FOC.HasInvoke) { if (R)*R << "EH/invoke"; return false; }
 		if (FOC.HasCallBr) { if (R)*R << "callbr";  return false; }
 		if (FOC.HasIndirectBr) { if (R)*R << "indirectbr already"; return false; }
