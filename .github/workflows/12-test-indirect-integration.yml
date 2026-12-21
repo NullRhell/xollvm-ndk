@@ -12,3 +12,4 @@ jobs:
 # Trigger corrected isolated build after pinning the AES stub compiler.
 
 # Retrigger with the absolute-path Clang selection fix.
+# Retrigger after correcting the PowerShell regex for Clang 21.
