@@ -640,12 +640,12 @@ def vm_integrity_runtime_reads(ir: str) -> Optional[str]:
     # write only to writable storage.
     if ".vm.hash.ctor" not in ir:
         return "VM integrity constructor is missing"
-    if not re.search(r"load volatile i8, ptr [^\\n]*vm\\.hash\\.ptr", ir):
+    if not re.search(r"load volatile i8, ptr [^\n]*vm\.hash\.ptr", ir):
         return "integrity hash does not perform a volatile byte read"
-    if not re.search(r"store volatile i8, ptr [^\\n]*vm\\.hash\\.tgt", ir):
+    if not re.search(r"store volatile i8, ptr [^\n]*vm\.hash\.tgt", ir):
         return "integrity failure path does not perform a volatile corruption store"
     bytecode_global = re.search(
-        r"@[^=\\n]*\\.vm\\.bytecode = [^\\n]*\\b(global|constant)\\b", ir
+        r"@[^=\n]*\.vm\.bytecode = [^\n]*\b(global|constant)\b", ir
     )
     if not bytecode_global:
         return "VM bytecode global declaration was not found"
