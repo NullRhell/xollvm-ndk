@@ -23,6 +23,8 @@ triple alone is not authoritative for pointer width or ABI alignment.
 |---|---|---|---|---|
 | `vm` | Eligible with integral 64-bit AS0 and `indirectbr` | Same | Skipped (32-bit pointer) | Skipped unless capability support is added |
 | `indbr` | Eligible with integral 64-bit AS0 | Same | Skipped (32-bit pointer) | Skipped unless capability support is added |
+| `icall` | Eligible with integral 64-bit pointer cells | Same | Skipped (requires 64-bit pointers) | Skipped unless capability support is added |
+| `indgv` | Pointer-typed resolver; target runtime coverage still required | Same caveat | No 64-bit integer-pointer guard in the pass | Runtime coverage required |
 | `fmerge(dispatch=indirectbr)` | Capability-gated | Capability-gated | Capability-gated | Skipped |
 | `fmerge(dispatch=switch)` | No `indirectbr` requirement | No `indirectbr` requirement | No `indirectbr` requirement | No `indirectbr` requirement |
 
