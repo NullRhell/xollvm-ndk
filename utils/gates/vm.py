@@ -630,3 +630,25 @@ def vm_perfn_engine(ir: str) -> Optional[str]:
         return (f"{len(engines)} distinct engines for {len(userfns)} virtualized "
                 "functions — not a per-function engine build")
     return None
+
+
+
+@register("vm_integrity_runtime_reads")
+def vm_integrity_runtime_reads(ir: str) -> Optional[str]:
+    # The hardened+antiDebug constructor must observe the mapped bytecode
+    # rather than an optimizer-folded initializer, and its failure path must
+    # write only to writable storage.
+    if ".vm.hash.ctor" not in ir:
+        return "VM integrity constructor is missing"
+    if not re.search(r"load volatile i8, ptr [^\\n]*vm\\.hash\\.ptr", ir):
+        return "integrity hash does not perform a volatile byte read"
+    if not re.search(r"store volatile i8, ptr [^\\n]*vm\\.hash\\.tgt", ir):
+        return "integrity failure path does not perform a volatile corruption store"
+    bytecode_global = re.search(
+        r"@[^=\\n]*\\.vm\\.bytecode = [^\\n]*\\b(global|constant)\\b", ir
+    )
+    if not bytecode_global:
+        return "VM bytecode global declaration was not found"
+    if bytecode_global.group(1) != "global":
+        return "VM bytecode is read-only although the no-runtime-copy failure path writes in place"
+    return None
