@@ -618,9 +618,9 @@ void VMImpl::populateVMEngine() {
 	// (per-clone MBA, seeded by EngineId). No-op unless metamorphicEngines is on.
 	metamorphRewriteEngine(EF);
 
-	// M3: static decoy handlers. computeNumDecoys() returns 0 when
-	// handlerDecoys==0 or nestedVM==1 -- buildDecoyHandlers() is then a
-	// no-op that touches no IR (byte-identical to pre-M3 output).
+	// M3: static decoy handlers. computeNumDecoys() gates by engine layer:
+	// the plain engine receives decoys even when nestedVM is enabled; only
+	// the inner nested engine skips them.
 	NumDecoys = computeNumDecoys();
 	buildDecoyHandlers();
 	SS->NumDecoys = NumDecoys;
