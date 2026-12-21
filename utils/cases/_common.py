@@ -97,9 +97,9 @@ EXTRA_ANN: Dict[str, str] = {
     # opt-O2-folds-the-trampoline-back-to-a-direct-branch bug).
     "adec_indirectbr_only": (
         "adec(prob=100,strength=2,maxSites=30,indirectBr=1,"
-        "asmAntiDisasm=0,stackPollution=0,deadCodeDecoys=0,"
-        "callObfuscation=0,aliasConfusion=0,fakeLoop=0,"
-        "rdtscStretch=0,constLaunder=0)"
+        "asmAntiDisasm=off,stackPollution=no,deadCodeDecoys=false,"
+        "callObfuscation=off,aliasConfusion=no,fakeLoop=false,"
+        "rdtscStretch=off,constLaunder=no)"
     ),
     "adec_with_flat": (
         "flattening(minBlocks=3,maxBlocks=120), "
