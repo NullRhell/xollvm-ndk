@@ -13,3 +13,5 @@ jobs:
 
 # Retrigger with the absolute-path Clang selection fix.
 # Retrigger after correcting the PowerShell regex for Clang 21.
+
+# Rebuild after parser source fixes.
