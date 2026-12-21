@@ -43,10 +43,12 @@ VMPassConfig VMPassConfig::fromPassConfig(const PassConfig& PC) {
 
 	std::unordered_map<std::string, std::string> Params;
 	Params.reserve(PC.params.size());
-	for (const auto &KV : PC.params)
-		Params[StringRef(KV.first).lower()] = KV.second;
-
 	std::string ParseError;
+	for (const auto &KV : PC.params) {
+		std::string Key = StringRef(KV.first).lower();
+		if (!Params.emplace(Key, KV.second).second)
+			ParseError = "duplicate VM parameter after case normalization: " + Key;
+	}
 	auto getUInt = [&](StringRef Key, unsigned &Out) {
 		auto It = Params.find(Key.str());
 		if (It == Params.end() || !ParseError.empty())
