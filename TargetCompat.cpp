@@ -3,6 +3,7 @@
 // ============================================================================
 
 #include "llvm/Transforms/Obfuscator/TargetCompat.h"
+#include "llvm/IR/DataLayout.h"
 
 using namespace llvm;
 
