@@ -36,8 +36,8 @@ Exemplo: `indbr(prob=70,maxSites=16,loops=skip)`.
 
 Converte `CallInst` e `InvokeInst` diretas elegíveis em chamadas indiretas.
 Agora aplica duas camadas independentes por callsite: **API Call Indirection**
-e **icall target encoding**. Cada callsite possui dois globais escalares
-privados `i64`, sem arrays ou pools compartilhados.
+e **icall target encoding**. Cada callsite possui duas células de endereço e
+uma célula de chave, todas escalares privadas `i64`, sem arrays ou pools compartilhados.
 
 Camada externa — API Call Indirection:
 
@@ -50,9 +50,17 @@ Camada interna — icall:
 
 `inner_encoded = (ptrtoint(target) - ptrtoint(inner)) + key_inner`
 
-Uma segunda leitura `volatile` recupera o endereço do destino real da chamada.
-As duas chaves e as duas células são exclusivas do callsite. Ambas as células
-recebem metadata `obf.icall.cell`, que o `indgv` respeita.
+A chave de 64 bits do destino é guardada em uma terceira célula privada
+constante, explicitamente colocada em `.rodata`. O callsite faz uma leitura
+`volatile` dessa chave e a subtrai do valor codificado antes de reconstruir o
+endereço do destino real. A chave e as três células são exclusivas do callsite.
+Todas recebem metadata `obf.icall.cell`, que o `indgv` respeita.
+
+A chave é pseudoaleatória e gerada pelo RNG de build/seed do pass para manter
+builds reproduzíveis. Ela não é uma chave criptográfica secreta: qualquer
+pessoa com o ELF pode recuperar a chave de `.rodata` e reconstruir o destino.
+A mudança remove a chave como imediato da sequência de decode, mas não impede
+análise estática ou dinâmica.
 
 Elegibilidade e preservação:
 - Requer integral pointers de 64 bits, address space 0 e target ELF; funções `naked` são ignoradas.
@@ -68,7 +76,7 @@ Elegibilidade e preservação:
 - `external=include` não contorna as regras de PIC/interposição.
 - Por padrão, ignora callsites dentro de loops. `loops=include` permite
   incluí-los.
-- `maxSites=N` limita callsites por função; cada site agora cria duas células.
+- `maxSites=N` limita callsites por função; cada site agora cria três células escalares.
 - Os parâmetros legados `mode`, `cache` e `scope` não selecionam backends.
 
 A dupla indirection aumenta loads, relocations e pressão de registradores.
@@ -150,7 +158,7 @@ NDK_LLVM="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
 
 Repetir com `-O2`, LTO e ThinLTO, e verificar ausência de `TEXTREL`,
 relocações dinâmicas inesperadas e símbolos indefinidos. Para `icall`,
-inspecionar as relocações relativas das duas células (esperadas como
+inspecionar as relocações relativas das duas células de endereço (esperadas como
 `R_AARCH64_PREL64` ou equivalente suportado pelo lld da versão usada).
 
 ### Casos de regressão obrigatórios
