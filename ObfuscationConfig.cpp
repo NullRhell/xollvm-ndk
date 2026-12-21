@@ -285,7 +285,8 @@ PassConfig AnnotationParser::parsePassConfig(const std::string& passSpec) {
 	const std::string Inner = spec.substr(start, end - start);
 	// strenc_stub contains nested pass specifications rather than key=value
 	// parameters; retain its raw body for the dedicated nested parser.
-	if (config.passName == "aes_stub" || config.passName == "strenc_stub" ||\n\t    config.passName == "strenc-stub") {
+	if (config.passName == "aes_stub" || config.passName == "strenc_stub" ||
+	    config.passName == "strenc-stub") {
 		config.rawInner = Inner;
 	} else {
 		std::string Error;
