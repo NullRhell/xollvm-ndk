@@ -52,7 +52,7 @@ def vcall_nonmerged_flags(obf_ir: str) -> Optional[str]:
 @register("vcall_merge_flags", needs="ir")
 def vcall_merge_flags(obf_ir: str) -> Optional[str]:
     """Case-insensitive merge flag and explicit false booleans are honored."""
-    if not re.search(r"^@\\.vtable\\.merged\\.[0-9a-f]{32}\\s*=.*\\[16 x ptr\\]", obf_ir, re.MULTILINE):
+    if not re.search(r"^@\.vtable\.merged\.[0-9a-f]{32}\s*=.*\\[16 x ptr\\]", obf_ir, re.MULTILINE):
         return "mergeVTABLES=true did not produce one merged 16-entry table"
     if "@.vtable.callee_a" in obf_ir or "@.vtable.callee_b" in obf_ir:
         return "merge flag was ignored; per-callee tables remain"
