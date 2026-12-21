@@ -269,6 +269,9 @@
  *   encTable|encryptTable [0/1]         encrypt vtable entries, filled at runtime
  *                                       by a ctor (non-merged only)
  *   mergeVTables + encryptTable        unsupported together; the pass is skipped
+ *   mergeVTables=1                      table is module-scoped; keep opaqueNames,
+ *                                       decoys, decoyMin and decoyMax consistent
+ *                                       across callers sharing that module table
  *   Flag names are case-insensitive; booleans accept 0/1, true/false, yes/no, on/off.
  *
  *   e.g.  OBF("vcall(prob=60, decoys=1, opaqueNames=1)")
