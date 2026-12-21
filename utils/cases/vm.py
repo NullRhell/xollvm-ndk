@@ -398,6 +398,14 @@ def register(reg: Registry, **_opts) -> None:
                    "vm_hardened_mba", "vm_hardened_dead_blocks",
                    "vm_hardened_dispatch_guard", "vm_hardened_handler_guards"],
             extra_opts=_DBG, category="vm")
+    # antiDebug without encBytecode exercises the writable in-place
+    # failure path and ensures the hash reads mapped bytes after optimization.
+    _integrity_plain = ann_extra("vm_v7_integrity_plain")
+    reg.add(name="rt_vm_v7_integrity_plain", passes=["vm"],
+            ann_override=_integrity_plain,
+            gates=VM_CORE_GATES + ["vm_integrity_runtime_reads"],
+            ir_only=True, no_config_check=True, category="vm",
+            src_override=render_vm_v7_multiblock_program(_integrity_plain))
 
     # ── Register-value encryption (Step 05) ──
     vm_v7_regenc = ann_extra("vm_v7_regenc")
