@@ -1578,7 +1578,7 @@ VirtualCallConfig VirtualCallConfig::fromPassConfig(const PassConfig& pc) {
 		getBool("varyindex", cfg.varyIndexPerCallsite);
 		getUnsigned("indexstrength", cfg.indexStrength, 3);
 
-		getBool("mergevTables", cfg.mergeVTables);
+		getBool("mergevtables", cfg.mergeVTables);
 		getBool("merge", cfg.mergeVTables);
 		getBool("encrypttable", cfg.encryptTable);
 		getBool("enctable", cfg.encryptTable);
