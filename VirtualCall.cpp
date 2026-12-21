@@ -213,6 +213,11 @@ namespace {
 		if (CI->isMustTailCall())
 			return false;
 
+		// Operand bundles (notably funclet/deopt/GC bundles) carry call-site
+		// semantics that a plain forwarding thunk cannot reproduce safely.
+		if (CI->getNumOperandBundles() != 0)
+			return false;
+
 		// These attributes impose special stack/register ownership rules that
 		// cannot be transparently forwarded through an extra wrapper frame.
 		if (Callee->hasFnAttribute(Attribute::Naked))
