@@ -203,9 +203,10 @@ keep working while the real logic lives in the merged body. Direct call sites ar
 rewritten straight to the super-function (bypassing the thunk); only indirect / external uses
 go through it. Eligibility with `thunkAddrTaken=1` additionally admits external-linkage
 (defined) and address-taken functions and `llvm.used` members; the hard skips (EH, vararg,
-byval/sret, naked, inline asm, musttail, blockaddress-in-body) still apply. The thunk clears
-function-level memory-effect / `willreturn` / `norecurse` attributes (it now calls into the
-merged body) but keeps ABI-relevant param/return attributes intact.
+byval/sret, naked, inline asm, musttail, blockaddress-in-body) still apply. The thunk clears function-level memory-effect and semantic promises that the shared
+merged dispatcher cannot guarantee across all selector arms, including `nounwind`,
+`noreturn`, `nosync`, `nofree`, `nocallback`, `speculatable`, `mustprogress`,
+`willreturn`, and `norecurse`. ABI-relevant parameter/return attributes remain intact.
 
 ### indirectbr jump-table dispatch (`dispatch=indirectbr`)
 
