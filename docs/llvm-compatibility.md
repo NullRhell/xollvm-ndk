@@ -1,7 +1,8 @@
 # LLVM API compatibility
 
-`LLVMCompat.h` isolates the LLVM 23/24 branch-instruction split and explicit pass
-policy from the LLVM 21--22 API. Existing `isRequired()` overrides are retained.
+`LLVMCompat.h` isolates the LLVM 23+ branch-instruction split and explicit pass
+policy from the LLVM 21--22 API. The intended source-compatibility range is LLVM 21--24;
+plugin binaries remain ABI-specific and each major must be built and tested separately.
 Instruction insertion uses iterators, supported by both APIs.
 
 Build the plugin against each LLVM installation separately; plugin binaries are
