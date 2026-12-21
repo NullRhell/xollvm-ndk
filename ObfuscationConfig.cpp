@@ -367,7 +367,7 @@ bool AnnotationParser::validatePassConfig(const PassConfig& config) {
 			"prob", "maxSites", "max", "sites", "level", "scope", "mode", "cache",\n\t\t\t"budget", "budgetmax", "budgetmultiplier"
 		};
 		static const char* BranchCall[] = {"loops"};
-		static const char* CallOnly[] = {"external"};
+		static const char* CallOnly[] = {"external", "local"};
 		for (const auto& KV : config.params) {
 			bool Known = std::any_of(std::begin(Common), std::end(Common),
 				[&](const char* Key) { return KV.first == Key; });
