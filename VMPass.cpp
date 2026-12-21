@@ -24,6 +24,11 @@
 #include "llvm/Transforms/Obfuscator/FunctionObfContextAnalysis.h"
 #include "llvm/Transforms/Obfuscator/Utils.h"
 
+#include <limits>
+#include <stdexcept>
+#include <string>
+#include <unordered_map>
+
 using namespace llvm;
 
 #define DEBUG_TYPE "vm"
@@ -56,7 +61,7 @@ VMPassConfig VMPassConfig::fromPassConfig(const PassConfig& PC) {
 			}
 			Out = static_cast<unsigned>(Value);
 		} catch (const std::exception &) {
-			ParseError = (Key + " must be an unsigned integer").str();
+			ParseError = Key.str() + " must be an unsigned integer";
 		}
 	};
 	auto getBool = [&](StringRef Key, bool &Out) {
