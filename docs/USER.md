@@ -291,8 +291,9 @@ clang source.cpp -O2 -mllvm -enable-obfuscation \
 ```
 
 The option value is a normal comma-separated obfuscation specification. An empty value
-(disabled by default) preserves the previous behavior. Existing `noobf` annotations,
-`-obf-exclude`, `-obf-include`, and `-obf-all` retain their existing precedence. The
+(disabled by default) preserves the previous behavior. Existing `noobf` annotations, `-obf-exclude`, `-obf-include`, and `-obf-all`
+retain their existing precedence. The merged function config from `-obf-default`
+and explicit annotations overrides the JNI policy for matching pass parameters. The
 function driver's normal pass ordering, size limits, IR budget, reporting and verification
 remain in force.
 
