@@ -267,6 +267,47 @@ int calcular(int x) {
 ```
 
 
+## JNI Entry Protection
+
+JNI entry protection is opt-in and reuses the normal per-function driver. It recognizes
+these exact exported symbol patterns:
+
+- `JNI_OnLoad`
+- `JNI_OnUnload`
+- `Java_*` (name-based JNI exports)
+- `ANativeActivity_onCreate`
+
+Example with `opt`:
+
+```bash
+opt -passes=obfuscation -obf-jni-entry="icall,indbr,indgv,constenc" input.ll -S -o output.ll
+```
+
+Example forwarded through the clang driver:
+
+```bash
+clang source.cpp -O2 -mllvm -enable-obfuscation \
+  -mllvm -obf-jni-entry=icall,indbr,indgv,constenc -c -o source.o
+```
+
+The option value is a normal comma-separated obfuscation specification. An empty value
+(disabled by default) preserves the previous behavior. Existing `noobf` annotations,
+`-obf-exclude`, `-obf-include`, and `-obf-all` retain their existing precedence. The
+function driver's normal pass ordering, size limits, IR budget, reporting and verification
+remain in force.
+
+This first version selects entry points by symbol name only. It does **not** infer function
+pointers stored in `JNINativeMethod` arrays, discover arbitrary `RegisterNatives` targets,
+or recursively obfuscate helper callees. Those require separate, explicit call-graph and
+registration-table analysis. It also does not rename exports, change JNI signatures,
+rewrite `JNIEnv` calls, or modify the registration ABI.
+
+Prefer testing with `-obf-verify` and a real Android NDK r30 AArch64 link/runtime test.
+Some passes intentionally skip unsupported EH, naked, varargs, preemptible or other
+special-case IR; a recognized entry point does not override those pass-level safety filters.
+
+---
+
 ## Global command-line options
 
 ### Core
