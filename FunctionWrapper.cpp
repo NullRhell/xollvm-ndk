@@ -54,9 +54,28 @@ static bool isEligibleSite(CallBase *CB) {
   if (!Callee || Callee->isIntrinsic() || Callee->isVarArg() ||
       llvm::obf::isObfGenerated(*Callee))
     return false;
+
+  // Opaque pointers do not encode the function signature in the callee
+  // operand. Do not insert a wrapper unless the call-site and definition
+  // agree on both the function type and calling convention.
+  if (CB->getFunctionType() != Callee->getFunctionType() ||
+      CB->getCallingConv() != Callee->getCallingConv())
+    return false;
+
   if (Callee->hasFnAttribute(Attribute::Naked) ||
       Callee->hasFnAttribute(Attribute::ReturnsTwice))
     return false;
+
+  // Special stack/register ownership attributes cannot be forwarded through
+  // an additional wrapper frame, whether they appear on the call or callee.
+  const AttributeList &CalleeAttrs = Callee->getAttributes();
+  for (unsigned I = 0; I < CB->arg_size(); ++I) {
+    AttributeSet A = CalleeAttrs.getParamAttrs(I);
+    if (A.hasAttribute(Attribute::InAlloca) ||
+        A.hasAttribute(Attribute::Preallocated) ||
+        A.hasAttribute(Attribute::SwiftError))
+      return false;
+  }
   return true;
 }
 
