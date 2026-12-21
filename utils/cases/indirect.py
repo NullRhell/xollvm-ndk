@@ -90,6 +90,16 @@ def register(reg: Registry, **_opts) -> None:
             src_override=calls(ann_call_external),
             gates=["icall_transformed"], category="pass")
 
+    # local=true permits default-visible targets only when LLVM marks them
+    # dso_local, so the linker guarantees local binding.
+    ann_call_local = ann_specs([pass_spec("icall", {
+        "prob": 100, "local": "true"
+    })])
+    reg.add(name="rt_icall_dso_local", passes=["icall"],
+            ann_override=ann_call_local,
+            src_override=calls(ann_call_local),
+            gates=["icall_transformed"], category="pass")
+
     # C++ fixture exercises invoke/unwind and ABI attributes on indirect calls.
     ann_call_abi = ann_specs([pass_spec("icall", {
         "prob": 100, "loops": "skip"
