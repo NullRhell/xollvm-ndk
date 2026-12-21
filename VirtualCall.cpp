@@ -1,5 +1,7 @@
 #include "llvm/Transforms/Obfuscator/VirtualCall.h"
 
+#include <algorithm>
+
 #include "llvm/ADT/Statistic.h"
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/SmallVector.h"
@@ -146,11 +148,8 @@ namespace {
 
 		llvm::obf::Rng SelectRng; // choose callsites
 		llvm::obf::Rng PickRng;   // shuffle candidate order (stable)
-		llvm::obf::Rng TableRng;  // vtable layout + real slot
 		llvm::obf::Rng IndexRng;  // volatile-delta masking salt
-		llvm::obf::Rng KeyRng;    // encrypted-vtable XOR key material (encryptTable)
 
-		llvm::obf::Rng NameRng;   // vtable naming salt
 		llvm::obf::Rng DecoyRng;  // decoy selection
 		llvm::obf::Rng SiteRng;   // per callsite index shaping
 
@@ -162,10 +161,7 @@ namespace {
 			FOC(*AM.getResult<FunctionObfContextAnalysis>(F)),
 			SelectRng(R.fork("select")),
 			PickRng(R.fork("pick")),
-			TableRng(R.fork("table")),
 			IndexRng(R.fork("index")),
-			KeyRng(R.fork("enckey")),
-			NameRng(R.fork("names")),
 			DecoyRng(R.fork("decoys")),
 			SiteRng(R.fork("site")) {
 		}
