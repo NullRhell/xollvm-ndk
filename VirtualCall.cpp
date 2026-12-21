@@ -388,14 +388,24 @@ namespace {
 	}
 
 	GlobalVariable* VCallImpl::getOrCreateVTable(Module& M, Function* Callee,
-		llvm::obf::Rng& TableRng,
-		uint32_t& RealSlotOut) {
-		// Opaque name if enabled (else keep old name for compatibility)
-		std::string Name = (Twine(".vtable.") + Callee->getName()).str();
+		VCallCtx& Ctx, uint32_t& RealSlotOut) {
+		const bool HasDecoys = Ctx.Cfg.addDecoyEntries;
+		const std::string Profile =
+			(Twine("vcall.vtable.") + Callee->getName() +
+			 (HasDecoys ? (Twine(".decoy.") + Twine(Ctx.Cfg.decoyMin) + "." +
+			                Twine(Ctx.Cfg.decoyMax)) : Twine(""))).str();
 
-		// Always resolve real slot deterministically (even if vtable already exists).
-		RealSlotOut = getOrCreateRealSlot(M, Callee, TableRng);
+		std::string Name;
+		if (Ctx.Cfg.opaqueVTableNames) {
+			llvm::obf::Rng NameRng(llvm::obf::deriveSeed(Ctx.MasterSeed, Profile));
+			Name = opaqueVTableName(Callee, NameRng.u32());
+		} else {
+			Name = (Twine(".vtable.") + Callee->getName() +
+			        (HasDecoys ? (Twine(".decoy.") + Twine(Ctx.Cfg.decoyMin) +
+			                      "." + Twine(Ctx.Cfg.decoyMax)) : Twine(""))).str();
+		}
 
+		RealSlotOut = getOrCreateRealSlot(M, Callee, Ctx);
 		if (GlobalVariable* Existing = M.getGlobalVariable(Name, /*AllowInternal=*/true))
 			return Existing;
 
