@@ -77,6 +77,24 @@ def register(reg: Registry, **_opts) -> None:
         gates=["vcall_nonmerged_flags"],
         category="pass",
     )
+    _vcall_enc_opaque_decoys = ann_specs([
+        pass_spec("vcall", {
+            "prob": 100, "encTable": 1, "opaqueNames": 1,
+            "decoys": 1, "decoyMin": 2, "decoyMax": 3,
+        })
+    ])
+    reg.add(
+        name="rt_vcall_encrypted_opaque_decoys",
+        passes=["vcall"],
+        ann_override=_vcall_enc_opaque_decoys,
+        src_override=programs.render(
+            "indirect.calls_multi",
+            annotation=_vcall_enc_opaque_decoys,
+            annotation_secondary=_vcall_enc_opaque_decoys,
+        ),
+        gates=["vcall_encrypted_opaque_decoys"],
+        category="pass",
+    )
     # Mixed-case keys and explicit false strings must be parsed correctly.
     _vcall_merge_flags = ann_specs([
         pass_spec("vcall", {
