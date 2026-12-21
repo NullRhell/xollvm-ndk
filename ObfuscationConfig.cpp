@@ -1322,7 +1322,8 @@ MBAConfig MBAConfig::fromPassConfig(const PassConfig& pc) {
 	}
 
 	static const char* Allowed[] = {
-		"strategy", "preset", "prob", "depth", "maxdepth", "maxsites",\n\t\t"budget", "budgetmax", "budgetmultiplier",
+		"strategy", "preset", "prob", "depth", "maxdepth", "maxsites",
+		"budget", "budgetmax", "budgetmultiplier",
 		"lineartermsmin", "lineartermsmax", "termsmin", "termsmax",
 		"enablenonlinear", "nonlinearweight", "nonlinearprob",
 		"enablelayered", "layeredwindow", "layeredbudget",
