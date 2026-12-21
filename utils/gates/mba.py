@@ -48,3 +48,15 @@ def opaque_families(ir: str) -> Optional[str]:
     if vload < 4:
         return f"too few volatile loads ({vload}, need ≥4)"
     return None
+
+
+@register("mba_boolean_false")
+def mba_boolean_false(ir: str) -> Optional[str]:
+    # Explicit false values must disable the advanced MBA machinery rather
+    # than being treated as true by the old string != "0" parser.
+    forbidden = ("mba.nl.", "mba.hd.", "mba.mm.", "mba.idz.",
+                 "mba.noise", "obf.mba.noise", "sle.")
+    leaked = [name for name in forbidden if name in ir]
+    if leaked:
+        return f"advanced MBA machinery unexpectedly enabled: {', '.join(leaked)}"
+    return None
