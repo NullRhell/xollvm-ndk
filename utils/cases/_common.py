@@ -126,6 +126,7 @@ EXTRA_ANN: Dict[str, str] = {
     "vm_v7_obfidx":          "vm(minBlocks=1,obfRegIdx=1,encBytecode=0)",
     "vm_v7_enc":             "vm(minBlocks=1,obfRegIdx=0,encBytecode=1)",
     "vm_v7_hardened":        "vm(minBlocks=1,obfRegIdx=1,encBytecode=1,hardened=1)",
+    "vm_v7_integrity_plain": "vm(minBlocks=1,obfRegIdx=1,encBytecode=0,hardened=1,antiDebug=1)",
     "vm_v7_regenc":          "vm(minBlocks=1,obfRegIdx=1,encBytecode=1,regEncrypt=1)",
     "vm_v7_regenc_hardened": "vm(minBlocks=1,obfRegIdx=1,encBytecode=1,hardened=1)",
     # P1 handler polymorphism (handlerVariants=K): K distinct handler-body
