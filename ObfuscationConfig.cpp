@@ -1993,30 +1993,54 @@ bool ShieldConfig::validate() const {
 // indbr / icall / indgv
 // ============================================================================
 
-IndirectSiteConfig IndirectSiteConfig::fromPassConfig(const PassConfig& pc,
+IndirectSiteConfig IndirectSiteConfig
+IndirectSiteConfig::fromPassConfig(const PassConfig& pc,
 	const char* passLabel) {
 	IndirectSiteConfig cfg;
 	cfg.enable = pc.enabled;
 	bool probSet = false;
 	bool sitesSet = false;
 	try {
-		if (pc.params.count("prob")) {
-			cfg.prob = std::stoi(pc.params.at("prob"));
-			probSet = true;
-		}
-		if (pc.params.count("maxSites")) {
-			cfg.maxSites = (unsigned)std::stoul(pc.params.at("maxSites"));
-			sitesSet = true;
-		} else if (pc.params.count("max")) {
-			cfg.maxSites = (unsigned)std::stoul(pc.params.at("max"));
-			sitesSet = true;
-		} else if (pc.params.count("sites")) {
-			cfg.maxSites = (unsigned)std::stoul(pc.params.at("sites"));
-			sitesSet = true;
-		}
-		if (pc.params.count("level"))
-			cfg.level = (unsigned)std::stoul(pc.params.at("level"));
+		auto GetInt = [&](const char* Key, int& Out) {
+			auto It = pc.params.find(Key);
+			if (It == pc.params.end()) return;
+			size_t Used = 0;
+			long long Value = std::stoll(It->second, &Used, 10);
+			if (Used != It->second.size() ||
+			    Value < std::numeric_limits<int>::min() ||
+			    Value > std::numeric_limits<int>::max())
+				throw std::invalid_argument(std::string(Key) + " must be an integer");
+			Out = static_cast<int>(Value);
+		};
+		auto GetUInt = [&](const char* Key, unsigned& Out) {
+			auto It = pc.params.find(Key);
+			if (It == pc.params.end()) return;
+			if (It->second.empty() || It->second[0] == '-')
+				throw std::invalid_argument(std::string(Key) + " must be unsigned");
+			size_t Used = 0;
+			unsigned long long Value = std::stoull(It->second, &Used, 10);
+			if (Used != It->second.size() ||
+			    Value > std::numeric_limits<unsigned>::max())
+				throw std::invalid_argument(std::string(Key) + " must be a bounded unsigned integer");
+			Out = static_cast<unsigned>(Value);
+		};
 
+		GetInt("prob", cfg.prob);
+		probSet = pc.params.count("prob") != 0;
+
+		unsigned SiteKeys = static_cast<unsigned>(pc.params.count("maxSites") +
+			pc.params.count("max") + pc.params.count("sites"));
+		if (SiteKeys > 1)
+			throw std::invalid_argument("use only one of maxSites, max, or sites");
+		if (pc.params.count("maxSites"))
+			GetUInt("maxSites", cfg.maxSites);
+		else if (pc.params.count("max"))
+			GetUInt("max", cfg.maxSites);
+		else if (pc.params.count("sites"))
+			GetUInt("sites", cfg.maxSites);
+		sitesSet = SiteKeys != 0;
+
+		GetUInt("level", cfg.level);
 		if (cfg.level && !probSet) {
 			if (cfg.level == 1) cfg.prob = 40;
 			else if (cfg.level == 2) cfg.prob = 70;
@@ -2032,11 +2056,14 @@ IndirectSiteConfig IndirectSiteConfig::fromPassConfig(const PassConfig& pc,
 		if (pc.params.count("scope"))
 			Scope = pc.params.at("scope");
 		for (char& C : Scope)
-			C = (char)std::tolower((unsigned char)C);
+			C = static_cast<char>(std::tolower(static_cast<unsigned char>(C)));
+		if (!Scope.empty() && Scope != "function" && Scope != "fn" &&
+		    Scope != "module" && Scope != "mod")
+			throw std::invalid_argument("scope must be function or module");
 		cfg.moduleScope = (Scope == "module" || Scope == "mod");
-	}
-	catch (const std::exception& e) {
-		errs() << "Error parsing " << passLabel << " parameters: " << e.what() << "\n";
+	} catch (const std::exception& E) {
+		errs() << "Error parsing " << passLabel << " parameters: " << E.what()
+		       << "; disabling pass\n";
 		cfg.enable = false;
 	}
 	return cfg;
