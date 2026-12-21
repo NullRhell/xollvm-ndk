@@ -10,6 +10,7 @@ from gates.strenc import SECRET_A
 
 _AES = "obf: strenc(minlen=4,aes=1,keysplit=1)"
 _XOR = "obf: strenc(minlen=4,aes=0)"
+_BOOL_FALSE = "obf: strenc(minlen=4,aes=false,keysplit=off)"
 _STUB = ("obf: strenc(minlen=4,aes=1,keysplit=1), "
          "mba(prob=80,depth=2,maxSites=150), "
          "bcf(prob=60,loop=1)")
@@ -77,6 +78,12 @@ def register(reg: Registry, **_opts) -> None:
             category="strenc")
     reg.add(name="strenc_xor_fallback", passes=["strenc"],
             ann_override=_XOR, gates=[], category="strenc")
+    # Text booleans must select the same XOR/key-split behavior as 0/1.
+    reg.add(name="strenc_boolean_false", passes=["strenc"],
+            ann_override=_BOOL_FALSE,
+            src_override=programs.render("strenc.basic", annotation=_BOOL_FALSE,
+                                         secret=SECRET_A),
+            gates=[], category="strenc")
     # Strings referenced only through a global aggregate: must take the
     # persistent-global path (in-place cipher + priority-0 module ctor), keep
     # runtime output identical to baseline, leave no plaintext, and actually
