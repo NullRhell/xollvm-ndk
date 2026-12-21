@@ -595,6 +595,11 @@ itself:
   switch-dispatch pattern.
 - **Engine hardening** (`hardenVMEngine`): applies MBA and opaque predicates inside the
   shared `__vm_engine` handler blocks.
+
+With `threadedDispatch=1`, there is no shared dispatch back-edge. The engine-level dead-code
+and opaque-predicate mutations tied to that central dispatch block are therefore skipped;
+wrapper hardening, handler MBA, integrity checks and callee masking remain available. The
+configuration parser emits a warning for this combination.
 - **Bytecode integrity** (`buildIntegrityHashCtor`): a `.init_array` constructor computes
   an FNV-1a hash of the (decrypted) bytecode and compares it against a compile-time value.
   On mismatch the salt is corrupted, causing silent incorrect execution.
@@ -818,7 +823,7 @@ A `preset=<light|medium|high|max>` bundle (below) is the easy way in; the indivi
 | `handlerVariants` | 3 | 1–64 | Number of structurally-distinct handler-body copies per opcode, dispatched per-call via `vsel` (see [Handler Polymorphism II](#handler-polymorphism-ii-handlervariants-handlerdecoys)). |
 | `handlerDecoys` | 0 | 0–3 | Static + live decoy handler blocks (1: 14 static only; 2: 28 static + ~50% opaque-false live guards; 3: reserved). Applies to the plain engine; no effect on the nested engine layer when `nestedVM=1`. |
 | `encDispatch` | 1 | 0/1 | Route dispatch through an encrypted opcode-index map. |
-| `strongBytecode` | 1 | 0/1 | Stronger bytecode obfuscation. |
+| `strongBytecode` | 1 | 0/1 | Per-position PRF bytecode keystream; requires `encBytecode=1`. |
 | `blindTargets` | 1 | 0/1 | Blind branch/switch targets in the stream. |
 | `threadedDispatch` | 0 | 0/1 | Inline fetch/decode/`indirectbr` into every handler; no central dispatch. |
 | `keyedDispatch` | 0 | 0/1 | XOR each opcode byte with a per-IP compile-time key. |
