@@ -31,6 +31,18 @@ def register(reg: Registry, **_opts) -> None:
         ann_override=ann_extra("mba_advanced"),
         gates=["mba_advanced"], category="feature",
     )
+    _MBA_FALSE = (
+        "obf: mba(prob=100,depth=2,maxSites=64,"
+        "enableNonLinear=false,enableLayered=off,"
+        "inputZero=no,inputZeroReplace=false,sle=0,sleReplace=off)"
+    )
+    reg.add(
+        name="rt_mba_boolean_false_flags", passes=["mba"],
+        ann_override=_MBA_FALSE,
+        src_override=programs.render(
+            "mba_ops.and32", annotation=_MBA_FALSE),
+        gates=["mba_boolean_false"], category="feature",
+    )
     # Correctness regression for the applyMBARecursive operand-freeze fix
     # (MBAUtils.cpp): feeds a poison-tainted i32 (oversized shl/lshr, per
     # LLVM's LangRef "Poison Values") into add/sub/and/or/xor binops that
