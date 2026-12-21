@@ -103,7 +103,9 @@ PassConfig AnnotationParser::parsePassConfig(const std::string& passSpec) {
 	config.passName = llvm::obf::normalizePassId(
 		StringRef(spec.substr(0, parenPos)).trim().lower());
 
-	// Extract content between outermost parens (handles nesting)
+	// Extract content between outermost parens (handles nesting), rejecting
+	// unmatched delimiters and trailing tokens instead of silently accepting
+	// a partially parsed annotation.
 	int depth = 0;
 	size_t start = std::string::npos, end = std::string::npos;
 	for (size_t i = parenPos; i < spec.size(); i++) {
@@ -111,16 +113,32 @@ PassConfig AnnotationParser::parsePassConfig(const std::string& passSpec) {
 			if (depth++ == 0) start = i + 1;
 		}
 		else if (spec[i] == ')') {
-			if (--depth == 0) { end = i; break; }
+			if (depth == 0) {
+				errs() << "Error parsing obfuscation pass: unexpected ')': "
+				       << spec << "\\n";
+				return config;
+			}
+			if (--depth == 0) {
+				end = i;
+				if (!StringRef(spec).drop_front(i + 1).trim().empty()) {
+					errs() << "Error parsing obfuscation pass: trailing text after ')': "
+					       << spec << "\\n";
+					return config;
+				}
+				break;
+			}
 		}
 	}
-
-	if (start != std::string::npos && end != std::string::npos) {
-		config.params = parseParams(spec.substr(start, end - start));
-		// For strenc_stub: the inner content is sub-pass specs, not key=val pairs.
-		// Store the raw inner string for later re-parsing.
-		config.rawInner = spec.substr(start, end - start);
+	if (depth != 0 || start == std::string::npos || end == std::string::npos) {
+		errs() << "Error parsing obfuscation pass: unbalanced parentheses: "
+		       << spec << "\\n";
+		return config;
 	}
+
+	config.params = parseParams(spec.substr(start, end - start));
+	// For strenc_stub: the inner content is sub-pass specs, not key=val pairs.
+	// Store the raw inner string for later re-parsing.
+	config.rawInner = spec.substr(start, end - start);
 
 	config.enabled = true;
 	return config;
