@@ -25,7 +25,7 @@ def vcall_shared_enctable(obf_ir: str) -> Optional[str]:
     for callee in ("callee_a", "callee_b"):
         symbol = f"@.vtable.enc.{callee}"
         definitions = re.findall(
-            rf"^@\\.vtable\\.enc\\.{callee}\\s*=",
+            rf"^@\.vtable\.enc\.{callee}\s*=",
             obf_ir, re.MULTILINE)
         if len(definitions) != 1:
             return f"expected one shared encrypted table for {callee}; got {len(definitions)}"
