@@ -404,7 +404,7 @@ namespace llvm {
 		// configurable anti-debug thresholds
 		unsigned adDispatchThreshold = 5000;  // rdtsc delta for dispatch-level gate (cycles)
 		unsigned adHandlerThreshold = 5000;  // rdtsc delta for handler spot-checks (cycles) — at the debug-exception floor; debounced over kDebounce consecutive hits
-		unsigned adDispatchInterval = 64;    // check every N fetch iterations (power of 2)
+		unsigned adDispatchInterval = 64;    // rounded up to power of 2; bounded to 2^30
 		unsigned adHandlerProb = 10;    // % of handlers to trap (0-100)
 		bool     bindAntiDebug = false; // W7: fold anti-debug detection into AES key mask (bytecode decodes wrong under debugger). Requires hardened.
 
