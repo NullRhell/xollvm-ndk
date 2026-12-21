@@ -63,14 +63,14 @@ def vcall_merge_flags(obf_ir: str) -> Optional[str]:
 @register("vcall_encrypted_opaque_decoys", needs="ir")
 def vcall_encrypted_opaque_decoys(obf_ir: str) -> Optional[str]:
     """Encrypted non-merged tables must honor opaque names and decoys."""
-    tables = re.findall(r"^@\\.vte\\.[0-9a-f]{32}\\s*=", obf_ir, re.MULTILINE)
+    tables = re.findall(r"^@\.vte\.[0-9a-f]{32}\s*=", obf_ir, re.MULTILINE)
     if len(tables) < 2:
         return f"expected opaque encrypted tables; found {len(tables)}"
     for callee in ("callee_a", "callee_b"):
         if f"@.vtable.enc.{callee}" in obf_ir:
             return f"plaintext encrypted-table name leaked for {callee}"
         decoys = re.findall(
-            rf"^define [^\\n]*@__vcall_decoy\\.{callee}\\.\\d+\\(",
+            rf"^define [^\n]*@__vcall_decoy\.{callee}\.\d+\(",
             obf_ir, re.MULTILINE)
         if not 2 <= len(decoys) <= 3:
             return f"{callee}: expected 2..3 encrypted-table decoys, got {len(decoys)}"
