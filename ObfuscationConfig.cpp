@@ -364,7 +364,8 @@ bool AnnotationParser::validatePassConfig(const PassConfig& config) {
 	if (config.passName == "indbr" || config.passName == "icall" ||
 	    config.passName == "indgv") {
 		static const char* Common[] = {
-			"prob", "maxSites", "max", "sites", "level", "scope", "mode", "cache",\n\t\t\t"budget", "budgetmax", "budgetmultiplier"
+			"prob", "maxSites", "max", "sites", "level", "scope", "mode", "cache",
+		\t"budget", "budgetmax", "budgetmultiplier"
 		};
 		static const char* BranchCall[] = {"loops"};
 		static const char* CallOnly[] = {"external", "local"};
