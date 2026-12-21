@@ -49,6 +49,14 @@ static bool isEligibleCall(CallBase *CB) {
     return false;
   if (Callee->isDeclaration() || Callee->hasAvailableExternallyLinkage())
     return false;
+
+  // Keep the original CallBase only when its static call signature and
+  // calling convention exactly match the direct callee. Replacing the
+  // called operand must not legitimize a bitcasted ABI mismatch.
+  if (CB->getFunctionType() != Callee->getFunctionType() ||
+      CB->getCallingConv() != Callee->getCallingConv())
+    return false;
+
   if (Callee->isVarArg() || CB->getFunctionType()->isVarArg() ||
       CB->getType()->isTokenTy())
     return false;
