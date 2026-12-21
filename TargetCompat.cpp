@@ -14,7 +14,15 @@ namespace llvm::obf {
 
 	TargetInfo TargetInfo::fromModule(const Module& M) {
 		Triple T(M.getTargetTriple());
-		return fromTriple(T);
+		TargetInfo TI = fromTriple(T);
+		// The module DataLayout is authoritative when present (including
+		// non-default pointer widths and ABI alignment for address space 0).
+		if (!M.getDataLayoutStr().empty()) {
+			const DataLayout &DL = M.getDataLayout();
+			TI.PointerSizeBits = DL.getPointerSizeInBits(0);
+			TI.PointerAlignBytes = DL.getPointerABIAlignment(0).value();
+		}
+		return TI;
 	}
 
 	TargetInfo TargetInfo::fromTriple(const Triple& T) {
@@ -126,9 +134,16 @@ namespace llvm::obf {
 		TI.IsWindows = T.isOSWindows();
 		TI.IsDarwin = T.isOSDarwin();
 
-		// TLS support
-		TI.SupportsTLS = !TI.IsWasm;
-
+		// Capabilities default to false and are enabled only for architectures
+		// whose lowering is explicitly supported by this compatibility layer.
+		const bool KnownArch = TI.IsX86_64 || TI.IsX86_32 || TI.IsAArch64 ||
+			TI.IsARM32 || TI.IsRISCV || TI.IsMIPS || TI.IsPPC;
+		TI.SupportsInlineAsm = KnownArch && !TI.IsWasm;
+		TI.SupportsTLS = KnownArch && !TI.IsWasm;
+		// indirectbr/blockaddress are currently relied on only for x86 and ARM
+		// families. Keep other targets conservative until runtime-tested.
+		TI.SupportsIndirectBr = TI.IsX86_64 || TI.IsX86_32 || TI.IsAArch64 || TI.IsARM32;
+		TI.SupportsBlockAddress = TI.SupportsIndirectBr;
 		return TI;
 	}
 
