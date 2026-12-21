@@ -1241,3 +1241,18 @@ def register(reg: Registry, **_opts) -> None:
             ann_override=vm_v7_preset_max,
             extra_opts=_DBG, gates=["seed_determinism"], category="vm",
             src_override=render_vm_v7_multi_function_program(vm_v7_preset_max))
+
+    # A UINT_MAX interval used to overflow the power-of-two rounding loop in
+    # buildAntiDebugGate. The config parser must clamp it before IR emission.
+    _vm_ad_interval_overflow = (
+        "obf: vm(hardened=1,antiDebug=1,adDispatchInterval=4294967295)"
+    )
+    reg.add(
+        name="rt_vm_ad_dispatch_interval_overflow_clamped",
+        passes=["vm"],
+        ann_override=_vm_ad_interval_overflow,
+        gates=VM_SHARED_GATES + ["vm_ad_interval_clamped"],
+        extra_opts=_DBG,
+        category="vm",
+        src_override=render_vm_v7_i64_ops_program(_vm_ad_interval_overflow),
+    )
