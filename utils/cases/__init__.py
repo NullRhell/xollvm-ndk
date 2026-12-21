@@ -18,11 +18,11 @@ from ._runner import TestResult, run_test  # re-export for runner.cli
 
 from . import (
     adec, budget, constenc, edge, eh, exhaustive, extended, features, fmerge,
-    indirect, function_wrapper, obfdefault, passes, seed, strenc, vm, whole_program,
+    indirect, function_wrapper, jni, obfdefault, passes, seed, strenc, vm, whole_program,
 )
 
 _MODULES = (passes, features, adec, budget, seed, eh, vm, strenc, constenc,
-            fmerge, indirect, function_wrapper, obfdefault, edge, extended, exhaustive, whole_program)
+            fmerge, indirect, function_wrapper, jni, obfdefault, edge, extended, exhaustive, whole_program)
 
 
 def make_tests(*, extended: bool, exhaustive_combos: bool,
