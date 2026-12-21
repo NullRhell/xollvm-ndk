@@ -1567,22 +1567,28 @@ StringEncryptionConfig::fromPassConfig(const PassConfig& pc) {
 		// aes=0|1  � enable/disable AES-CTR. The explicit aes= knob opts out of the
 		// chacha default entirely: aes=1 selects AES, aes=0 selects the XOR fallback.
 		// cipher= below still overrides (it is parsed later).
+		auto getBool = [&](const char* Key, bool& Out) {
+			auto It = pc.params.find(Key);
+			if (It == pc.params.end()) return;
+			if (!parseBoolLoose(It->second, Out))
+				throw std::invalid_argument(std::string("invalid boolean for ") + Key);
+		};
 		if (pc.params.count("aes")) {
-			cfg.useAES = (pc.params.at("aes") != "0");
+			getBool("aes", cfg.useAES);
 			cfg.useChaCha = false;
 		}
 
 		// keysplit=0|1  � split key across segments (default: 1)
-		if (pc.params.count("keysplit"))
-			cfg.keySplit = (pc.params.at("keysplit") != "0");
+		getBool("keysplit", cfg.keySplit);
 
 		// cipher=chacha|aes|xor  (default: chacha, tableless). aes -> AES-128-CTR;
 		// xor -> legacy single-byte fallback.
 		if (pc.params.count("cipher")) {
-			const std::string& v = pc.params.at("cipher");
+			std::string v = toLowerCopy(pc.params.at("cipher"));
 			if (v == "chacha")   { cfg.useChaCha = true;  cfg.useAES = true;  }
 			else if (v == "aes") { cfg.useChaCha = false; cfg.useAES = true;  }
 			else if (v == "xor") { cfg.useChaCha = false; cfg.useAES = false; }
+			else throw std::invalid_argument("cipher must be chacha, aes, or xor");
 		}
 
 		// skipfmt / skipformat = 0|1  (default: 1) — skip strings containing '%'.
@@ -1594,9 +1600,8 @@ StringEncryptionConfig::fromPassConfig(const PassConfig& pc) {
 				if (it == pc.params.end()) continue;
 				bool v = false;
 				if (!parseBoolLoose(it->second, v)) {
-					errs() << "[strenc] invalid " << key << "=" << it->second
-						<< " (expected 0/1, true/false, on/off, yes/no); ignored\n";
-					return;
+					throw std::invalid_argument(std::string("invalid boolean for ") +
+						key + ": " + it->second);
 				}
 				out = invert ? !v : v;
 				return;
