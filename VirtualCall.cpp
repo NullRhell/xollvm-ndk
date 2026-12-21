@@ -150,7 +150,6 @@ namespace {
 		llvm::obf::Rng PickRng;   // shuffle candidate order (stable)
 		llvm::obf::Rng IndexRng;  // volatile-delta masking salt
 
-		llvm::obf::Rng DecoyRng;  // decoy selection
 		llvm::obf::Rng SiteRng;   // per callsite index shaping
 
 		AllocaInst* VolSlot = nullptr; // used for volatile loads; cancels to 0
@@ -162,7 +161,6 @@ namespace {
 			SelectRng(R.fork("select")),
 			PickRng(R.fork("pick")),
 			IndexRng(R.fork("index")),
-			DecoyRng(R.fork("decoys")),
 			SiteRng(R.fork("site")) {
 		}
 
@@ -482,7 +480,7 @@ namespace {
 
 		// A table is shared by every caller of Callee. Its key must therefore
 		// be derived from module-stable and callee-stable material, not the
-		// current caller's function seed (Ctx.KeyRng).
+		// current caller's function seed (caller-specific RNG).
 		const std::string KeyDomain =
 			(Twine("vcall.enc.table.") + Callee->getName()).str();
 		llvm::obf::Rng KLocal(llvm::obf::deriveSeed(Ctx.MasterSeed, KeyDomain));
@@ -689,13 +687,18 @@ namespace {
 
 		RealSlotOut = getOrCreateRealSlot(M, Callee, Ctx);
 
-		// Decide decoy count for this callee segment
+		// Decoy layout is per-callee and module-seeded, not caller-seeded.
+		const std::string DecoyDomain =
+			(Twine("vcall.merged.decoys.") + Callee->getName() + "." +
+			 Twine(Ctx.Cfg.decoyMin) + "." + Twine(Ctx.Cfg.decoyMax)).str();
+		llvm::obf::Rng DecoyLayoutRng(
+			llvm::obf::deriveSeed(Ctx.MasterSeed, DecoyDomain));
 		unsigned DecoyCount = 0;
 		if (Ctx.Cfg.addDecoyEntries) {
 			unsigned MaxD = std::min<unsigned>(kTableSize - 1, Ctx.Cfg.decoyMax);
 			unsigned MinD = std::min<unsigned>(MaxD, Ctx.Cfg.decoyMin);
 			if (MaxD > 0)
-				DecoyCount = MinD + (unsigned)Ctx.DecoyRng.range((uint32_t)(MaxD - MinD + 1));
+				DecoyCount = MinD + (unsigned)DecoyLayoutRng.range((uint32_t)(MaxD - MinD + 1));
 		}
 
 		// Build segment of exactly kTableSize entries of ptr:
@@ -709,7 +712,7 @@ namespace {
 			if (i != RealSlotOut) Slots.push_back(i);
 
 		auto Arr = llvm::MutableArrayRef<unsigned>(Slots.data(), Slots.size());
-		Ctx.DecoyRng.shuffle(Arr);
+		DecoyLayoutRng.shuffle(Arr);
 
 		uint32_t DecoyMask = 0;
 		for (unsigned i = 0; i < DecoyCount && i < Slots.size(); ++i)
