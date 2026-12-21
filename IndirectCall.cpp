@@ -163,6 +163,19 @@ static bool lowerCallSite(CallBase &CB, Function &Callee,
   Inner->setInitializer(ConstantExpr::getAdd(
       InnerRelative, ConstantInt::get(IntTy, KeyInner)));
 
+  // Keep the 64-bit per-callsite target key in a relocation-free read-only
+  // cell instead of materializing it as an immediate in the decode sequence.
+  // This is obfuscation, not key secrecy: the key remains recoverable from
+  // the ELF image and must not be treated as cryptographic protection.
+  auto *KeyCell = new GlobalVariable(
+      M, IntTy, /*isConstant=*/true, GlobalValue::PrivateLinkage,
+      ConstantInt::get(IntTy, KeyInner), ".k." + Stem);
+  KeyCell->setAlignment(Align(8));
+  KeyCell->setSection(".rodata");
+  KeyCell->setUnnamedAddr(GlobalValue::UnnamedAddr::None);
+  KeyCell->setDSOLocal(true);
+  KeyCell->setMetadata("obf.icall.cell", MDNode::get(C, {}));
+
   // Outer cell independently encodes the address of the inner cell.
   auto *Outer = MakeCell(".y." + Stem);
   Constant *OuterInt = ConstantExpr::getPtrToInt(Outer, IntTy);
@@ -190,8 +203,11 @@ static bool lowerCallSite(CallBase &CB, Function &Callee,
   LoadInst *InnerEncoded = B.CreateLoad(IntTy, InnerPointer, "icall.enc");
   InnerEncoded->setVolatile(true);
   InnerEncoded->setAlignment(Align(8));
+  LoadInst *TargetKey = B.CreateLoad(IntTy, KeyCell, "icall.key");
+  TargetKey->setVolatile(true);
+  TargetKey->setAlignment(Align(8));
   Value *InnerRelativeValue = B.CreateSub(
-      InnerEncoded, ConstantInt::get(IntTy, KeyInner), "icall.rel");
+      InnerEncoded, TargetKey, "icall.rel");
   Value *InnerBase = B.CreatePtrToInt(
       InnerPointer, IntTy, "icall.base");
   Value *TargetAddress = B.CreateAdd(
