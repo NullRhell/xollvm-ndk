@@ -115,14 +115,14 @@ PassConfig AnnotationParser::parsePassConfig(const std::string& passSpec) {
 		else if (spec[i] == ')') {
 			if (depth == 0) {
 				errs() << "Error parsing obfuscation pass: unexpected ')': "
-				       << spec << "\\n";
+				       << spec << "\n";
 				return config;
 			}
 			if (--depth == 0) {
 				end = i;
 				if (!StringRef(spec).drop_front(i + 1).trim().empty()) {
 					errs() << "Error parsing obfuscation pass: trailing text after ')': "
-					       << spec << "\\n";
+					       << spec << "\n";
 					return config;
 				}
 				break;
@@ -131,7 +131,7 @@ PassConfig AnnotationParser::parsePassConfig(const std::string& passSpec) {
 	}
 	if (depth != 0 || start == std::string::npos || end == std::string::npos) {
 		errs() << "Error parsing obfuscation pass: unbalanced parentheses: "
-		       << spec << "\\n";
+		       << spec << "\n";
 		return config;
 	}
 
