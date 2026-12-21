@@ -41,6 +41,7 @@ O pass `aliasaccess` adiciona um slot de ponteiro local para redirecionar loads/
   - [Using opt](#using-opt)
   - [Using clang](#using-clang)
   - [Diagnostic passes](#diagnostic-passes)
+- [JNI Entry Protection](#jni-entry-protection)
 - [Global command-line options](#global-command-line-options)
 - [Binary watermark](#binary-watermark)
 - [Obfuscation reports](#obfuscation-reports)
