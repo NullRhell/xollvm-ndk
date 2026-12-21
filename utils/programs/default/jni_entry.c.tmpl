@@ -4,6 +4,7 @@
 typedef struct JavaVM JavaVM;
 typedef struct JNIEnv JNIEnv;
 typedef struct ANativeActivity ANativeActivity;
+static volatile int jni_sink;
 
 static __attribute__((noinline)) int jni_helper(int x) {
     if (x & 1)
@@ -24,7 +25,7 @@ void JNI_OnUnload(JavaVM *vm, void *reserved) {
     int value = jni_helper((int)(uintptr_t)vm);
     if (reserved)
         value += 5;
-    (void)value;
+    jni_sink = value;
 }
 
 __attribute__((noinline))
@@ -40,7 +41,7 @@ void ANativeActivity_onCreate(ANativeActivity *activity, void *saved, size_t siz
     int value = jni_helper((int)size);
     if (activity && saved)
         value += 9;
-    (void)value;
+    jni_sink = value;
 }
 
 __attribute__((noinline))
@@ -48,4 +49,15 @@ int ordinary_worker(int x) {
     if (x & 2)
         return x + 11;
     return x - 11;
+}
+
+int main(int argc, char **argv) {
+    JavaVM *vm = (JavaVM *)0;
+    int x = argc + 3;
+    int result = JNI_OnLoad(vm, (void *)argv);
+    JNI_OnUnload(vm, (void *)argv);
+    result += Java_com_example_Native_nativeFoo((JNIEnv *)argv, argv, x);
+    ANativeActivity_onCreate((ANativeActivity *)argv, argv, sizeof(argv));
+    result += ordinary_worker(x);
+    return result == jni_sink;
 }
