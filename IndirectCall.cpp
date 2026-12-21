@@ -36,7 +36,7 @@ static bool isGeneratedHelper(const Function &F) {
          F.getName().starts_with(".obf.icall.");
 }
 
-static bool isEligibleCall(CallBase *CB) {
+static bool isEligibleCall(CallBase *CB, bool AllowDSOLocal) {
   if (!CB || isa<CallBrInst>(CB))
     return false;
   if (!isa<CallInst>(CB) && !isa<InvokeInst>(CB))
@@ -70,7 +70,8 @@ static bool isEligibleCall(CallBase *CB) {
   // A PREL relocation is safe only when the linker binds the target inside
   // this image. Default-visible/preemptible symbols remain direct calls.
   return Callee->hasLocalLinkage() ||
-         Callee->getVisibility() != GlobalValue::DefaultVisibility;
+         Callee->getVisibility() != GlobalValue::DefaultVisibility ||
+         (AllowDSOLocal && Callee->isDSOLocal());
 }
 
 static bool parseExternalPolicy(const PassConfig &PC, bool &IncludeExternal) {
@@ -247,6 +248,20 @@ PreservedAnalyses IndirectCallPass::run(Function &F,
   if (!Cfg.enable || Cfg.prob <= 0)
     return PreservedAnalyses::all();
 
+  bool AllowDSOLocal = false;
+  if (auto It = PC->params.find("local"); It != PC->params.end()) {
+    std::string Mode = It->second;
+    for (char &Ch : Mode)
+      Ch = static_cast<char>(std::tolower(static_cast<unsigned char>(Ch)));
+    if (Mode == "1" || Mode == "true" || Mode == "yes" || Mode == "on")
+      AllowDSOLocal = true;
+    else if (Mode != "0" && Mode != "false" && Mode != "no" && Mode != "off") {
+      errs() << "[icall] " << F.getName()
+             << ": local must be true or false\n";
+      return PreservedAnalyses::all();
+    }
+  }
+
   bool IncludeExternal = false;
   if (!parseExternalPolicy(*PC, IncludeExternal)) {
     errs() << "[icall] " << F.getName()
@@ -290,7 +305,7 @@ PreservedAnalyses IndirectCallPass::run(Function &F,
       continue;
     for (Instruction &I : BB) {
       auto *CB = dyn_cast<CallBase>(&I);
-      if (!isEligibleCall(CB))
+      if (!isEligibleCall(CB, AllowDSOLocal))
         continue;
       if (SelectRng.range(100) >= static_cast<uint32_t>(Cfg.prob))
         continue;
