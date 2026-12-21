@@ -229,7 +229,7 @@ static std::string canonicalParamKey(StringRef Input) {
 		{"fakeloopprob", "fakeLoopProb"}, {"rdtscprob", "rdtscProb"},
 		{"constlaunderprob", "constLaunderProb"},
 		{"decoystrength", "decoyStrength"}, {"stackstrength", "stackStrength"},
-		{"asmantidisas m", "asmAntiDisasm"},
+		{"asmantidisasm", "asmAntiDisasm"},
 		{"indirectbr", "indirectBr"}, {"stackpollution", "stackPollution"},
 		{"deadcodedecoys", "deadCodeDecoys"}, {"callobfuscation", "callObfuscation"},
 		{"aliasconfusion", "aliasConfusion"}, {"fakeloop", "fakeLoop"},
