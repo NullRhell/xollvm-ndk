@@ -652,3 +652,10 @@ def vm_integrity_runtime_reads(ir: str) -> Optional[str]:
     if bytecode_global.group(1) != "global":
         return "VM bytecode is read-only although the no-runtime-copy failure path writes in place"
     return None
+@register("vm_ad_interval_clamped")
+def vm_ad_interval_clamped(ir: str) -> Optional[str]:
+    # UINT_MAX used to overflow the compile-time power-of-two rounding loop.
+    # The maximum supported interval is now 2^30, yielding this AND mask.
+    if not re.search(r"and i32 [^,\\n]+, 1073741823\\b", ir):
+        return "adDispatchInterval was not clamped safely to 2^30"
+    return None
