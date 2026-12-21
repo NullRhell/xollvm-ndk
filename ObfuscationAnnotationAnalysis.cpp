@@ -14,6 +14,14 @@ using namespace llvm;
 static cl::opt<std::string> ObfAll(
     "obf-all", cl::desc("Override annotations with this pass specification for every defined function"),
     cl::init(""));
+
+// Optional JNI entry policy. Empty keeps the historical annotation-only
+// behavior. The value is a normal obf pass specification, e.g.
+// -obf-jni-entry="icall,indbr,indgv,constenc".
+static cl::opt<std::string> ObfJNIEntry(
+    "obf-jni-entry",
+    cl::desc("Apply this obfuscation spec to recognized Android JNI entry points"),
+    cl::init(""));
 AnalysisKey ObfuscationAnnotationAnalysis::Key;
 uint64_t ObfuscationAnnotationCache::getFunctionSeed(const Function& F) const {
 	// Stable across runs if ModuleSeed is stable.
@@ -151,6 +159,15 @@ static bool excludedByName(const Function& F) {
 	return false;
 }
 
+// Match only well-known exported Android entry-point spellings. Do not infer
+// JNI status from arbitrary names or from calls to JNI functions.
+static bool isJNIEntryPoint(const Function& F) {
+	StringRef Name = F.getName();
+	return Name == "JNI_OnLoad" || Name == "JNI_OnUnload" ||
+	       Name.starts_with("Java_") ||
+	       Name == "ANativeActivity_onCreate";
+}
+
 // Overlay wins per pass: new passes are appended, and its params replace the
 // base params of the same key. Explicit budget fields replace the default.
 static ObfuscationConfig mergeOver(ObfuscationConfig Base, const ObfuscationConfig& Over) {
@@ -204,6 +221,17 @@ ObfuscationAnnotationAnalysis::run(Module& M, ModuleAnalysisManager& MAM) {
 	if (ObfAll.empty() && !ObfDefault.empty())
 		DefaultConfig = AnnotationParser::parseAnnotationString(asObfSpec(ObfDefault.getValue()));
 
+	// Parse once per module; the existing per-function driver will enforce
+	// budgets, ordering, reports and IR verification for these entry points.
+	ObfuscationConfig JNIEntryConfig;
+	if (ObfAll.empty() && !ObfJNIEntry.empty())
+		JNIEntryConfig = AnnotationParser::parseAnnotationString(
+			asObfSpec(ObfJNIEntry.getValue()));
+
+	if (ObfVerbose && !ObfJNIEntry.empty())
+		errs() << "[obf] -obf-jni-entry: " << ObfJNIEntry << " ("
+		       << JNIEntryConfig.passes.size() << " pass(es))\\n";
+
 	if (ObfVerbose && !ObfDefault.empty())
 		errs() << "[obf] -obf-default: " << ObfDefault << " ("
 		       << DefaultConfig.passes.size() << " pass(es))\n";
@@ -243,6 +271,13 @@ ObfuscationAnnotationAnalysis::run(Module& M, ModuleAnalysisManager& MAM) {
 			}
 			Cfg = AnnotationParser::parseAnnotations(&F);
 		}
+		// JNI policy is an opt-in base layer. Explicit per-function annotations
+		// override its parameters/pass choices; noobf was handled above.
+		// -obf-all remains authoritative and is not mixed with this policy.
+		if (ObfAll.empty() && !JNIEntryConfig.passes.empty() && !Naked &&
+		    isJNIEntryPoint(F) && !excludedByName(F) && includedByName(F))
+			Cfg = mergeOver(JNIEntryConfig, Cfg);
+
 		if (!Cfg.passes.empty())
 			Out.PerFunction[&F] = std::move(Cfg);
 	}
