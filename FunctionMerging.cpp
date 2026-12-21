@@ -361,7 +361,7 @@ namespace {
 		if (GroupCfg.dispatch == "indirectbr" &&
 		    !llvm::obf::TargetInfo::fromModule(M).SupportsIndirectBr) {
 			errs() << "fmerge: group '" << Label
-			       << "' requests indirectbr dispatch on an unsupported target; skipped\\n";
+			       << "' requests indirectbr dispatch on an unsupported target; skipped\n";
 			return false;
 		}
 		llvm::obf::Rng R = GroupRng;
