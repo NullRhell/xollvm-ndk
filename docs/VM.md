@@ -806,6 +806,10 @@ Annotation syntax:
 __attribute__((annotate("obf: vm(<params>)")))
 ```
 
+VM option names are case-insensitive. Boolean values accept `0/1`, `true/false`,
+`yes/no`, and `on/off` (case-insensitive). Invalid boolean or numeric values disable
+the VM configuration with a diagnostic instead of being silently treated as true.
+
 A `preset=<light|medium|high|max>` bundle (below) is the easy way in; the individual knobs are:
 
 | Parameter | Default | Range | Description |
