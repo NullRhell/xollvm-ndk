@@ -655,8 +655,9 @@ namespace {
 		// Name per signature
 		std::string Name;
 		if (Ctx.Cfg.opaqueVTableNames) {
-			uint32_t Salt = Ctx.NameRng.u32();
-			Name = opaqueVTableName(Callee, Salt);
+			const std::string NameDomain = "vcall.merged.vtable.name";
+			llvm::obf::Rng NameRng(llvm::obf::deriveSeed(Ctx.MasterSeed, NameDomain));
+			Name = opaqueVTableName(Callee, NameRng.u32());
 		}
 		else {
 			std::string Sig;
@@ -915,9 +916,7 @@ namespace {
 			}
 			else {
 				VTable = getOrCreateVTable(M, Callee, Ctx, RealSlot);
-				if (Ctx.Cfg.opaqueVTableNames) {
-					// (optional, safe to leave empty for now)
-				}
+
 			}
 
 			// Compute Idx = BaseOff + ((RealSlot + delta0) & mask).
