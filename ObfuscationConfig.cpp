@@ -342,10 +342,35 @@ PassConfig AnnotationParser::parsePassConfig(const std::string& passSpec) {
 }
 
 bool AnnotationParser::validatePassConfig(const PassConfig& config) {
-	// Known passes
 	if (!llvm::obf::isKnownCanonicalPassId(config.passName)) {
-		errs() << "Warning: Unknown obfuscation pass: " << config.passName << "\n";
+		errs() << "Error: unknown obfuscation pass: " << config.passName << "\n";
 		return false;
+	}
+
+	// These three related passes intentionally expose a small, explicit option
+	// surface. Reject misspelled knobs instead of silently running defaults.
+	if (config.passName == "indbr" || config.passName == "icall" ||
+	    config.passName == "indgv") {
+		static const char* Common[] = {
+			"prob", "maxSites", "max", "sites", "level", "scope", "mode", "cache"
+		};
+		static const char* BranchCall[] = {"loops"};
+		static const char* CallOnly[] = {"external"};
+		for (const auto& KV : config.params) {
+			bool Known = std::any_of(std::begin(Common), std::end(Common),
+				[&](const char* Key) { return KV.first == Key; });
+			if (config.passName == "indbr" || config.passName == "icall")
+				Known |= std::any_of(std::begin(BranchCall), std::end(BranchCall),
+					[&](const char* Key) { return KV.first == Key; });
+			if (config.passName == "icall")
+				Known |= std::any_of(std::begin(CallOnly), std::end(CallOnly),
+					[&](const char* Key) { return KV.first == Key; });
+			if (!Known) {
+				errs() << "Error: unknown parameter '" << KV.first
+				       << "' for pass '" << config.passName << "'\n";
+				return false;
+			}
+		}
 	}
 	return true;
 }
