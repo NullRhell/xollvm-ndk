@@ -230,7 +230,7 @@ ObfuscationAnnotationAnalysis::run(Module& M, ModuleAnalysisManager& MAM) {
 
 	if (ObfVerbose && !ObfJNIEntry.empty())
 		errs() << "[obf] -obf-jni-entry: " << ObfJNIEntry << " ("
-		       << JNIEntryConfig.passes.size() << " pass(es))\\n";
+		       << JNIEntryConfig.passes.size() << " pass(es))\n";
 
 	if (ObfVerbose && !ObfDefault.empty())
 		errs() << "[obf] -obf-default: " << ObfDefault << " ("
