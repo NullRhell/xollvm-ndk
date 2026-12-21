@@ -469,7 +469,7 @@ namespace {
 		// Always resolve real slot + key deterministically (even if the table
 		// already exists) -- both are forked purely from stable seeds, so
 		// recomputing them is cheap and side-effect free.
-		RealSlotOut = getOrCreateRealSlot(M, Callee, Ctx.TableRng);
+		RealSlotOut = getOrCreateRealSlot(M, Callee, Ctx);
 
 		// A table is shared by every caller of Callee. Its key must therefore
 		// be derived from module-stable and callee-stable material, not the
@@ -652,11 +652,11 @@ namespace {
 		// If already placed, reuse base and real slot
 		if (auto It = Info.BaseByCallee.find(Callee); It != Info.BaseByCallee.end()) {
 			BaseOut = It->second;
-			RealSlotOut = getOrCreateRealSlot(M, Callee, Ctx.TableRng);
+			RealSlotOut = getOrCreateRealSlot(M, Callee, Ctx);
 			return Info.GV;
 		}
 
-		RealSlotOut = getOrCreateRealSlot(M, Callee, Ctx.TableRng);
+		RealSlotOut = getOrCreateRealSlot(M, Callee, Ctx);
 
 		// Decide decoy count for this callee segment
 		unsigned DecoyCount = 0;
@@ -880,7 +880,7 @@ namespace {
 				VTable = getOrCreateMergedVTable(M, Callee, Ctx, BaseOff, RealSlot);
 			}
 			else {
-				VTable = getOrCreateVTable(M, Callee, Ctx.TableRng, RealSlot);
+				VTable = getOrCreateVTable(M, Callee, Ctx, RealSlot);
 				if (Ctx.Cfg.opaqueVTableNames) {
 					// (optional, safe to leave empty for now)
 				}
