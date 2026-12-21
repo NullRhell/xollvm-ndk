@@ -294,14 +294,14 @@ PassConfig AnnotationParser::parsePassConfig(const std::string& passSpec) {
 		if (quote) {
 			if (escaped) {
 				escaped = false;
-			} else if (C == '\\\\') {
+			} else if (C == '\\') {
 				escaped = true;
 			} else if (C == quote) {
 				quote = 0;
 			}
 			continue;
 		}
-		if (C == '"' || C == '\\'') {
+		if (C == '"' || C == '\'') {
 			quote = C;
 			continue;
 		}
@@ -432,14 +432,14 @@ ObfuscationConfig AnnotationParser::parseAnnotationString(
 			current += C;
 			if (escaped) {
 				escaped = false;
-			} else if (C == '\\\\') {
+			} else if (C == '\\') {
 				escaped = true;
 			} else if (C == quote) {
 				quote = 0;
 			}
 			continue;
 		}
-		if (C == '"' || C == '\\'') {
+		if (C == '"' || C == '\'') {
 			quote = C;
 			current += C;
 		} else if (C == '(') {
@@ -2032,7 +2032,6 @@ bool ShieldConfig::validate() const {
 // indbr / icall / indgv
 // ============================================================================
 
-IndirectSiteConfig IndirectSiteConfig
 IndirectSiteConfig::fromPassConfig(const PassConfig& pc,
 	const char* passLabel) {
 	IndirectSiteConfig cfg;
