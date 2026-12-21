@@ -1053,43 +1053,45 @@ MBAConfig MBAConfig::fromPassConfig(const PassConfig& pc) {
 		if (pc.params.count("termsMax"))
 			cfg.linearTermsMax = (unsigned)std::stoul(pc.params.at("termsMax"));
 
-		if (pc.params.count("enableNonLinear"))
-			cfg.enableNonLinear = (pc.params.at("enableNonLinear") != "0");
+		auto getBool = [&](const char *Key, bool &Dst) {
+			auto It = pc.params.find(Key);
+			if (It == pc.params.end())
+				return;
+			bool Value = false;
+			if (!parseBoolLoose(It->second, Value))
+				throw std::invalid_argument(std::string("invalid boolean for ") + Key);
+			Dst = Value;
+		};
+
+		getBool("enableNonLinear", cfg.enableNonLinear);
 		if (pc.params.count("nonLinearWeight"))
 			cfg.nonLinearWeight = (unsigned)std::stoul(pc.params.at("nonLinearWeight"));
 		if (pc.params.count("nonLinearProb"))
 			cfg.nonLinearWeight = (unsigned)std::stoul(pc.params.at("nonLinearProb"));
 
-		if (pc.params.count("enableLayered"))
-			cfg.enableLayered = (pc.params.at("enableLayered") != "0");
+		getBool("enableLayered", cfg.enableLayered);
 		if (pc.params.count("layeredWindow"))
 			cfg.layeredWindow = (unsigned)std::stoul(pc.params.at("layeredWindow"));
 		if (pc.params.count("layeredBudget"))
 			cfg.layeredBudget = (unsigned)std::stoul(pc.params.at("layeredBudget"));
 
 		// Input-derived zeros (V1)
-		if (pc.params.count("enableInputZero"))
-			cfg.enableInputZero = (pc.params.at("enableInputZero") != "0");
-		if (pc.params.count("inputZero"))
-			cfg.enableInputZero = (pc.params.at("inputZero") != "0");
+		getBool("enableInputZero", cfg.enableInputZero);
+		getBool("inputZero", cfg.enableInputZero);
 		if (pc.params.count("inputZeroWeight"))
 			cfg.inputZeroWeight = (unsigned)std::stoul(pc.params.at("inputZeroWeight"));
-		if (pc.params.count("inputZeroReplace"))
-			cfg.inputZeroReplace = (pc.params.at("inputZeroReplace") != "0");
+		getBool("inputZeroReplace", cfg.inputZeroReplace);
 		if (pc.params.count("inputZeroCount"))
 			cfg.inputZeroCount = (unsigned)std::stoul(pc.params.at("inputZeroCount"));
 
 		// SLE pool (V2)
-		if (pc.params.count("enableSle"))
-			cfg.enableSle = (pc.params.at("enableSle") != "0");
-		if (pc.params.count("sle"))
-			cfg.enableSle = (pc.params.at("sle") != "0");
+		getBool("enableSle", cfg.enableSle);
+		getBool("sle", cfg.enableSle);
 		if (pc.params.count("sleWeight"))
 			cfg.sleWeight = (unsigned)std::stoul(pc.params.at("sleWeight"));
 		if (pc.params.count("sleCount"))
 			cfg.sleCount = (unsigned)std::stoul(pc.params.at("sleCount"));
-		if (pc.params.count("sleReplace"))
-			cfg.sleReplace = (pc.params.at("sleReplace") != "0");
+		getBool("sleReplace", cfg.sleReplace);
 	}
 	catch (const std::exception& e) {
 		errs() << "Error parsing MBA parameters: " << e.what() << "\n";
