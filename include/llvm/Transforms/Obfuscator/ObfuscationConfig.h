@@ -51,8 +51,10 @@ namespace llvm {
 		static PassConfig parsePassConfig(const std::string& passSpec);
 
 		// Parse key=value pairs
-		static std::unordered_map<std::string, std::string>
-			parseParams(const std::string& paramStr);
+		static bool parseParams(
+			const std::string& paramStr,
+			std::unordered_map<std::string, std::string>& params,
+			std::string& error);
 
 		// Validate pass configuration
 		static bool validatePassConfig(const PassConfig& config);
