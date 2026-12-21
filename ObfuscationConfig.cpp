@@ -204,6 +204,11 @@ bool AnnotationParser::parseParams(
 			return false;
 		}
 		++I;
+		SkipWS();
+		if (I == paramStr.size()) {
+			error = "unexpected end after ','";
+			return false;
+		}
 	}
 	return true;
 }
