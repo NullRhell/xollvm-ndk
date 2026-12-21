@@ -223,6 +223,10 @@ PassConfig AnnotationParser::parsePassConfig(const std::string& passSpec) {
 
 	config.passName = llvm::obf::normalizePassId(
 		StringRef(spec.substr(0, parenPos)).trim().lower());
+	if (config.passName.empty()) {
+		errs() << "Error parsing obfuscation pass: empty pass name\\n";
+		return config;
+	}
 
 	// Extract content between outermost parens (handles nesting), rejecting
 	// unmatched delimiters and trailing tokens instead of silently accepting
