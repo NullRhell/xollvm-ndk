@@ -224,7 +224,7 @@ PassConfig AnnotationParser::parsePassConfig(const std::string& passSpec) {
 	config.passName = llvm::obf::normalizePassId(
 		StringRef(spec.substr(0, parenPos)).trim().lower());
 	if (config.passName.empty()) {
-		errs() << "Error parsing obfuscation pass: empty pass name\\n";
+		errs() << "Error parsing obfuscation pass: empty pass name\n";
 		return config;
 	}
 
@@ -269,7 +269,7 @@ PassConfig AnnotationParser::parsePassConfig(const std::string& passSpec) {
 		std::string Error;
 		if (!parseParams(Inner, config.params, Error)) {
 			errs() << "Error parsing parameters for pass '" << config.passName
-			       << "': " << Error << "\\n";
+			       << "': " << Error << "\n";
 			return config;
 		}
 	}
@@ -318,7 +318,7 @@ ObfuscationConfig AnnotationParser::parseAnnotationString(
 	auto PushToken = [&]() -> bool {
 		std::string Token = StringRef(current).trim().str();
 		if (Token.empty()) {
-			errs() << "Error parsing obfuscation annotation: empty pass token\\n";
+			errs() << "Error parsing obfuscation annotation: empty pass token\n";
 			return false;
 		}
 		passSpecs.push_back(std::move(Token));
@@ -346,7 +346,7 @@ ObfuscationConfig AnnotationParser::parseAnnotationString(
 			current += C;
 		} else if (C == ')') {
 			if (parenDepth == 0) {
-				errs() << "Error parsing obfuscation annotation: unexpected ')'\\n";
+				errs() << "Error parsing obfuscation annotation: unexpected ')'\n";
 				return config;
 			}
 			--parenDepth;
@@ -359,7 +359,7 @@ ObfuscationConfig AnnotationParser::parseAnnotationString(
 		}
 	}
 	if (quote || parenDepth != 0) {
-		errs() << "Error parsing obfuscation annotation: unterminated quote or unbalanced parentheses\\n";
+		errs() << "Error parsing obfuscation annotation: unterminated quote or unbalanced parentheses\n";
 		return config;
 	}
 	if (!PushToken())
