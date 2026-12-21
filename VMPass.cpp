@@ -19,6 +19,7 @@
 #include "llvm/Support/raw_ostream.h"
 
 #include "llvm/Transforms/Obfuscator/VMPass.h"
+#include "llvm/ADT/StringRef.h"
 #include "llvm/Transforms/Obfuscator/VMPass_Impl.h"
 #include "llvm/Transforms/Obfuscator/ObfuscationOptions.h"
 #include "llvm/Transforms/Obfuscator/FunctionObfContextAnalysis.h"
