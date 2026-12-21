@@ -122,9 +122,9 @@
  *   maxSites        [1-5000]        cap on rewritten sites
  *   termsMin|linearTermsMin  [1-64]     linear-combination term floor
  *   termsMax|linearTermsMax  [>=min,<=96] linear-combination term ceiling
- *   enableNonLinear [0/1]           allow non-linear identities
+ *   enableNonLinear [0/1|true/false|yes/no|on/off] allow non-linear identities
  *   nonLinearWeight|nonLinearProb [0-100]  non-linear mix weight
- *   enableLayered   [0/1]           layered/window rewriting
+ *   enableLayered   [0/1|true/false|yes/no|on/off] layered/window rewriting
  *   layeredWindow   [0-256]         window size for layered pass
  *   layeredBudget   [0-32]          layered rewrite budget
  *   -- memory-free nonlinear zeros (survive -O2; resist SMT + linear-MBA) --
