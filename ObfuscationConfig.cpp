@@ -365,12 +365,49 @@ ObfuscationConfig AnnotationParser::parseAnnotationString(
 	if (!PushToken())
 		return config;
 
-	// Parse each pass specification
+	// Parse each pass specification. Budget overrides are legal standalone
+	// key=value tokens and must not be misclassified as pass names.
 	for (const auto& passSpec : passSpecs) {
-		PassConfig pc = parsePassConfig(passSpec);
-		if (pc.enabled && validatePassConfig(pc)) {
-			config.passes.push_back(pc);
+		if (passSpec.find('(') == std::string::npos &&
+		    passSpec.find('=') != std::string::npos) {
+			std::unordered_map<std::string, std::string> Params;
+			std::string Error;
+			if (!parseParams(passSpec, Params, Error) || Params.size() != 1) {
+				errs() << "Error parsing top-level annotation parameter: "
+				       << Error << "\\n";
+				return ObfuscationConfig();
+			}
+			const auto& KV = *Params.begin();
+			std::string Key = KV.first;
+			std::transform(Key.begin(), Key.end(), Key.begin(),
+			               [](unsigned char C) { return static_cast<char>(std::tolower(C)); });
+			size_t Used = 0;
+			unsigned long Value = 0;
+			try {
+				Value = std::stoul(KV.second, &Used, 10);
+				if (Used != KV.second.size() || Value > 100000000UL)
+					throw std::out_of_range("budget value is outside the supported range");
+			} catch (const std::exception& E) {
+				errs() << "Error parsing top-level annotation parameter '"
+				       << KV.first << "': " << E.what() << "\\n";
+				return ObfuscationConfig();
+			}
+			if (Key == "budget" || Key == "budgetmultiplier")
+				config.budgetMultiplier = static_cast<unsigned>(Value);
+			else if (Key == "budgetmax")
+				config.budgetHardCap = static_cast<unsigned>(Value);
+			else {
+				errs() << "Error: unknown top-level annotation parameter '"
+				       << KV.first << "'\\n";
+				return ObfuscationConfig();
+			}
+			continue;
 		}
+
+		PassConfig pc = parsePassConfig(passSpec);
+		if (!pc.enabled || !validatePassConfig(pc))
+			return ObfuscationConfig();
+		config.passes.push_back(std::move(pc));
 	}
 
 
