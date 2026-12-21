@@ -620,6 +620,8 @@ Active when both `hardened=1` and `antiDebug=1`.
 The salt-corruption approach produces silently wrong results rather than a crash or an
 exception, which makes debugging under a debugger harder to detect and diagnose.
 
+**Threaded dispatch interaction:** with `threadedDispatch=1`, there is no shared central dispatch block, so the dispatch-level gate is not emitted. `adDispatchInterval` and `adDispatchThreshold` therefore have no effect in that mode; per-handler checks controlled by `adHandlerProb` and `adHandlerThreshold` remain active.
+
 **Anti-debug bound into the key schedule (`bindAntiDebug=1`, requires `hardened`).** Instead
 of (or in addition to) the timing traps, a per-function `.init_array` constructor at priority
 100 — running *before* the AES-decrypt ctor — reads `IsDebuggerPresent`,
