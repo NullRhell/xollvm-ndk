@@ -93,8 +93,8 @@ def icall_per_function_isolation(obf_ir: str) -> Optional[str]:
     for body in (primary, secondary):
         if re.search(r"call\b[^\n]*@callee_[ab]\b", body):
             return "a direct internal call survived in one caller"
-        if body.count("load volatile i64") < 2 or body.count("inttoptr i64") < 1:
-            return "a caller is missing one of its two indirection layers"
+        if body.count("load volatile i64") < 3 or body.count("inttoptr i64") < 1:
+            return "a caller is missing an address layer or its .rodata target-key load"
     return None
 
 
@@ -132,8 +132,8 @@ def icall_abi_invoke(obf_ir: str) -> Optional[str]:
         return "direct invoke to @may_throw survived"
     if not re.search(r"invoke\b[^\n]*%icall\.target", body):
         return "invoke was not converted to an indirect called operand"
-    if body.count("load volatile i64") < 2:
-        return "invoke is missing the API Call Indirection layer"
+    if body.count("load volatile i64") < 3:
+        return "invoke is missing an address layer or its .rodata target-key load"
     for attr in ("sret(", "byval(", "signext", "zeroext"):
         if attr not in obf_ir:
             return f"ABI regression fixture did not emit expected attribute {attr}"
