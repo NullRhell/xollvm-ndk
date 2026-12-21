@@ -50,10 +50,10 @@ namespace llvm::obf {
 		bool IsDarwin = false;
 
 		// Feature support
-		bool SupportsInlineAsm = true;
-		bool SupportsIndirectBr = true;
-		bool SupportsTLS = true;
-		bool SupportsBlockAddress = true;
+		bool SupportsInlineAsm = false;
+		bool SupportsIndirectBr = false;
+		bool SupportsTLS = false;
+		bool SupportsBlockAddress = false;
 
 		/// Construct from a Module's target triple.
 		static TargetInfo fromModule(const Module& M);
