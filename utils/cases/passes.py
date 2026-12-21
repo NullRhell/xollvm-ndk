@@ -77,6 +77,26 @@ def register(reg: Registry, **_opts) -> None:
         gates=["vcall_nonmerged_flags"],
         category="pass",
     )
+    # Mixed-case keys and explicit false strings must be parsed correctly.
+    _vcall_merge_flags = ann_specs([
+        pass_spec("vcall", {
+            "prob": 100, "mergeVTABLES": "true",
+            "opaqueNames": "false", "decoys": "false",
+            "encTable": "false",
+        })
+    ])
+    reg.add(
+        name="rt_vcall_merge_flag_case_and_false",
+        passes=["vcall"],
+        ann_override=_vcall_merge_flags,
+        src_override=programs.render(
+            "indirect.calls_multi",
+            annotation=_vcall_merge_flags,
+            annotation_secondary=_vcall_merge_flags,
+        ),
+        gates=["vcall_merge_flags"],
+        category="pass",
+    )
 
     # StructAccess uses a real aggregate with direct constant field GEPs.
     _structaccess_ann = ann_specs([
