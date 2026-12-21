@@ -213,9 +213,11 @@ void VMImpl::buildBytecodeGlobal() {
 	}
 
 	auto* ATy = ArrayType::get(I8Ty, Bytes.size());
+	// Integrity failure may corrupt the in-place bytecode when no runtime
+	// copy exists. Keep that image writable only for this opt-in hardening mode.
 	GVBytecode = new GlobalVariable(
 		M, ATy,
-		/*isConst=*/true,
+		/*isConst=*/!(Cfg.hardened && Cfg.antiDebug),
 		GlobalValue::PrivateLinkage,
 		ConstantArray::get(ATy, Bytes),
 		(F.getName() + ".vm.bytecode").str());
