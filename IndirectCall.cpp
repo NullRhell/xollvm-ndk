@@ -237,9 +237,9 @@ PreservedAnalyses IndirectCallPass::run(Function &F,
            << ": external must be include or skip\n";
     return PreservedAnalyses::all();
   }
-  if (IncludeExternal && ObfVerbose)
+  if (IncludeExternal)
     errs() << "[icall] " << F.getName()
-           << ": external=include cannot override PIC/interposition safety; "
+           << ": external=include is advisory only; "
               "imports and preemptible targets remain direct\n";
 
   bool AllowLoops = false;
