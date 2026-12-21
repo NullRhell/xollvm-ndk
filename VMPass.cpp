@@ -176,9 +176,20 @@ VMPassConfig VMPassConfig::fromPassConfig(const PassConfig& PC) {
 			errs() << "[vm] hardened requires encBytecode; disabling hardened\n";
 		if (Cfg.constInStream && Params.count("constinstream"))
 			errs() << "[vm] constInStream requires encBytecode; disabling constInStream\n";
+		if (Cfg.strongBytecode && Params.count("strongbytecode"))
+			errs() << "[vm] strongBytecode requires encBytecode; disabling strongBytecode\n";
 		Cfg.lazyDecrypt = false;
 		Cfg.hardened = false;
 		Cfg.constInStream = false;
+		Cfg.strongBytecode = false;
+	}
+	if (Cfg.rollingRegKey && !Cfg.regEncrypt) {
+		errs() << "[vm] rollingRegKey requires regEncrypt=1; disabling rollingRegKey\n";
+		Cfg.rollingRegKey = false;
+	}
+	if (Cfg.nestedVMOpcodes > 0 && !Cfg.nestedVM) {
+		errs() << "[vm] nestedVMOpcodes requires nestedVM=1; ignoring nestedVMOpcodes\n";
+		Cfg.nestedVMOpcodes = 0;
 	}
 	if (Cfg.hardened) Cfg.regEncrypt = true;
 	if (Cfg.threadedDispatch && Cfg.hardened)
