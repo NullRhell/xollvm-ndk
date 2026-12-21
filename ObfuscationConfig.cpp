@@ -218,6 +218,10 @@ PassConfig AnnotationParser::parsePassConfig(const std::string& passSpec) {
 		// No params: just a name
 		config.passName = llvm::obf::normalizePassId(
 			StringRef(spec).trim().lower());
+		if (config.passName.empty()) {
+			errs() << "Error parsing obfuscation pass: empty pass name\n";
+			return config;
+		}
 		config.enabled = true;
 		return config;
 	}
