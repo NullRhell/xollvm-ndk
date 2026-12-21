@@ -1,4 +1,5 @@
 #include "llvm/Transforms/Obfuscator/IndirectBranch.h"
+#include "llvm/Transforms/Obfuscator/TargetCompat.h"
 
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/Statistic.h"
@@ -188,6 +189,12 @@ PreservedAnalyses IndirectBranchPass::run(Function &F,
     return PreservedAnalyses::all();
 
   const DataLayout &DL = F.getParent()->getDataLayout();
+  const llvm::obf::TargetInfo TI = llvm::obf::TargetInfo::fromModule(*F.getParent());
+  if (!TI.SupportsIndirectBr) {
+    if (ObfVerbose)
+      errs() << "[indbr] " << F.getName() << ": target lacks indirectbr support\\n";
+    return PreservedAnalyses::all();
+  }
   if (DL.getPointerSizeInBits(0) != 64 || DL.isNonIntegralAddressSpace(0)) {
     if (ObfVerbose)
       errs() << "[indbr] " << F.getName()
