@@ -237,12 +237,28 @@ PassConfig AnnotationParser::parsePassConfig(const std::string& passSpec) {
 	// unmatched delimiters and trailing tokens instead of silently accepting
 	// a partially parsed annotation.
 	int depth = 0;
+	char quote = 0;
+	bool escaped = false;
 	size_t start = std::string::npos, end = std::string::npos;
 	for (size_t i = parenPos; i < spec.size(); i++) {
-		if (spec[i] == '(') {
-			if (depth++ == 0) start = i + 1;
+		char C = spec[i];
+		if (quote) {
+			if (escaped) {
+				escaped = false;
+			} else if (C == '\\\\') {
+				escaped = true;
+			} else if (C == quote) {
+				quote = 0;
+			}
+			continue;
 		}
-		else if (spec[i] == ')') {
+		if (C == '"' || C == '\\'') {
+			quote = C;
+			continue;
+		}
+		if (C == '(') {
+			if (depth++ == 0) start = i + 1;
+		} else if (C == ')') {
 			if (depth == 0) {
 				errs() << "Error parsing obfuscation pass: unexpected ')': "
 				       << spec << "\n";
@@ -259,8 +275,8 @@ PassConfig AnnotationParser::parsePassConfig(const std::string& passSpec) {
 			}
 		}
 	}
-	if (depth != 0 || start == std::string::npos || end == std::string::npos) {
-		errs() << "Error parsing obfuscation pass: unbalanced parentheses: "
+	if (quote || depth != 0 || start == std::string::npos || end == std::string::npos) {
+		errs() << "Error parsing obfuscation pass: unbalanced quote or parentheses: "
 		       << spec << "\n";
 		return config;
 	}
