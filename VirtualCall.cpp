@@ -84,8 +84,8 @@ namespace {
 		static bool canVirtualize(CallInst* CI);
 		static Function* getOrCreateThunk(Module& M, Function* Callee, unsigned ThunkIdx);
 		static Function* getOrCreateDecoyThunk(Module& M, Function* Callee, unsigned ThunkIdx);
-		static uint32_t getOrCreateRealSlot(Module& M, Function* Callee, llvm::obf::Rng& TableRng);
-		static GlobalVariable* getOrCreateVTable(Module& M, Function* Callee, llvm::obf::Rng& TableRng, uint32_t& RealSlotOut);
+		static uint32_t getOrCreateRealSlot(Module& M, Function* Callee, VCallCtx& Ctx);
+		static GlobalVariable* getOrCreateVTable(Module& M, Function* Callee, VCallCtx& Ctx, uint32_t& RealSlotOut);
 		// Encrypted, runtime-initialized vtable (non-merged path only). Returns the
 		// mutable [kTableSize x i64] global; RealSlotOut/KeyOut are the stable
 		// per-callee slot and XOR key used both by the ctor and the callsite.
@@ -356,7 +356,7 @@ namespace {
 		return Thunk;	
 	}
 	
-	uint32_t VCallImpl::getOrCreateRealSlot(Module& M, Function* Callee, llvm::obf::Rng& TableRng) {
+	uint32_t VCallImpl::getOrCreateRealSlot(Module& M, Function* Callee, VCallCtx& Ctx) {
 		std::string SlotName = (Twine(".vcall.slot.") + Callee->getName()).str();
 
 		if (GlobalVariable* G = M.getGlobalVariable(SlotName, /*AllowInternal=*/true)) {
@@ -364,9 +364,11 @@ namespace {
 				return (uint32_t)CI->getZExtValue();
 		}
 
-		// Derive slot deterministically per-callee.
-		// Forking by callee name makes it stable independent of callsite visitation order.
-		llvm::obf::Rng Local = TableRng.fork(Callee->getName());
+		// The slot is shared by every caller and table profile for this callee.
+		// Derive it from module + callee identity, never from the caller RNG.
+		const std::string Domain =
+			(Twine("vcall.real.slot.") + Callee->getName()).str();
+		llvm::obf::Rng Local(llvm::obf::deriveSeed(Ctx.MasterSeed, Domain));
 		uint32_t Slot = Local.range(kTableSize);
 
 		LLVMContext& C = M.getContext();
