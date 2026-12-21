@@ -66,10 +66,15 @@ def icall_transformed(obf_ir: str) -> Optional[str]:
         return "external @atoi should remain direct"
     if not re.search(r"call\b[^\n]*@printf\b", body):
         return "vararg @printf should remain direct"
-    if not _private_scalar_cells(obf_ir):
-        return "per-callsite private scalar i64 cells are missing"
-    if body.count("load volatile i64") < 4 or body.count("inttoptr i64") < 2:
-        return "two-layer API/icall relative decode is incomplete"
+    if len(_private_scalar_cells(obf_ir)) < 3:
+        return "per-callsite address/key scalar i64 cells are missing"
+    if not re.search(
+        r'@["]?\\.k\\.[^=]*= private constant i64 [^,\\n]+, section "\\.rodata"',
+        obf_ir,
+    ):
+        return "per-callsite 64-bit target key is not stored in .rodata"
+    if body.count("load volatile i64") < 6 or body.count("inttoptr i64") < 2:
+        return "two-layer relative decode or read-only key load is incomplete"
     if "EncryptedPtrTable" in obf_ir or ".guard" in obf_ir:
         return "legacy pointer-table/guard backend leaked into icall"
     return None
