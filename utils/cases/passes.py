@@ -57,6 +57,26 @@ def register(reg: Registry, **_opts) -> None:
         gates=["vcall_shared_enctable"],
         category="pass",
     )
+    # Non-merged mode must honor opaqueNames and decoys too. The two
+    # callers share each callee's profile-specific table.
+    _vcall_opaque_decoys = ann_specs([
+        pass_spec("vcall", {
+            "prob": 100, "opaqueNames": 1, "decoys": 1,
+            "decoyMin": 2, "decoyMax": 3,
+        })
+    ])
+    reg.add(
+        name="rt_vcall_nonmerged_opaque_decoys",
+        passes=["vcall"],
+        ann_override=_vcall_opaque_decoys,
+        src_override=programs.render(
+            "indirect.calls_multi",
+            annotation=_vcall_opaque_decoys,
+            annotation_secondary=_vcall_opaque_decoys,
+        ),
+        gates=["vcall_nonmerged_flags"],
+        category="pass",
+    )
 
     # StructAccess uses a real aggregate with direct constant field GEPs.
     _structaccess_ann = ann_specs([
