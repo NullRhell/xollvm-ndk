@@ -28,4 +28,10 @@ def jni_entry_selection(obf_ir: str) -> Optional[str]:
         return "ordinary_worker fixture function is missing"
     if "indirectbr" in ordinary:
         return "ordinary_worker was transformed despite not being a JNI entry point"
+
+    helper = extract_fn_body(obf_ir, "jni_helper") or ""
+    if not helper:
+        return "jni_helper fixture function is missing"
+    if "indirectbr" in helper:
+        return "jni_helper was transformed without the optional deep-callgraph policy"
     return None
