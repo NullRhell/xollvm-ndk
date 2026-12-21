@@ -100,6 +100,7 @@ jobs:
             -DLLVM_EXTERNAL_PROJECTS=Obfuscator ^
             -DLLVM_EXTERNAL_OBFUSCATOR_SOURCE_DIR=%GITHUB_WORKSPACE%\xollvm ^
             -DLLVM_OBFUSCATOR_LINK_INTO_TOOLS=ON ^
+            -D_AES_CLANG_EXE="%AES_STUB_CLANG%" ^
             -DLLVM_DEFAULT_TARGET_TRIPLE=x86_64-w64-windows-gnu ^
             -DCMAKE_INSTALL_PREFIX=%GITHUB_WORKSPACE%\install ^
             ..\llvm-src\llvm
