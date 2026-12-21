@@ -1532,35 +1532,60 @@ VirtualCallConfig VirtualCallConfig::fromPassConfig(const PassConfig& pc) {
 	VirtualCallConfig cfg;
 	cfg.enable = pc.enabled;
 
+	std::unordered_map<std::string, std::string> P;
+	P.reserve(pc.params.size());
+	for (const auto &KV : pc.params)
+		P[toLowerCopy(KV.first)] = KV.second;
+
+	auto getUnsigned = [&](const char *Key, unsigned &Dst, unsigned Limit) {
+		auto It = P.find(Key);
+		if (It == P.end())
+			return;
+		size_t Consumed = 0;
+		unsigned long Value = std::stoul(It->second, &Consumed, 10);
+		if (Consumed != It->second.size() || Value > Limit)
+			throw std::out_of_range(std::string(Key) + " is outside its supported range");
+		Dst = static_cast<unsigned>(Value);
+	};
+
+	auto getBool = [&](const char *Key, bool &Dst) {
+		auto It = P.find(Key);
+		if (It == P.end())
+			return;
+		bool Value = false;
+		if (!parseBoolLoose(It->second, Value))
+			throw std::invalid_argument(std::string(Key) + " must be true/false or 1/0");
+		Dst = Value;
+	};
+
 	try {
-		if (pc.params.count("prob")) {
-			cfg.prob = std::stoi(pc.params.at("prob"));
+		if (P.count("prob")) {
+			size_t Consumed = 0;
+			cfg.prob = std::stoi(P.at("prob"), &Consumed, 10);
+			if (Consumed != P.at("prob").size())
+				throw std::invalid_argument("prob must be an integer");
 		}
-		if (pc.params.count("maxSites")) {
-			cfg.maxSites = (unsigned)std::stoul(pc.params.at("maxSites"));
-		}
+		getUnsigned("maxsites", cfg.maxSites, 100000);
 
+		getBool("opaquevtablenames", cfg.opaqueVTableNames);
+		getBool("opaquenames", cfg.opaqueVTableNames);
+		getBool("adddecoyentries", cfg.addDecoyEntries);
+		getBool("decoys", cfg.addDecoyEntries);
+		getUnsigned("decoymin", cfg.decoyMin, 64);
+		getUnsigned("decoymax", cfg.decoyMax, 64);
 
-		if (pc.params.count("opaqueVTableNames")) cfg.opaqueVTableNames = (pc.params.at("opaqueVTableNames") != "0");
-		if (pc.params.count("opaqueNames")) cfg.opaqueVTableNames = (pc.params.at("opaqueNames") != "0");
+		getBool("varyindexpercallsite", cfg.varyIndexPerCallsite);
+		getBool("varyindex", cfg.varyIndexPerCallsite);
+		getUnsigned("indexstrength", cfg.indexStrength, 3);
 
-		if (pc.params.count("addDecoyEntries")) cfg.addDecoyEntries = (pc.params.at("addDecoyEntries") != "0");
-		if (pc.params.count("decoys")) cfg.addDecoyEntries = (pc.params.at("decoys") != "0");
-		if (pc.params.count("decoyMin")) cfg.decoyMin = (unsigned)std::stoul(pc.params.at("decoyMin"));
-		if (pc.params.count("decoyMax")) cfg.decoyMax = (unsigned)std::stoul(pc.params.at("decoyMax"));
-
-		if (pc.params.count("varyIndexPerCallsite")) cfg.varyIndexPerCallsite = (pc.params.at("varyIndexPerCallsite") != "0");
-		if (pc.params.count("varyIndex")) cfg.varyIndexPerCallsite = (pc.params.at("varyIndex") != "0");
-		if (pc.params.count("indexStrength")) cfg.indexStrength = (unsigned)std::stoul(pc.params.at("indexStrength"));
-
-		if (pc.params.count("mergeVTables")) cfg.mergeVTables = (pc.params.at("mergeVTables") != "0");
-		if (pc.params.count("merge")) cfg.mergeVTables = (pc.params.at("merge") != "0");
-
-		if (pc.params.count("encryptTable")) cfg.encryptTable = (pc.params.at("encryptTable") != "0");
-		if (pc.params.count("encTable")) cfg.encryptTable = (pc.params.at("encTable") != "0");
+		getBool("mergevTables", cfg.mergeVTables);
+		getBool("merge", cfg.mergeVTables);
+		getBool("encrypttable", cfg.encryptTable);
+		getBool("enctable", cfg.encryptTable);
 	}
-	catch (const std::exception& e) {
-		errs() << "Error parsing VirtualCall parameters: " << e.what() << "\n";
+	catch (const std::exception& E) {
+		errs() << "Error parsing VirtualCall parameters: " << E.what()
+		       << "; disabling pass\n";
 		cfg.enable = false;
 	}
 
@@ -1585,6 +1610,11 @@ bool VirtualCallConfig::validate() const {
 	if (indexStrength > 3) return false;
 	if (decoyMax < decoyMin) return false;
 	if (decoyMax > 64) return false;
+	if (mergeVTables && encryptTable) {
+		errs() << "VirtualCall: encryptTable is not supported with mergeVTables; "
+		          "disable one of these options\n";
+		return false;
+	}
 
 	return true;
 }
