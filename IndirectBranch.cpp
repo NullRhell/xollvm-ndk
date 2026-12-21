@@ -192,7 +192,7 @@ PreservedAnalyses IndirectBranchPass::run(Function &F,
   const llvm::obf::TargetInfo TI = llvm::obf::TargetInfo::fromModule(*F.getParent());
   if (!TI.SupportsIndirectBr) {
     if (ObfVerbose)
-      errs() << "[indbr] " << F.getName() << ": target lacks indirectbr support\\n";
+      errs() << "[indbr] " << F.getName() << ": target lacks indirectbr support\n";
     return PreservedAnalyses::all();
   }
   if (DL.getPointerSizeInBits(0) != 64 || DL.isNonIntegralAddressSpace(0)) {
