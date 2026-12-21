@@ -831,7 +831,7 @@ A `preset=<light|medium|high|max>` bundle (below) is the easy way in; the indivi
 | `bindAntiDebug` | 0 | 0/1 | Fold anti-debug detection into the AES key mask (requires `hardened`+`antiDebug`). |
 | `adDispatchThreshold` | 5000 | — | RDTSC cycle delta for dispatch-level gate. |
 | `adHandlerThreshold` | 5000 | — | RDTSC cycle delta for per-handler spot checks (debounced). |
-| `adDispatchInterval` | 64 | — | Check every N fetch iterations. Must be a power of 2. |
+| `adDispatchInterval` | 64 | 1–2^30 | Rounded up to the next power of 2; 0 selects the default 64. Values above 2^30 are clamped. |
 | `adHandlerProb` | 10 | 0–100 | Percentage of handlers equipped with timing traps. |
 
 > The legacy `useAES` knob was removed — AES-128-CTR is now the only bytecode cipher.
