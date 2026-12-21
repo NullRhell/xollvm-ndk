@@ -329,6 +329,16 @@ namespace {
 		// attributes it could violate; ABI-relevant param/ret attributes are
 		// untouched since the signature itself is unchanged.
 		Fi->setMemoryEffects(MemoryEffects::unknown());
+		// The thunk now calls a shared dispatcher whose other selector arms
+		// may have different effects. Do not retain semantic function promises
+		// from the original body that the dispatcher call cannot prove.
+		Fi->removeFnAttr(Attribute::NoUnwind);
+		Fi->removeFnAttr(Attribute::NoReturn);
+		Fi->removeFnAttr(Attribute::NoSync);
+		Fi->removeFnAttr(Attribute::NoFree);
+		Fi->removeFnAttr(Attribute::NoCallback);
+		Fi->removeFnAttr(Attribute::Speculatable);
+		Fi->removeFnAttr(Attribute::MustProgress);
 		Fi->removeFnAttr(Attribute::WillReturn);
 		Fi->removeFnAttr(Attribute::NoRecurse);
 
