@@ -6,8 +6,8 @@
 namespace llvm {
 
   /// icall — replace eligible direct calls/invokes with indirect calls.
-  /// Each eligible call site owns two independent relative-address cells:
-  /// an API-call indirection layer and the icall target-encoding layer.
+  /// Each eligible call site owns two relative-address cells and one
+  /// private read-only target-key cell; no shared data structures are used.
   /// No shared pointer table, constructor, or guard is emitted.
   class IndirectCallPass : public ObfPassInfoMixin<IndirectCallPass> {
   public:
