@@ -122,6 +122,9 @@ namespace {
 		if (F.hasFnAttribute(Attribute::Naked)) {
 			Reason = "naked"; return false;
 		}
+		if (F.hasFnAttribute(Attribute::ReturnsTwice)) {
+			Reason = "returns_twice"; return false;
+		}
 
 		// Incompatible parameter attributes — memory repacking would break
 		// their ABI copy semantics.
@@ -152,17 +155,32 @@ namespace {
 			}
 
 			for (Instruction& I : BB) {
-				if (isa<InvokeInst>(I) || isa<LandingPadInst>(I) || isa<ResumeInst>(I) ||
+				if (isa<InvokeInst>(I) || isa<CallBrInst>(I) ||
+					isa<LandingPadInst>(I) || isa<ResumeInst>(I) ||
 					isa<CatchSwitchInst>(I) || isa<CatchPadInst>(I) ||
 					isa<CatchReturnInst>(I) || isa<CleanupPadInst>(I) ||
 					isa<CleanupReturnInst>(I)) {
-					Reason = "exception_handling";
+					Reason = "exception_handling_or_callbr";
 					return false;
 				}
 				if (auto* CB = dyn_cast<CallBase>(&I)) {
 					if (CB->isInlineAsm()) {
 						Reason = "inline_asm";
 						return false;
+					}
+					if (CB->hasFnAttr(Attribute::ReturnsTwice)) {
+						Reason = "returns_twice_call";
+						return false;
+					}
+					if (const Function* Callee = CB->getCalledFunction()) {
+						StringRef Name = Callee->getName();
+						if (Name.starts_with("llvm.coro.") ||
+						    Name.starts_with("llvm.experimental.coro.") ||
+						    Name.starts_with("llvm.experimental.gc.") ||
+						    Name == "llvm.localescape" || Name == "llvm.localrecover") {
+							Reason = "coroutine_gc_or_localescape";
+							return false;
+						}
 					}
 				}
 				if (auto* CI = dyn_cast<CallInst>(&I)) {
