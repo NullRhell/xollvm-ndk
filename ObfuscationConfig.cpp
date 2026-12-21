@@ -365,7 +365,7 @@ bool AnnotationParser::validatePassConfig(const PassConfig& config) {
 	    config.passName == "indgv") {
 		static const char* Common[] = {
 			"prob", "maxSites", "max", "sites", "level", "scope", "mode", "cache",
-		\t"budget", "budgetmax", "budgetmultiplier"
+			"budget", "budgetmax", "budgetmultiplier"
 		};
 		static const char* BranchCall[] = {"loops"};
 		static const char* CallOnly[] = {"external", "local"};
@@ -2032,7 +2032,7 @@ bool ShieldConfig::validate() const {
 // indbr / icall / indgv
 // ============================================================================
 
-IndirectSiteConfig::fromPassConfig(const PassConfig& pc,
+IndirectSiteConfig IndirectSiteConfig::fromPassConfig(const PassConfig& pc,
 	const char* passLabel) {
 	IndirectSiteConfig cfg;
 	cfg.enable = pc.enabled;
