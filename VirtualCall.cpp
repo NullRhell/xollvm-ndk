@@ -212,6 +212,26 @@ namespace {
 		if (CI->getNumOperandBundles() != 0)
 			return false;
 
+		// Thunks are shared per callee, so the call-site and definition must
+		// agree on ABI attributes (including type payloads such as sret/byval).
+		static constexpr Attribute::AttrKind ABIAttrs[] = {
+			Attribute::StructRet, Attribute::ByVal, Attribute::ByRef,
+			Attribute::InReg, Attribute::SignExt, Attribute::ZeroExt,
+			Attribute::InAlloca, Attribute::Preallocated, Attribute::SwiftError,
+			Attribute::SwiftSelf, Attribute::Nest, Attribute::Returned
+		};
+		const AttributeList &CallABI = CI->getAttributes();
+		const AttributeList &CalleeABI = Callee->getAttributes();
+		for (Attribute::AttrKind Kind : ABIAttrs) {
+			if (CallABI.getRetAttrs().getAttribute(Kind) !=
+			    CalleeABI.getRetAttrs().getAttribute(Kind))
+				return false;
+			for (unsigned I = 0; I < CI->arg_size(); ++I)
+				if (CallABI.getParamAttrs(I).getAttribute(Kind) !=
+				    CalleeABI.getParamAttrs(I).getAttribute(Kind))
+					return false;
+		}
+
 		// These attributes impose special stack/register ownership rules that
 		// cannot be transparently forwarded through an extra wrapper frame.
 		if (Callee->hasFnAttribute(Attribute::Naked))
