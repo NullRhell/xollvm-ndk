@@ -122,7 +122,7 @@ VMPassConfig VMPassConfig::fromPassConfig(const PassConfig& PC) {
 			Cfg.randISA = true;
 			Cfg.perFnEngine = true;
 			Cfg.metamorphicEngines = true;
-			Cfg.handlerDecoys = 2;
+			// handlerDecoys is intentionally left off: nestedVM currently suppresses it.
 		} else {
 			errs() << "[vm] unknown preset '" << PresetIt->second
 			       << "'; using defaults plus explicit options\n";
@@ -181,6 +181,12 @@ VMPassConfig VMPassConfig::fromPassConfig(const PassConfig& PC) {
 		Cfg.constInStream = false;
 	}
 	if (Cfg.hardened) Cfg.regEncrypt = true;
+	if (Cfg.threadedDispatch && Cfg.hardened)
+		errs() << "[vm] threadedDispatch omits central-dispatch dead blocks and opaque predicate; wrapper/handler hardening remains active\n";
+	if (Cfg.nestedVM && Cfg.handlerDecoys > 0) {
+		errs() << "[vm] handlerDecoys is not supported with nestedVM; disabling handlerDecoys\n";
+		Cfg.handlerDecoys = 0;
+	}
 	if ((!Cfg.hardened || !Cfg.antiDebug) && Cfg.bindAntiDebug) {
 		errs() << "[vm] bindAntiDebug requires hardened=1 and antiDebug=1; disabling bindAntiDebug\n";
 		Cfg.bindAntiDebug = false;
