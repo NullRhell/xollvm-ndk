@@ -51,7 +51,7 @@ VMPassConfig VMPassConfig::fromPassConfig(const PassConfig& PC) {
 			unsigned long long Value = std::stoull(It->second, &Consumed, 10);
 			if (Consumed != It->second.size() ||
 			    Value > std::numeric_limits<unsigned>::max()) {
-				ParseError = (Key + " must be an unsigned integer").str();
+				ParseError = Key.str() + " must be an unsigned integer";
 				return;
 			}
 			Out = static_cast<unsigned>(Value);
@@ -71,7 +71,7 @@ VMPassConfig VMPassConfig::fromPassConfig(const PassConfig& PC) {
 		           Value.equals_insensitive("no") || Value.equals_insensitive("off")) {
 			Out = false;
 		} else {
-			ParseError = (Key + " must be 0/1, true/false, yes/no or on/off").str();
+			ParseError = Key.str() + " must be 0/1, true/false, yes/no or on/off";
 		}
 	};
 
