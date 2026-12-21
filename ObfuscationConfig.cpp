@@ -228,7 +228,7 @@ static std::string canonicalParamKey(StringRef Input) {
 		{"inputzeroreplace", "inputZeroReplace"}, {"inputzerocount", "inputZeroCount"},
 		{"enablesle", "enableSle"}, {"sleweight", "sleWeight"},
 		{"slecount", "sleCount"}, {"slereplace", "sleReplace"},
-		{"encint", "encInt"}, {"encfp", "encFP"}, {"wrapmba", "wrapMBA"},
+		{"minabs", "minAbs"}, {"encint", "encInt"}, {"encfp", "encFP"}, {"wrapmba", "wrapMBA"},
 		{"asmprob", "asmProb"}, {"ibrprob", "ibrProb"}, {"decoyprob", "decoyProb"},
 		{"callprob", "callProb"}, {"aliasprob", "aliasProb"},
 		{"fakeloopprob", "fakeLoopProb"}, {"rdtscprob", "rdtscProb"},
