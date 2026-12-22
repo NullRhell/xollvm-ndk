@@ -216,7 +216,7 @@ namespace {
 		// agree on ABI attributes (including type payloads such as sret/byval).
 		static constexpr Attribute::AttrKind ABIAttrs[] = {
 			Attribute::StructRet, Attribute::ByVal, Attribute::ByRef,
-			Attribute::InReg, Attribute::SignExt, Attribute::ZeroExt,
+			Attribute::InReg, Attribute::SExt, Attribute::ZExt,
 			Attribute::InAlloca, Attribute::Preallocated, Attribute::SwiftError,
 			Attribute::SwiftSelf, Attribute::Nest, Attribute::Returned
 		};

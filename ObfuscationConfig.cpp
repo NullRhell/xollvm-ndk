@@ -294,14 +294,14 @@ PassConfig AnnotationParser::parsePassConfig(const std::string& passSpec) {
 		if (quote) {
 			if (escaped) {
 				escaped = false;
-			} else if (C == '\\\\') {
+			} else if (C == '\\') {
 				escaped = true;
 			} else if (C == quote) {
 				quote = 0;
 			}
 			continue;
 		}
-		if (C == '"' || C == '\\'') {
+		if (C == '"' || C == '\'') {
 			quote = C;
 			continue;
 		}
@@ -364,7 +364,8 @@ bool AnnotationParser::validatePassConfig(const PassConfig& config) {
 	if (config.passName == "indbr" || config.passName == "icall" ||
 	    config.passName == "indgv") {
 		static const char* Common[] = {
-			"prob", "maxSites", "max", "sites", "level", "scope", "mode", "cache",\n\t\t\t"budget", "budgetmax", "budgetmultiplier"
+			"prob", "maxSites", "max", "sites", "level", "scope", "mode", "cache",
+			"budget", "budgetmax", "budgetmultiplier"
 		};
 		static const char* BranchCall[] = {"loops"};
 		static const char* CallOnly[] = {"external", "local"};
@@ -431,14 +432,14 @@ ObfuscationConfig AnnotationParser::parseAnnotationString(
 			current += C;
 			if (escaped) {
 				escaped = false;
-			} else if (C == '\\\\') {
+			} else if (C == '\\') {
 				escaped = true;
 			} else if (C == quote) {
 				quote = 0;
 			}
 			continue;
 		}
-		if (C == '"' || C == '\\'') {
+		if (C == '"' || C == '\'') {
 			quote = C;
 			current += C;
 		} else if (C == '(') {
@@ -1321,7 +1322,8 @@ MBAConfig MBAConfig::fromPassConfig(const PassConfig& pc) {
 	}
 
 	static const char* Allowed[] = {
-		"strategy", "preset", "prob", "depth", "maxdepth", "maxsites",\n\t\t"budget", "budgetmax", "budgetmultiplier",
+		"strategy", "preset", "prob", "depth", "maxdepth", "maxsites",
+		"budget", "budgetmax", "budgetmultiplier",
 		"lineartermsmin", "lineartermsmax", "termsmin", "termsmax",
 		"enablenonlinear", "nonlinearweight", "nonlinearprob",
 		"enablelayered", "layeredwindow", "layeredbudget",
@@ -2030,8 +2032,7 @@ bool ShieldConfig::validate() const {
 // indbr / icall / indgv
 // ============================================================================
 
-IndirectSiteConfig IndirectSiteConfig
-IndirectSiteConfig::fromPassConfig(const PassConfig& pc,
+IndirectSiteConfig IndirectSiteConfig::fromPassConfig(const PassConfig& pc,
 	const char* passLabel) {
 	IndirectSiteConfig cfg;
 	cfg.enable = pc.enabled;
