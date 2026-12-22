@@ -4,8 +4,6 @@ name: "Build • v0.2 • LLVM 21 / NDK r30"
 # loadable plugins for Linux/macOS, plus the Windows NDK r30 GNU-triple toolchain.
 # A push whose commit message contains [release] publishes v0.2.0 after every build succeeds.
 on:
-  push:
-    branches: [Archaic]
   pull_request:
     branches: [Archaic]
   workflow_dispatch:

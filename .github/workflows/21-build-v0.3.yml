@@ -4,8 +4,6 @@ name: "Build • v0.3 • LLVM 21 / NDK r30"
 # A push whose commit message contains [release-0.3] publishes after all
 # toolchain jobs and smoke tests succeed. Manual runs build artifacts only.
 on:
-  push:
-    branches: [Archaic]
   workflow_dispatch:
 
 concurrency:

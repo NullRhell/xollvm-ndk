@@ -178,6 +178,8 @@ jobs:
           "$OPT" -passes=verify plain_ep.ll -disable-output
 
           # ---------- Smoke test: independent no-table indirect passes ----------
+          # icall requires an ELF target; emit IR for AArch64 Android so the
+          # hardened table backend actually runs on this Windows NDK toolchain.
           cat > indirect.c <<'EOF'
           #define OBF(spec) __attribute__((annotate("obf: " spec)))
           static int state = 7;
@@ -189,13 +191,19 @@ jobs:
             return state;
           }
           EOF
-          "$CLANG" -O0 -emit-llvm -S indirect.c -o indirect.ll
+          "$CLANG" --target=aarch64-linux-android24 -O0 -emit-llvm -S indirect.c -o indirect.ll
           "$OPT" -passes=obfuscation indirect.ll -S -o indirect_obf.ll
           "$OPT" -passes=verify indirect_obf.ll -disable-output
           grep -q "indirectbr" indirect_obf.ll || { echo "indbr did not transform"; exit 1; }
           grep -q "load volatile i64" indirect_obf.ll || { echo "volatile scalar decoding cell missing"; exit 1; }
-          grep -q "inttoptr" indirect_obf.ll || { echo "icall decode missing"; exit 1; }
-          grep -q "__obf_indgv_resolve" indirect_obf.ll || { echo "indgv resolver missing"; exit 1; }
+          grep -q "inttoptr" indirect_obf.ll || { echo "icall/indgv decode missing"; exit 1; }
+          grep -q "icall.target" indirect_obf.ll || { echo "hardened icall table rewrite missing"; exit 1; }
+          grep -q ".obf.icall.t." indirect_obf.ll || { echo "hardened icall encoded table missing"; exit 1; }
+          grep -q ".obf.indgv." indirect_obf.ll || { echo "hardened indgv shuffled table missing"; exit 1; }
+          if grep -q "__obf_indgv_resolve" indirect_obf.ll; then
+            echo "legacy indgv switch resolver unexpectedly present"
+            exit 1
+          fi
           if grep -q "EncryptedPtrTable" indirect_obf.ll; then
             echo "legacy EncryptedPtrTable marker unexpectedly present"
             exit 1

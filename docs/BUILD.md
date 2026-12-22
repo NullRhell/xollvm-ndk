@@ -2,22 +2,25 @@
 
 Este guia cobre a linha **LLVM 21.1.8** da branch `Archaic`, incluindo builds de host, integração com Android NDK r30 e execução no Termux.
 
-## 1. Matriz de toolchains — Build 0.3
+## 1. Matriz de toolchains — Build 0.4
 
-A Build 0.3 compila o commit de lançamento da branch `Archaic`, usando LLVM 21.1.8 e a configuração Windows/Android NDK r30 herdada da Build 0.2. A matriz de plataformas e os pacotes são mantidos; a diferença principal é a versão do código xOLLVM incluída.
+A Build 0.4 compila o commit de lançamento da branch `Archaic`, usando LLVM 21.1.8 e a configuração Windows/Android NDK r30. Além dos toolchains host e plugins, o workflow monta o Android NDK r30 completo para Windows, pronto para o Android Studio.
 
 | Plataforma | Workflow | Artefato |
 |---|---|---|
-| Windows x64 | [Build 0.3](../.github/workflows/21-build-v0.3.yml) | Clang + opt + llvm-objcopy com xOLLVM integrado |
-| Linux x86_64 | [Build 0.3](../.github/workflows/21-build-v0.3.yml) | Clang + opt + llvm-objcopy com xOLLVM integrado |
-| Linux ARM64 | [Build 0.3](../.github/workflows/21-build-v0.3.yml) | Clang + opt + llvm-objcopy com xOLLVM integrado |
-| macOS ARM64 | [Build 0.3](../.github/workflows/21-build-v0.3.yml) | Clang + opt + llvm-objcopy com xOLLVM integrado |
-| Windows / Android NDK r30 | [Build 0.3 — Windows NDK](../.github/workflows/11-build-windows-ndk-r30.yml) | Toolchain Windows com triple padrão GNU |
-| Plugins carregáveis | [Build 0.3](../.github/workflows/21-build-v0.3.yml) | Linux x86_64 e macOS ARM64 |
+| Windows x64 | [Build 0.4](../.github/workflows/22-build-v0.4.yml) | Clang + opt + llvm-objcopy com xOLLVM integrado |
+| Linux x86_64 | [Build 0.4](../.github/workflows/22-build-v0.4.yml) | Clang + opt + llvm-objcopy com xOLLVM integrado |
+| Linux ARM64 | [Build 0.4](../.github/workflows/22-build-v0.4.yml) | Clang + opt + llvm-objcopy com xOLLVM integrado |
+| macOS ARM64 | [Build 0.4](../.github/workflows/22-build-v0.4.yml) | Clang + opt + llvm-objcopy com xOLLVM integrado |
+| Windows / Android NDK r30 | [Build 0.4 — Windows NDK](../.github/workflows/11-build-windows-ndk-r30.yml) | Toolchain Windows com triple padrão GNU |
+| Android NDK r30 completo (Windows) | [Build 0.4](../.github/workflows/22-build-v0.4.yml) | `xollvm-android-ndk-r30-windows-x86_64-v0.4.0.7z` |
+| Plugins carregáveis | [Build 0.4](../.github/workflows/22-build-v0.4.yml) | Linux x86_64 e macOS ARM64 |
 
-### Release v0.3.0
+### Release v0.4.0
 
-A release é publicada quando o commit enviado à branch `Archaic` contém `[release-0.3]` e todos os jobs de toolchain terminam com sucesso. Ela reúne os pacotes, plugins e `SHA256SUMS.txt`. A Build 0.2 e a release `v0.2.0` permanecem preservadas.
+A release é publicada quando o commit enviado à branch `Archaic` contém `[release-0.4]` e todos os jobs de toolchain, NDK e empacotamento terminam com sucesso. Ela reúne os pacotes, plugins, o NDK completo e `SHA256SUMS.txt`. As builds 0.2/0.3 e as releases `v0.2.0`/`v0.3.0` permanecem preservadas.
+
+No Android Studio, extraia o `.7z` e aponte `android { ndkPath = "..." }` ou `ndk.dir` em `local.properties` para a pasta `android-ndk-r30`. Consulte `.github/RELEASE_NOTES_v0.4.md`.
 
 ## Matriz anterior — Build 0.2
 
@@ -30,7 +33,7 @@ A release é publicada quando o commit enviado à branch `Archaic` contém `[rel
 | Windows / Android NDK r30 | [Build 0.2 — Windows NDK](../.github/workflows/11-build-windows-ndk-r30.yml) | Toolchain Windows com triple padrão GNU |
 | Termux / Android ARM64 | [Script local](../scripts/build-termux.sh) | Build para o LLVM instalado no Termux; não é um NDK completo |
 
-O workflow Build 0.2 roda em push e pull request para `Archaic`, além de aceitar execução manual. O job reutilizável do Windows NDK r30 é chamado pelo workflow principal, portanto seus artefatos entram na mesma execução e na release. Ele também pode ser executado isoladamente.
+O workflow Build 0.2 aceita pull request para `Archaic` e execução manual. O job reutilizável do Windows NDK r30 é chamado pelo workflow principal, portanto seus artefatos entram na mesma execução e na release. Ele também pode ser executado isoladamente.
 
 ## 2. Baixar os artefatos da Build 0.2
 

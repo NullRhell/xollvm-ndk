@@ -6,7 +6,7 @@ Este índice organiza os guias por tarefa. Identificadores de passes, flags e AP
 
 - [README principal](../README.md) — visão geral e exemplo inicial.
 - [Guia do usuário](USER.md) — anotações, parâmetros e solução de problemas.
-- [Compilação](BUILD.md) — Build 0.2: toolchains Windows x64, Linux x86_64/ARM64, macOS ARM64, NDK r30 e Termux.
+- [Compilação](BUILD.md) — Build 0.4: toolchains Windows x64, Linux x86_64/ARM64, macOS ARM64, NDK r30 completo para Windows e Termux.
 - [Perfis](PERFIS.md) — níveis de proteção e seleção inteligente.
 - [Function Partitioning](FUNCTION_PARTITIONING.md) — extração individual de loops.
 - [Function Outline](FUNCTION_OUTLINE.md) — extração conservadora de blocos básicos para helpers.
