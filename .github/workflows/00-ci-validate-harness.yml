@@ -85,6 +85,10 @@ jobs:
         run: python3 utils/test_function_watermark.py --plugin "$PWD/build/Obfuscator.so"
       - name: Stub de funções exportadas
         run: python3 utils/test_export_stub.py --plugin "$PWD/build/Obfuscator.so"
+      - name: Function outline (.obf.out)
+        run: python3 utils/test_func_outline.py --plugin "$PWD/build/Obfuscator.so"
+      - name: Bogus decoy functions (.obf.aux)
+        run: python3 utils/test_bogus_funcs.py --plugin "$PWD/build/Obfuscator.so"
 
       - name: Smoke test do Binary Watermarking em ELF
         run: |

@@ -10,6 +10,8 @@
 #include "llvm/Transforms/Obfuscator/SplitBasicBlock.h"
 #include "llvm/Transforms/Obfuscator/FunctionPartitioning.h"
 #include "llvm/Transforms/Obfuscator/FunctionOutline.h"
+#include "llvm/Transforms/Obfuscator/FuncOutline.h"
+#include "llvm/Transforms/Obfuscator/BogusFuncs.h"
 #include "llvm/Transforms/Obfuscator/ExportStub.h"
 #include "llvm/Transforms/Obfuscator/Substitution.h"
 #include "llvm/Transforms/Obfuscator/ShuffleOperations.h"
@@ -50,6 +52,7 @@ ObfuscationPipeline::getOrderingRules() {
 		{},
 		{"constenc", "mba", "substitution", "shuffle", "structaccess",
 		 "aliasaccess", "split", "sdiff", "bbdup", "fpart", "foutline",
+		 "outline", "bogusfuncs",
 		 "bcf", "flattening", "fw", "vcall", "icall", "indbr", "indgv",
 		 "vm", "shield", "adec", "strenc", "watermark"},
 		{}
@@ -159,6 +162,26 @@ ObfuscationPipeline::getOrderingRules() {
 		{}
 	};
 
+	// outline extracts eligible blocks into .obf.out helpers after stub so
+	// exported .obf.impl bodies can be outlined, and before mba/bcf/flattening
+	// and call/branch indirection so later passes see the new call edges.
+	rules["outline"] = PassOrderingRules{
+		{"stub"},
+		{"bogusfuncs", "mba", "bcf", "flattening", "icall", "indbr", "indgv",
+		 "fw", "vcall", "vm", "shield", "adec", "watermark"},
+		{}
+	};
+
+	// bogusfuncs plants decoy helpers after outline so the generated
+	// .obf.aux names sit next to .obf.out micro-functions, then lets icall
+	// and the CFG passes observe the anchored dead calls.
+	rules["bogusfuncs"] = PassOrderingRules{
+		{"stub", "outline"},
+		{"mba", "bcf", "flattening", "icall", "indbr", "indgv",
+		 "fw", "vcall", "vm", "shield", "adec", "watermark"},
+		{}
+	};
+
 	// fpart extracts a natural loop while the original loop structure exists.
 	// It runs after local arithmetic/CFG preparation and before passes that
 	// replace the structured CFG with dispatchers or indirect branches.
@@ -225,7 +248,8 @@ ObfuscationPipeline::getOrderingRules() {
 	// passes cannot hide or rewrite the direct reference.
 	rules["watermark"] = PassOrderingRules{
 		{"constenc", "mba", "substitution", "shuffle", "structaccess",
-		 "aliasaccess", "split", "sdiff", "bbdup", "fpart", "foutline", "fw",
+		 "aliasaccess", "split", "sdiff", "bbdup", "fpart", "foutline",
+		 "outline", "bogusfuncs", "fw",
 		 "bcf", "flattening", "vcall", "icall", "indbr", "indgv", "vm",
 		 "shield", "adec", "strenc", "stub"},
 		{},
@@ -562,6 +586,12 @@ void ObfuscationPipeline::buildPipeline(FunctionPassManager& FPM,
 		else if (passName == "foutline") {
 			add(FunctionOutlinePass(), passName, false);
 		}
+		else if (passName == "outline") {
+			add(FuncOutlinePass(), passName, false);
+		}
+		else if (passName == "bogusfuncs") {
+			add(BogusFuncsPass(), passName, false);
+		}
 		else if (passName == "sdiff")
 		{
 			add(SemanticDiffusionPass(), passName, false);
@@ -693,6 +723,16 @@ std::vector<ObfPassEntry> ObfuscationPipeline::getPassEntries(
 		else if (passName == "foutline") {
 			E.Run = [](Function& F, FunctionAnalysisManager& AM) {
 				return FunctionOutlinePass().run(F, AM);
+				};
+		}
+		else if (passName == "outline") {
+			E.Run = [](Function& F, FunctionAnalysisManager& AM) {
+				return FuncOutlinePass().run(F, AM);
+				};
+		}
+		else if (passName == "bogusfuncs") {
+			E.Run = [](Function& F, FunctionAnalysisManager& AM) {
+				return BogusFuncsPass().run(F, AM);
 				};
 		}
 		else if (passName == "sdiff") {

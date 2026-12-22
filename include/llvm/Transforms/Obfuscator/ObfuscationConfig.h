@@ -135,6 +135,29 @@ namespace llvm {
 		bool validate() const;
 	};
 
+	// Extract eligible internal basic blocks into `.obf.out.<hex>` helpers.
+	// Distinct from `foutline`, which uses a narrower scalar-only policy.
+	struct FuncOutlineConfig {
+		bool enable = false;
+		int prob = 100;
+		unsigned minInsts = 4;
+		unsigned maxOutlines = 4;
+
+		static FuncOutlineConfig fromPassConfig(const PassConfig& pc);
+		bool validate() const;
+	};
+
+	// Generate internal noinline decoy functions and anchor them behind a
+	// runtime-false volatile opaque branch.
+	struct BogusFuncsConfig {
+		bool enable = false;
+		int prob = 100;
+		unsigned count = 3;
+
+		static BogusFuncsConfig fromPassConfig(const PassConfig& pc);
+		bool validate() const;
+	};
+
 	struct FunctionWrapperConfig {
 		bool enable = false;
 		int prob = 30;

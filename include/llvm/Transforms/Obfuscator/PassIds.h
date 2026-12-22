@@ -13,7 +13,7 @@ namespace llvm::obf {
 			"flattening", "bcf", "split", "fpart", "substitution", "mba", "fw", "vcall",
 			"strenc", "aes_stub", "sdiff", "adec", "shield", "vm", "constenc",
 			 "fmerge", "indbr", "icall", "indgv", "shuffle", "structaccess", "aliasaccess", "bbdup", "foutline",
-			 "watermark", "stub"
+			 "watermark", "stub", "outline", "bogusfuncs"
 		};
 		return Ids;
 	}
@@ -35,8 +35,14 @@ namespace llvm::obf {
 		if (S == "bbdup" || S == "bb-dup" || S == "blockdup")
 			return "bbdup";
 		if (S == "foutline" || S == "function-outline" ||
-		    S == "functionoutline" || S == "outline")
+		    S == "functionoutline")
 			return "foutline";
+		if (S == "outline" || S == "funcoutline" || S == "func-outline" ||
+		    S == "func_outline")
+			return "outline";
+		if (S == "bogusfuncs" || S == "bogusfunc" || S == "bogus-funcs" ||
+		    S == "bogus-func" || S == "bogus_funcs")
+			return "bogusfuncs";
 		if (S == "stub" || S == "exportstub" || S == "export-stub" ||
 		    S == "export_stub")
 			return "stub";

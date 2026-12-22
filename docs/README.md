@@ -10,6 +10,8 @@ Este índice organiza os guias por tarefa. Identificadores de passes, flags e AP
 - [Perfis](PERFIS.md) — níveis de proteção e seleção inteligente.
 - [Function Partitioning](FUNCTION_PARTITIONING.md) — extração individual de loops.
 - [Function Outline](FUNCTION_OUTLINE.md) — extração conservadora de blocos básicos para helpers.
+- [Guia do usuário — outline](USER.md#outline) — extração de blocos para helpers `.obf.out.<hex>` (`outline` / `func-outline`).
+- [Guia do usuário — bogusfuncs](USER.md#bogusfuncs) — decoys `.obf.aux.<hex>` ancorados por ramo opaco.
 - [Guia do usuário — stub](USER.md#stub) — trampolim de funções exportadas (`stub` / `exportstub`).
 - [Shuffle Operations](SHUFFLE_OPERATIONS.md) — reordenação local e segura de operações independentes.
 - [Struct Access](STRUCT_ACCESS.md) — acesso a campos por offsets calculados via DataLayout.

@@ -219,6 +219,8 @@ def check_pass_ids(errors: list[str]) -> None:
         "bbdup",
         "watermark",
         "stub",
+        "outline",
+        "bogusfuncs",
     ):
         if needed not in ids:
             errors.append(f"PassIds.h missing canonical id {needed}")

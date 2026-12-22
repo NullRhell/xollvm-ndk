@@ -232,6 +232,8 @@ static std::string canonicalParamKey(StringRef Input) {
 		{"enablesle", "enableSle"}, {"sleweight", "sleWeight"},
 		{"slecount", "sleCount"}, {"slereplace", "sleReplace"},
 		{"minabs", "minAbs"}, {"encint", "encInt"}, {"encfp", "encFP"}, {"wrapmba", "wrapMBA"},
+		{"min_insts", "minInsts"}, {"max_outlines", "maxOutlines"},
+		{"maxoutlines", "maxOutlines"},
 		{"asmprob", "asmProb"}, {"ibrprob", "ibrProb"}, {"decoyprob", "decoyProb"},
 		{"callprob", "callProb"}, {"aliasprob", "aliasProb"},
 		{"fakeloopprob", "fakeLoopProb"}, {"rdtscprob", "rdtscProb"},
@@ -462,6 +464,10 @@ bool AnnotationParser::validatePassConfig(const PassConfig& config) {
 			           "budget", "budgetmax", "budgetmultiplier"}},
 			{"foutline", {"prob", "maxsites", "mininsts", "maxinsts",
 			              "budget", "budgetmax", "budgetmultiplier"}},
+			{"outline", {"prob", "mininsts", "min_insts", "maxoutlines",
+			             "max_outlines", "budget", "budgetmax", "budgetmultiplier"}},
+			{"bogusfuncs", {"count", "prob", "budget", "budgetmax",
+			                "budgetmultiplier"}},
 			{"shuffle", {"prob", "maxsites", "budget", "budgetmax", "budgetmultiplier"}},
 			{"structaccess", {"prob", "maxsites", "budget", "budgetmax", "budgetmultiplier"}},
 			{"aliasaccess", {"prob", "maxsites", "budget", "budgetmax", "budgetmultiplier"}},
@@ -1080,6 +1086,111 @@ bool FunctionOutlineConfig::validate() const {
 	}
 	if (minInsts < 3 || maxInsts < minInsts || maxInsts > 4096) {
 		errs() << "foutline: instruction limits must satisfy 3 <= minInsts <= maxInsts <= 4096\n";
+		return false;
+	}
+	return true;
+}
+
+FuncOutlineConfig
+FuncOutlineConfig::fromPassConfig(const PassConfig& pc) {
+	FuncOutlineConfig cfg;
+	cfg.enable = pc.enabled;
+
+	std::unordered_map<std::string, std::string> P;
+	P.reserve(pc.params.size());
+	for (const auto& KV : pc.params)
+		P[toLowerCopy(KV.first)] = KV.second;
+
+	try {
+		if (P.count("prob")) {
+			size_t Consumed = 0;
+			cfg.prob = std::stoi(P.at("prob"), &Consumed, 10);
+			if (Consumed != P.at("prob").size())
+				throw std::invalid_argument("prob must be an integer");
+		}
+		auto getU = [&](std::initializer_list<const char*> Keys, unsigned& Dst,
+		                unsigned Limit) {
+			for (const char* Key : Keys) {
+				auto It = P.find(Key);
+				if (It == P.end())
+					continue;
+				size_t Consumed = 0;
+				unsigned long Value = std::stoul(It->second, &Consumed, 10);
+				if (Consumed != It->second.size() || Value > Limit)
+					throw std::out_of_range(std::string(Key) + " is not a bounded integer");
+				Dst = static_cast<unsigned>(Value);
+				return;
+			}
+		};
+		getU({"mininsts", "min_insts"}, cfg.minInsts, 4096);
+		getU({"maxoutlines", "max_outlines"}, cfg.maxOutlines, 64);
+	} catch (const std::exception& E) {
+		errs() << "outline: invalid parameter: " << E.what()
+		       << "; disabling pass for this function\n";
+		cfg.enable = false;
+	}
+	return cfg;
+}
+
+bool FuncOutlineConfig::validate() const {
+	if (!enable)
+		return true;
+	if (prob < 1 || prob > 100) {
+		errs() << "outline: prob must be between 1 and 100\n";
+		return false;
+	}
+	if (minInsts < 1 || minInsts > 4096) {
+		errs() << "outline: min_insts must be in range 1..4096\n";
+		return false;
+	}
+	if (maxOutlines < 1 || maxOutlines > 64) {
+		errs() << "outline: max_outlines must be in range 1..64\n";
+		return false;
+	}
+	return true;
+}
+
+BogusFuncsConfig
+BogusFuncsConfig::fromPassConfig(const PassConfig& pc) {
+	BogusFuncsConfig cfg;
+	cfg.enable = pc.enabled;
+
+	std::unordered_map<std::string, std::string> P;
+	P.reserve(pc.params.size());
+	for (const auto& KV : pc.params)
+		P[toLowerCopy(KV.first)] = KV.second;
+
+	try {
+		if (P.count("prob")) {
+			size_t Consumed = 0;
+			cfg.prob = std::stoi(P.at("prob"), &Consumed, 10);
+			if (Consumed != P.at("prob").size())
+				throw std::invalid_argument("prob must be an integer");
+		}
+		if (P.count("count")) {
+			size_t Consumed = 0;
+			unsigned long Value = std::stoul(P.at("count"), &Consumed, 10);
+			if (Consumed != P.at("count").size() || Value > 16)
+				throw std::out_of_range("count is not a bounded integer");
+			cfg.count = static_cast<unsigned>(Value);
+		}
+	} catch (const std::exception& E) {
+		errs() << "bogusfuncs: invalid parameter: " << E.what()
+		       << "; disabling pass for this function\n";
+		cfg.enable = false;
+	}
+	return cfg;
+}
+
+bool BogusFuncsConfig::validate() const {
+	if (!enable)
+		return true;
+	if (prob < 1 || prob > 100) {
+		errs() << "bogusfuncs: prob must be between 1 and 100\n";
+		return false;
+	}
+	if (count < 1 || count > 16) {
+		errs() << "bogusfuncs: count must be in range 1..16\n";
 		return false;
 	}
 	return true;

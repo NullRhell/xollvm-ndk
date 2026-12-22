@@ -55,6 +55,8 @@ O pass `aliasaccess` adiciona um slot de ponteiro local para redirecionar loads/
   - [substitution](#substitution)
   - [vcall](#vcall)
   - [foutline](#foutline)
+  - [outline](#outline)
+  - [bogusfuncs](#bogusfuncs)
   - [stub](#stub)
   - [fw](#fw)
   - [indbr](#indbr)
@@ -128,7 +130,9 @@ In C++ you can also use the attribute syntax:
 | Expression / data-flow | `shuffle` | `shuffleops`, `shuffle-ops` |
 | Data | `structaccess` | `struct-access`, `fieldaccess` |
 | Data | `aliasaccess` | `alias-access`, `alias` |
-| Function structure | `foutline` | `function-outline`, `functionoutline`, `outline` |
+| Function structure | `foutline` | `function-outline`, `functionoutline` |
+| Function structure | `outline` | `func-outline`, `funcoutline`, `func_outline` |
+| Function structure | `bogusfuncs` | `bogusfunc`, `bogus-funcs`, `bogus-func`, `bogus_funcs` |
 | Function structure | `fpart` | `function-partitioning`, `functionpartitioning`, `partition` |
 | Function structure | `bbdup` | `bb-dup`, `blockdup` |
 | Function structure | `stub` | `exportstub`, `export-stub`, `export_stub` |
@@ -826,6 +830,61 @@ binary boundary. Every extraction introduces a real call, so avoid hot paths and
 runtime cost. See [Function Outline](FUNCTION_OUTLINE.md) for the eligibility rules.
 
 Runs after `fpart` and before BCF, flattening, indirect calls/branches, and VM.
+
+---
+
+### outline
+
+Aliases: `func-outline`, `funcoutline`, `func_outline`.
+
+Extracts eligible non-entry basic blocks into `internal noinline` helpers named
+`.obf.out.<hex>`. This is distinct from the conservative `foutline` pass. The
+pass runs after `stub` so exported `.obf.impl.*` bodies can be outlined, and
+before `mba`, `bcf`, `flattening`, `icall` and `indbr` so later passes see the
+new call edges. Declarations, `naked`, `alwaysinline`, coroutine IR and
+existing `.obf.*` helpers (except `.obf.impl.*`) are skipped. Clang `-O0`
+`optnone` is ignored so the pass still runs on the standard harness IR. Candidate
+blocks that contain allocas, EH pads, varargs traffic, `indirectbr`,
+`blockaddress`, `musttail`, `invoke` / `callbr`, or labelled inline asm are
+left in place, and `CodeExtractor::isEligible()` is required.
+
+| Key | Default | Range | Meaning |
+|---|---:|---:|---|
+| `prob` | 100 | 1–100 | Probability (%) for each eligible block. |
+| `min_insts` | 4 | 1–4096 | Minimum non-PHI, non-debug instructions in a candidate block. |
+| `max_outlines` | 4 | 1–64 | Maximum outlined helpers per original function. |
+
+```c
+__attribute__((annotate("obf: outline(prob=100,min_insts=4,max_outlines=4)")))
+int mix(int a, int b);
+```
+
+```bash
+-mllvm -obf-default='outline,bogusfuncs'
+```
+
+---
+
+### bogusfuncs
+
+Aliases: `bogusfunc`, `bogus-funcs`, `bogus-func`, `bogus_funcs`.
+
+Generates realistic `internal noinline` decoy functions named `.obf.aux.<hex>`
+with integer/pointer parameters, a bit-mixing loop, small conditional branches
+and optional DAG calls to earlier decoys. Each annotated function receives a
+runtime-false opaque branch that references those decoys through a volatile
+guard, so `--gc-sections` cannot drop them and the hot path stays cold. A
+per-module cap keeps large translation units from growing without bound.
+
+| Key | Default | Range | Meaning |
+|---|---:|---:|---|
+| `count` | 3 | 1–16 | Decoy functions generated and anchored per annotated function. |
+| `prob` | 100 | 1–100 | Probability (%) of applying the pass to the function. |
+
+```c
+__attribute__((annotate("obf: bogusfuncs(count=3,prob=100), outline, icall")))
+int mix(int a, int b);
+```
 
 ---
 

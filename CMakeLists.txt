@@ -170,6 +170,8 @@ set(OBF_SOURCES
   SplitBasicBlock.cpp
   FunctionPartitioning.cpp
   FunctionOutline.cpp
+  FuncOutline.cpp
+  BogusFuncs.cpp
   ExportStub.cpp
   Flattening.cpp
   MBAUtils.cpp
@@ -266,7 +268,7 @@ endif()
 #     global state -- these edges just fix ordering, they don't add a 2nd LLVM.
 #     Analysis + TransformUtils are referenced too: TargetLibraryInfo (strenc's
 #     libc-attribute seeding) and inferNonMandatoryLibFuncAttrs / InlineFunction
-#     / appendToGlobalCtors respectively.
+#     / CodeExtractor / CodeExtractorAnalysisCache / appendToGlobalCtors.
 if(LLVM_OBFUSCATOR_LINK_INTO_TOOLS)
   set(_OBF_LINK_COMPONENTS LINK_COMPONENTS Linker Analysis TransformUtils)
 else()
