@@ -181,6 +181,9 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Instalar PyYAML
+        run: python -m pip install --disable-pip-version-check pyyaml
+
       - name: Verificar sintaxe Python
         run: python -m compileall -q utils
 
