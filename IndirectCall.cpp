@@ -84,9 +84,11 @@ static bool parseExternalPolicy(const PassConfig &PC, bool &IncludeExternal) {
   for (char &Ch : Mode)
     Ch = static_cast<char>(std::tolower(static_cast<unsigned char>(Ch)));
 
-  if (Mode == "skip" || Mode == "0" || Mode == "false")
+  if (Mode == "skip" || Mode == "0" || Mode == "false" || Mode == "no" ||
+      Mode == "off")
     IncludeExternal = false;
-  else if (Mode == "include" || Mode == "1" || Mode == "true")
+  else if (Mode == "include" || Mode == "1" || Mode == "true" || Mode == "yes" ||
+           Mode == "on")
     IncludeExternal = true;
   else
     return false;
@@ -101,9 +103,11 @@ static bool parseLoopPolicy(const PassConfig &PC, bool &AllowLoops) {
   std::string Mode = It->second;
   for (char &Ch : Mode)
     Ch = static_cast<char>(std::tolower(static_cast<unsigned char>(Ch)));
-  if (Mode == "skip" || Mode == "exclude" || Mode == "0" || Mode == "false")
+  if (Mode == "skip" || Mode == "exclude" || Mode == "0" || Mode == "false" ||
+      Mode == "no" || Mode == "off")
     return true;
-  if (Mode == "include" || Mode == "allow" || Mode == "1" || Mode == "true") {
+  if (Mode == "include" || Mode == "allow" || Mode == "1" || Mode == "true" ||
+      Mode == "yes" || Mode == "on") {
     AllowLoops = true;
     return true;
   }
@@ -272,6 +276,13 @@ PreservedAnalyses IndirectCallPass::run(Function &F,
     errs() << "[icall] " << F.getName()
            << ": external=include is advisory only; "
               "imports and preemptible targets remain direct\n";
+
+  if (PC->params.count("mode") || PC->params.count("cache")) {
+    if (ObfVerbose)
+      errs() << "[icall] " << F.getName()
+             << ": legacy mode/cache parameters are ignored; "
+                "the current backend is always the per-callsite dual layer\n";
+  }
 
   bool AllowLoops = false;
   if (!parseLoopPolicy(*PC, AllowLoops)) {

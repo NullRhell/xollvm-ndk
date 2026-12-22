@@ -111,8 +111,9 @@ três inclui ou utiliza `EncryptedPtrTable`.
   ignorados por padrão (`loops=include` é opt-in).
 - `icall`: converte chamadas diretas elegíveis em chamadas indiretas com duas
   camadas por callsite: API Call Indirection e codificação relativa do destino.
-  Cada site possui duas células escalares privadas; loops são ignorados por
-  padrão (`loops=include` é opt-in e `maxSites` limita o custo).
+  Cada site cria três células escalares privadas (duas de endereço e uma de
+  chave); loops são ignorados por padrão (`loops=include` é opt-in e `maxSites`
+  limita o custo).
 - `indgv`: substitui referências elegíveis a globais por chamadas a um resolver
   privado por função, com IDs de switch dispersos; constantes agregadas e
   ConstantExpr suportadas são materializadas, enquanto aliases/EH ficam diretos.
@@ -132,7 +133,7 @@ Para os detalhes internos, custos e limitações, consulte [docs/INDIRECT.md](ht
 
 ### Build 0.3 — LLVM 21 / Android NDK r30
 
-A build de teste atual compila LLVM 21.1.8 com os três passes indiretos independentes e sem `EncryptedPtrTable`. Ela é experimental e não publica uma release.
+A Build 0.3 compila LLVM 21.1.8 com os três passes indiretos independentes e sem `EncryptedPtrTable`. A publicação de `v0.3.0` ocorre somente quando o commit em `Archaic` contém `[release-0.3]` e os jobs de toolchain terminam com sucesso.
 
 - [Abrir workflow Build 0.3](https://github.com/YanRhell/xollvm-ndk/actions/workflows/21-build-v0.3.yml)
 - [Ver execuções do GitHub Actions](https://github.com/YanRhell/xollvm-ndk/actions?query=branch%3AArchaic)

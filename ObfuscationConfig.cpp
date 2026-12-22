@@ -676,6 +676,8 @@ BCFConfig BCFConfig::fromPassConfig(const PassConfig& pc) {
 		}
 		if (pc.params.count("maxBlocks")) {
 			cfg.maxBlocks = std::stoi(pc.params.at("maxBlocks"));
+		} else if (pc.params.count("max")) {
+			cfg.maxBlocks = std::stoi(pc.params.at("max"));
 		}
 	}
 	catch (const std::exception& e) {
@@ -825,6 +827,8 @@ SplitConfig SplitConfig::fromPassConfig(const PassConfig& pc) {
 	try {
 		if (pc.params.count("num")) {
 			cfg.num = std::stoi(pc.params.at("num"));
+		} else if (pc.params.count("n")) {
+			cfg.num = std::stoi(pc.params.at("n"));
 		}
 	}
 	catch (const std::exception& e) {
@@ -999,9 +1003,11 @@ FunctionWrapperConfig::fromPassConfig(const PassConfig &pc) {
 
     if (P.count("external")) {
       std::string External = toLowerCopy(P.at("external"));
-      if (External == "include" || External == "1" || External == "true")
+      if (External == "include" || External == "1" || External == "true" ||
+          External == "yes" || External == "on")
         cfg.includeExternal = true;
-      else if (External == "skip" || External == "0" || External == "false")
+      else if (External == "skip" || External == "0" || External == "false" ||
+               External == "no" || External == "off")
         cfg.includeExternal = false;
       else
         throw std::invalid_argument(
@@ -1049,7 +1055,10 @@ SubstitutionConfig SubstitutionConfig::fromPassConfig(const PassConfig& pc) {
 		}
 		if (pc.params.count("maxSites")) {
 			cfg.maxSites = (unsigned)std::stoul(pc.params.at("maxSites"));
-
+		} else if (pc.params.count("max")) {
+			cfg.maxSites = (unsigned)std::stoul(pc.params.at("max"));
+		} else if (pc.params.count("sites")) {
+			cfg.maxSites = (unsigned)std::stoul(pc.params.at("sites"));
 		}
 	}
 	catch (const std::exception& e) {
@@ -1532,6 +1541,10 @@ SemanticDiffusionConfig SemanticDiffusionConfig::fromPassConfig(const PassConfig
 		if (it != pc.params.end()) cfg.slots = std::stoi(it->second);
 		it = pc.params.find("maxSites");
 		if (it != pc.params.end()) cfg.maxSites = std::stoi(it->second);
+		else if ((it = pc.params.find("max")) != pc.params.end())
+			cfg.maxSites = std::stoi(it->second);
+		else if ((it = pc.params.find("sites")) != pc.params.end())
+			cfg.maxSites = std::stoi(it->second);
 	}
 	catch (const std::exception& e) {
 		errs() << "Error parsing SemanticDiffusion parameters: " << e.what() << "\n";
@@ -1596,7 +1609,8 @@ StringEncryptionConfig::fromPassConfig(const PassConfig& pc) {
 			else throw std::invalid_argument("cipher must be chacha, aes, or xor");
 		}
 
-		// skipfmt / skipformat = 0|1  (default: 1) — skip strings containing '%'.
+		// skipfmt / skipformat = 0|1 (default: 1) — preserve recognized printf
+		// format directives. Ordinary percent text remains eligible.
 		// encfmt / encryptformat is the inverse alias: encfmt=1 → skipFormat=false.
 		auto boolParam = [&](std::initializer_list<const char*> keys,
 		                     bool& out, bool invert) {
@@ -1936,7 +1950,12 @@ VirtualCallConfig VirtualCallConfig::fromPassConfig(const PassConfig& pc) {
 			if (Consumed != P.at("prob").size())
 				throw std::invalid_argument("prob must be an integer");
 		}
-		getUnsigned("maxsites", cfg.maxSites, 100000);
+		if (P.count("maxsites"))
+			getUnsigned("maxsites", cfg.maxSites, 100000);
+		else if (P.count("max"))
+			getUnsigned("max", cfg.maxSites, 100000);
+		else
+			getUnsigned("sites", cfg.maxSites, 100000);
 
 		getBool("opaquevtablenames", cfg.opaqueVTableNames);
 		getBool("opaquenames", cfg.opaqueVTableNames);

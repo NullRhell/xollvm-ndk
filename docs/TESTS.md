@@ -17,7 +17,7 @@ survives a subsequent `-O2` pipeline without semantic changes.
 
 ## Entry points
 
-All scripts live under `llvm/utils/obfuscator/`:
+All scripts live under `utils/`:
 
 - `obf_runtime_tests.py` — main runner. Thin shim over `runner.cli.main()`.
 - `obf_cross_test_wsl.py` — same runner, defaults `--targets=aarch64,arm32,riscv64`
@@ -45,7 +45,7 @@ The runner is now a Python package — see [Layout](#layout) below.
 ## Basic run
 
 ```bash
-python llvm/utils/obfuscator/obf_runtime_tests.py \
+python utils/obf_runtime_tests.py \
   --build-dir <path-to-llvm-build> \
   --config Release \
   --seeds 1,2,3 \
@@ -162,12 +162,12 @@ and verify semantics under `qemu-user`. The default is host-only.
 
 ```bash
 # From WSL, with cross toolchains installed:
-python llvm/utils/obfuscator/obf_runtime_tests.py \
+python utils/obf_runtime_tests.py \
   --build-dir <path-to-llvm-build> \
   --targets host,aarch64,arm32,riscv64
 
 # Convenience shim — defaults to all three cross targets:
-python llvm/utils/obfuscator/obf_cross_test_wsl.py \
+python utils/obf_cross_test_wsl.py \
   --build-dir <path-to-llvm-build>
 ```
 
@@ -204,7 +204,7 @@ rendering is automatic when Graphviz is available; disable with
 `--obf-report-no-html`.
 
 ```bash
-python llvm/utils/obfuscator/obf_runtime_tests.py \
+python utils/obf_runtime_tests.py \
   --build-dir <path-to-llvm-build> \
   --seeds 1 --inputs 16 \
   --obf-report --obf-report-out ./obf_reports
@@ -283,7 +283,7 @@ keep their per-case behavior.
 Recommended for CI nightly runs:
 
 ```bash
-python llvm/utils/obfuscator/obf_runtime_tests.py \
+python utils/obf_runtime_tests.py \
   --build-dir <build> --extended --exhaustive-combos --combo-max-size 3 \
   --strict-skips
 ```
@@ -300,7 +300,7 @@ Common reason tokens currently emitted:
 - `cap_max_function_insts`, `cap_max_function_blocks`,
   `cap_max_loop_depth` — function-level caps
 
-Reference test: [meta_no_skips_full_pipeline](llvm/utils/obfuscator/cases/extended.py)
+Reference test: [meta_no_skips_full_pipeline](utils/cases/extended.py)
 runs the full pipeline on a benign arithmetic function and asserts that
 no pass silently degrades.
 
@@ -311,7 +311,7 @@ no pass silently degrades.
 The runner is a small Python package tree:
 
 ```
-llvm/utils/obfuscator/
+utils/
 ├── obf_runtime_tests.py        # shim → runner.cli.main()
 ├── obf_cross_test_wsl.py       # shim with --targets=aarch64,arm32,riscv64
 ├── obf_report_html.py          # HTML report generator (standalone tool)

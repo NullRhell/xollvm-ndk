@@ -271,8 +271,8 @@ namespace llvm {
 		bool useChaCha = true;       // true → ChaCha20 (tableless, default). Takes
 		                             // precedence over useAES in dispatch. Opt out
 		                             // with cipher=aes; cipher=xor for the fallback.
-		bool skipFormat = true;      // true  → skip printf-style strings containing '%'
-		                             //         (default, legacy behavior).
+		bool skipFormat = true;      // true  → preserve recognized printf format
+		                             //         directives; ordinary '%' text stays eligible.
 		                             // false → encrypt format strings too.
 		                             //         Set with skipfmt=0 / skipformat=0 or
 		                             //         encfmt=1 / encryptformat=1.

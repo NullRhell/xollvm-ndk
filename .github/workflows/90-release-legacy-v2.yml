@@ -15,7 +15,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: main
+          ref: Archaic
 
       - name: Baixar arquivos do staging
         run: |
@@ -45,7 +45,7 @@ jobs:
           git add docs/img/*.png
           if git diff --cached --quiet; then echo "nada a commitar"; else
             git commit -m "docs: adiciona imagens PNG da documentação"
-            git push origin HEAD:main
+            git push origin HEAD:Archaic
           fi
 
       - name: Publicar release
@@ -58,7 +58,7 @@ jobs:
             gh release upload "$TAG" dl/xollvm-ndk-r30-llvm21-windows-full.7z dl/xollvm-r30-windows-bin-update.7z dl/SHA256SUMS.txt --clobber --repo "$GITHUB_REPOSITORY"
           else
             gh release create "$TAG" dl/xollvm-ndk-r30-llvm21-windows-full.7z dl/xollvm-r30-windows-bin-update.7z dl/SHA256SUMS.txt \
-              --repo "$GITHUB_REPOSITORY" --target main \
+              --repo "$GITHUB_REPOSITORY" --target Archaic \
               --title "v2.0 — xOLLVM NDK r30 (LLVM 21.1.8, Windows)" \
               --notes-file .github/RELEASE_NOTES_v2.md
           fi

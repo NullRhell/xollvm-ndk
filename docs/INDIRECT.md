@@ -159,7 +159,7 @@ NDK_LLVM="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
 
 Repetir com `-O2`, LTO e ThinLTO, e verificar ausência de `TEXTREL`,
 relocações dinâmicas inesperadas e símbolos indefinidos. Para `icall`,
-inspecionar as relocações relativas das duas células de endereço (esperadas como
+inspecionar as relocações relativas das células de endereço (esperadas como
 `R_AARCH64_PREL64` ou equivalente suportado pelo lld da versão usada).
 
 ### Casos de regressão obrigatórios
