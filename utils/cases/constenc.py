@@ -75,3 +75,10 @@ def register(reg: Registry, **_opts) -> None:
             ann_override=_ANN_WRAPMBA,
             src_override=programs.render("constenc.basic", annotation=_ANN_WRAPMBA),
             gates=["seed_determinism"], category="constenc")
+
+    _ANN_NO_MBA = "obf: constenc(prob=100,minAbs=2,wrapMBA=0)"
+    reg.add(name="constenc_wrapmba_off", passes=["constenc"],
+            ann_override=_ANN_NO_MBA,
+            src_override=programs.render("constenc.basic", annotation=_ANN_NO_MBA),
+            gates=["constenc_magic_encoded", "constenc_materialized"],
+            category="constenc")

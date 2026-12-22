@@ -39,6 +39,21 @@ def strenc_key_providers(obf_ir: str) -> Optional[str]:
     return None
 
 
+@register("strenc_keysplit_off")
+def strenc_keysplit_off(obf_ir: str) -> Optional[str]:
+    fn_body = None
+    try:
+        from ._ir import extract_fn_body
+        fn_body = extract_fn_body(obf_ir, "__aes_key_b")
+    except Exception:
+        fn_body = None
+    if not fn_body:
+        return "__aes_key_b body not found for keysplit=0"
+    if "store" in fn_body and fn_body.count("store i8") > 20:
+        return "keysplit=0 still emitted a long immediate-store key half"
+    return None
+
+
 @register("strenc_keysplit_sections")
 def strenc_keysplit_sections(obf_ir: str) -> Optional[str]:
     # Keysplit no longer relies on labeled sections: the split is the data half

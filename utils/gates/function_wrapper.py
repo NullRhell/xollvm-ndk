@@ -54,6 +54,8 @@ def fw_icall_composed(obf_ir: str) -> Optional[str]:
         return "composed caller is missing an icall indirect target"
     if re.search(r"call\b[^\n]*@fw_helper_[ab]\b", body):
         return "original caller still contains a direct helper call"
+    if "@.fw.obf_target." not in obf_ir:
+        return "generated fw wrappers are missing"
     if not re.search(r"@\.obf\.icall\.t\.[0-9A-Fa-f]+", obf_ir):
         return "composed icall table is missing"
     return None

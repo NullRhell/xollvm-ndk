@@ -859,7 +859,7 @@ knob still overrides the preset:
 | `high` | `medium` + `hardened` + `threadedDispatch` + `keyedDispatch`. |
 | `max` | `high` + `lazyDecrypt` + `constInStream` + `nestedVM` + `superOps` + `rollingRegKey` + `bindAntiDebug` + `randISA` + `perFnEngine` + `metamorphicEngines` + `handlerVariants=4` + `handlerDecoys=2`. `handlerDecoys` fires on the plain engine as normal alongside `nestedVM` — only the inner nested engine layer skips decoys (see [Handler Polymorphism II](#handler-polymorphism-ii-handlervariants-handlerdecoys)). |
 
-> Note: a former `light` preset was removed. Empirically it produced negative resilience against a binary-lift + `opt -O3` attacker on straight-line code (VM structure folded flatter than the unobfuscated baseline). If you specifically want that knob bundle, spell it out: `vm(obfRegIdx=1, encBytecode=1, handlerVariants=1)`.
+| `light` | Structural virtualisation only: `obfRegIdx`, `encBytecode`, `handlerVariants=1`, with `encDispatch`/`strongBytecode`/`blindTargets` off. |
 
 **Usage examples:**
 

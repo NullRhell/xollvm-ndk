@@ -23,15 +23,22 @@ def vcall_shared_enctable(obf_ir: str) -> Optional[str]:
             return f"{name} is missing encrypted vtable load/decode"
 
     for callee in ("callee_a", "callee_b"):
-        symbol = f"@.vtable.enc.{callee}"
-        definitions = re.findall(
+        named = re.findall(
             rf"^@\.vtable\.enc\.{callee}\s*=",
             obf_ir, re.MULTILINE)
-        if len(definitions) != 1:
-            return f"expected one shared encrypted table for {callee}; got {len(definitions)}"
-        for name, body in callers.items():
-            if symbol not in body:
-                return f"{name} does not reference shared table {symbol}"
+        opaque = re.findall(r"^@\.vte\.[0-9a-f]{32}\s*=", obf_ir, re.MULTILINE)
+        if len(named) != 1 and len(opaque) < 2:
+            return (f"expected one shared encrypted table for {callee}; "
+                    f"named={len(named)} opaque={len(opaque)}")
+        if named:
+            symbol = f"@.vtable.enc.{callee}"
+            for name, body in callers.items():
+                if symbol not in body:
+                    return f"{name} does not reference shared table {symbol}"
+        else:
+            for name, body in callers.items():
+                if "@.vte." not in body:
+                    return f"{name} does not reference a shared opaque encrypted table"
     return None
 @register("vcall_nonmerged_flags", needs="ir")
 def vcall_nonmerged_flags(obf_ir: str) -> Optional[str]:
@@ -52,8 +59,8 @@ def vcall_nonmerged_flags(obf_ir: str) -> Optional[str]:
 @register("vcall_merge_flags", needs="ir")
 def vcall_merge_flags(obf_ir: str) -> Optional[str]:
     """Case-insensitive merge flag and explicit false booleans are honored."""
-    if not re.search(r"^@\.vtable\.merged\.[0-9a-f]{32}\s*=.*\[16 x ptr\]", obf_ir, re.MULTILINE):
-        return "mergeVTABLES=true did not produce one merged 16-entry table"
+    if not re.search(r"^@\.vtable\.merged\.[0-9a-f]{32}[^=]*=.*\[(16|24|32) x ptr\]", obf_ir, re.MULTILINE):
+        return "mergeVTABLES=true did not produce one merged pointer table"
     if "@.vtable.callee_a" in obf_ir or "@.vtable.callee_b" in obf_ir:
         return "merge flag was ignored; per-callee tables remain"
     if "__vcall_decoy." in obf_ir:

@@ -36,6 +36,21 @@ def register(reg: Registry, **_opts) -> None:
         category="pass",
     )
 
+    yes_ext = ann_specs([
+        pass_spec("fw", {"prob": 100, "depth": 1, "external": "yes"}),
+    ])
+    reg.add(
+        name="rt_fw_external_yes",
+        passes=["fw"],
+        ann_override=yes_ext,
+        src_override=programs.render(
+            "fw.multi",
+            annotation=yes_ext,
+            annotation_secondary=yes_ext,
+        ),
+        category="pass",
+    )
+
     combined = ann_specs([
         pass_spec("fw", {"prob": 100, "depth": 1, "external": "skip"}),
         pass_spec("icall", {"prob": 100, "cache": 1}),

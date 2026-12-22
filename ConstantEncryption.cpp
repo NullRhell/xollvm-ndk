@@ -60,6 +60,7 @@ namespace {
 		llvm::obf::Rng SelectRng; // per-site apply-probability gate
 		llvm::obf::Rng SaltRng;   // feeds OpaqueUtils' volatile anchor / mixing
 		llvm::obf::Rng MbaRng;    // feeds MbaUtils' volatile noise slot / term shape
+		llvm::obf::Rng MatRng;    // per-site constant materialization recipe
 		// Factories: own per-function opaque-const / MBA-noise anchors.
 		// Constructed AFTER their Rngs so the references stay stable (mirrors
 		// MbaCtx ordering).
@@ -73,6 +74,7 @@ namespace {
 			SelectRng(R.fork("select")),
 			SaltRng(R.fork("salt")),
 			MbaRng(R.fork("mba")),
+			MatRng(R.fork("mat")),
 			OU(*F.getParent(), SaltRng, "obf.constenc.salt.i32", llvm::obf::OpaqueUtils::Options{}),
 			MBA(*F.getParent(), MbaRng, "obf.constenc.mba.noise.i32", [](){
 				llvm::obf::MbaUtils::Options O;
@@ -97,29 +99,96 @@ namespace {
 	// Materialization engine
 	// ============================================================================
 
-	// Builds a value equal to the low W bits of `Bits` (an APInt of bit-width W)
-	// but opaque to the optimizer. Supports W in {1..32} and W==64 only; caller
-	// must have already validated the width.
+	static uint32_t modInverseOdd32(uint32_t A) {
+		uint32_t Inv = 1;
+		for (int I = 0; I < 5; ++I)
+			Inv *= 2u - A * Inv;
+		return Inv;
+	}
+
+	static uint64_t modInverseOdd64(uint64_t A) {
+		uint64_t Inv = 1;
+		for (int I = 0; I < 6; ++I)
+			Inv *= 2 - A * Inv;
+		return Inv;
+	}
+
+	static Value* rotlN(IRBuilder<>& B, Value* X, unsigned R, unsigned W) {
+		R %= W;
+		if (!R)
+			return X;
+		Type* Ty = X->getType();
+		return B.CreateOr(B.CreateShl(X, ConstantInt::get(Ty, R), "constenc.rl"),
+			B.CreateLShr(X, ConstantInt::get(Ty, W - R), "constenc.rr"),
+			"constenc.rot");
+	}
+
+	static Value* rotrN(IRBuilder<>& B, Value* X, unsigned R, unsigned W) {
+		return rotlN(B, X, (W - (R % W)) % W, W);
+	}
+
+	// Materialize an integer of width W (1..32 or 64) without emitting a
+	// trivial K / K^C immediate pair. Each site picks affine, rotate, split
+	// or mixed MBA reconstruction from a deterministic RNG.
 	static Value* materializeIntBits(IRBuilder<>& B, llvm::obf::OpaqueUtils& OU,
-		const APInt& Bits, unsigned W) {
-		if (W <= 32) {
-			uint32_t Masked = (uint32_t)Bits.zextOrTrunc(32).getZExtValue();
-			Value* V32 = OU.opaqueI32Const(B, Masked);
-			if (W == 32)
-				return V32;
-			return B.CreateTrunc(V32, B.getIntNTy(W));
+		llvm::obf::Rng& MatRng, const APInt& Bits, unsigned W) {
+		const unsigned UseW = (W <= 32) ? 32u : 64u;
+		Type* Ty = B.getIntNTy(UseW);
+		const uint64_t C = Bits.zextOrTrunc(UseW).getZExtValue();
+		Value* Anchor = (UseW == 32) ? OU.opaqueZero32(B)
+			: B.CreateZExt(OU.opaqueZero32(B), Ty, "constenc.z");
+		unsigned Kind = MatRng.range(4);
+		Value* Out = nullptr;
+		if (Kind == 0) {
+			// Affine: C = ((C*A+B) - B) * invA
+			if (UseW == 32) {
+				uint32_t A = MatRng.u32() | 1u;
+				uint32_t Add = MatRng.u32();
+				uint32_t Enc = (uint32_t)C * A + Add;
+				uint32_t Inv = modInverseOdd32(A);
+				Value* EncV = B.CreateXor(ConstantInt::get(Ty, Enc ^ 0xA5A5A5A5u),
+					ConstantInt::get(Ty, 0xA5A5A5A5u), "constenc.aff.e");
+				EncV = B.CreateAdd(EncV, Anchor);
+				Value* T = B.CreateSub(EncV, ConstantInt::get(Ty, Add), "constenc.aff.s");
+				Out = B.CreateMul(T, ConstantInt::get(Ty, Inv), "constenc.aff.m");
+			} else {
+				uint64_t A = MatRng.u64() | 1ull;
+				uint64_t Add = MatRng.u64();
+				uint64_t Enc = C * A + Add;
+				uint64_t Inv = modInverseOdd64(A);
+				Value* EncV = B.CreateAdd(ConstantInt::get(Ty, Enc), Anchor);
+				Value* T = B.CreateSub(EncV, ConstantInt::get(Ty, Add), "constenc.aff.s");
+				Out = B.CreateMul(T, ConstantInt::get(Ty, Inv), "constenc.aff.m");
+			}
+		} else if (Kind == 1) {
+			unsigned R = 1u + MatRng.range(UseW - 1);
+			uint64_t K = (UseW == 32) ? MatRng.u32() : MatRng.u64();
+			uint64_t Enc = ((UseW == 32)
+				? (((uint32_t)C << R) | ((uint32_t)C >> (32 - R)))
+				: ((C << R) | (C >> (64 - R)))) ^ K;
+			Value* EncV = B.CreateAdd(ConstantInt::get(Ty, Enc), Anchor);
+			Value* X = B.CreateXor(EncV, ConstantInt::get(Ty, K), "constenc.rot.x");
+			Out = rotrN(B, X, R, UseW);
+		} else if (Kind == 2) {
+			uint64_t P0 = (UseW == 32) ? MatRng.u32() : MatRng.u64();
+			uint64_t P1 = C - P0;
+			Value* A = B.CreateAdd(ConstantInt::get(Ty, P0), Anchor);
+			Value* BV = ConstantInt::get(Ty, P1);
+			Out = B.CreateAdd(A, BV, "constenc.split");
+		} else {
+			uint64_t K = (UseW == 32) ? (MatRng.u32() | 1u) : (MatRng.u64() | 1ull);
+			uint64_t Enc = (C ^ (K * 0x9E3779B97F4A7C15ull)) * K;
+			uint64_t Inv = (UseW == 32) ? modInverseOdd32((uint32_t)K)
+				: modInverseOdd64(K);
+			Value* EncV = B.CreateAdd(ConstantInt::get(Ty, Enc), Anchor);
+			Value* T = B.CreateMul(EncV, ConstantInt::get(Ty, Inv), "constenc.mx.m");
+			Out = B.CreateXor(T, ConstantInt::get(Ty, K * 0x9E3779B97F4A7C15ull),
+				"constenc.mx.x");
 		}
-		if (W == 64) {
-			uint64_t U = Bits.getZExtValue();
-			uint32_t Lo = (uint32_t)(U & 0xFFFFFFFFull);
-			uint32_t Hi = (uint32_t)((U >> 32) & 0xFFFFFFFFull);
-			Value* Lo32 = OU.opaqueI32Const(B, Lo);
-			Value* Hi32 = OU.opaqueI32Const(B, Hi);
-			Value* ZLo = B.CreateZExt(Lo32, B.getInt64Ty());
-			Value* ZHi = B.CreateZExt(Hi32, B.getInt64Ty());
-			return B.CreateOr(ZLo, B.CreateShl(ZHi, 32));
-		}
-		return nullptr;
+		Out = B.CreateFreeze(Out, "constenc.mat");
+		if (W == UseW)
+			return Out;
+		return B.CreateTrunc(Out, B.getIntNTy(W), "constenc.tr");
 	}
 
 	// Returns a Value equal to C but opaque to the optimizer, or nullptr if C's
@@ -128,13 +197,13 @@ namespace {
 	// additionally routed through MbaUtils::inflateLinear before being handed
 	// back (and, for FP, before the bitcast) — same type, same runtime value,
 	// just harder to optimize/pattern-match away.
-	static Value* materializeConst(IRBuilder<>& B, llvm::obf::OpaqueUtils& OU, Constant* C,
-		llvm::obf::MbaUtils* MBA, bool wrap) {
+	static Value* materializeConst(IRBuilder<>& B, llvm::obf::OpaqueUtils& OU,
+		llvm::obf::Rng& MatRng, Constant* C, llvm::obf::MbaUtils* MBA, bool wrap) {
 		if (auto* CI = dyn_cast<ConstantInt>(C)) {
 			unsigned W = CI->getBitWidth();
 			if (!(W >= 1 && W <= 32) && W != 64)
 				return nullptr;
-			Value* IntV = materializeIntBits(B, OU, CI->getValue(), W);
+			Value* IntV = materializeIntBits(B, OU, MatRng, CI->getValue(), W);
 			if (wrap && MBA && IntV)
 				IntV = MBA->inflateLinear(B, IntV, /*DepthHint=*/1);
 			return IntV;
@@ -150,7 +219,7 @@ namespace {
 				return nullptr; // x86_fp80/half/etc. unsupported in v1
 
 			APInt Bits = CF->getValueAPF().bitcastToAPInt();
-			Value* IntV = materializeIntBits(B, OU, Bits, W);
+			Value* IntV = materializeIntBits(B, OU, MatRng, Bits, W);
 			if (!IntV)
 				return nullptr;
 			if (wrap && MBA)
@@ -290,7 +359,7 @@ namespace {
 		// Budget-aware site cap. Each site is a small, bounded materialization
 		// (a handful of insts for W<=32, roughly double for W==64) — simpler
 		// and cheaper than MBA's recursive expansion, so a flat estimate is fine.
-		unsigned InstsPerSiteEst = Cfg.wrapMBA ? 24u : 6u;
+		unsigned InstsPerSiteEst = Cfg.wrapMBA ? 28u : 10u;
 		if (Ctx.BudgetRemaining != UINT_MAX) {
 			unsigned budgetSites = Ctx.BudgetRemaining / std::max(1u, InstsPerSiteEst);
 			budgetSites = std::max(1u, budgetSites);
@@ -338,7 +407,7 @@ namespace {
 				continue;
 
 			IRBuilder<> B(Site.I);
-			Value* NV = materializeConst(B, PCtx.OU, Site.C, &PCtx.MBA, Cfg.wrapMBA);
+			Value* NV = materializeConst(B, PCtx.OU, PCtx.MatRng, Site.C, &PCtx.MBA, Cfg.wrapMBA);
 			if (!NV)
 				continue;
 

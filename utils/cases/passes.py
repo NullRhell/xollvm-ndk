@@ -62,7 +62,7 @@ def register(reg: Registry, **_opts) -> None:
     _vcall_opaque_decoys = ann_specs([
         pass_spec("vcall", {
             "prob": 100, "opaqueNames": 1, "decoys": 1,
-            "decoyMin": 2, "decoyMax": 3,
+            "decoyMin": 2, "decoyMax": 3, "encTable": 0,
         })
     ])
     reg.add(

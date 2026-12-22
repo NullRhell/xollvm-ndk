@@ -12,7 +12,7 @@ compartilham tabelas ou decodificadores.
 | `icall` | Tabela por módulo ou por função | Converte chamadas diretas elegíveis via tabela embaralhada, decoys e índice ofuscado. `level=2/3` remascara a tabela em runtime. | Loads voláteis e, nos níveis 2/3, um construtor `.init_array`; ignora loops por padrão. |
 | `vcall` | Seleção por função | Usa despacho virtual, variação de índice e entradas decoy. | Mais pesado que `icall`; testar com LTO e ABI C++. |
 | `indbr` | Por função | Converte branches elegíveis em `indirectbr` com máscara derivada da célula em stack slots locais. | Altera o CFG; ignora loops por padrão, invalida análises de CFG e requer ponteiros integrais de 64 bits. |
-| `indgv` | Por função | Redireciona referências elegíveis a globais por um resolver privado por função. | Uma chamada ao resolver por referência reescrita; TLS e usos especiais permanecem diretos. |
+| `indgv` | Por função ou módulo | Redireciona referências elegíveis a globais por tabela embaralhada, decoys e decode por site. | Load volátil + decode não-linear; TLS e usos especiais permanecem diretos. |
 | `adec(callTrampoline)` | Por função, dentro do orçamento ADec | Converte `CallInst` elegíveis em chamadas via slot volátil local. | Técnica interna do ADec; não cobre `invoke`. |
 | `fpart` | Por função | Extrai uma região de loop para função auxiliar. | Muda fronteiras de função e ABI local; rejeita regiões não suportadas. |
 | `fmerge` | Global por módulo | Mescla funções elegíveis em super-funções. | Transformação de módulo; deve rodar antes dos passes por função. |
@@ -27,14 +27,16 @@ compartilham tabelas ou decodificadores.
   `alloca` da função, usando store/load volátil e máscara derivada do endereço
   da célula. EH/funclets, blocos inalcançáveis e destinos `unreachable` são
   ignorados; arestas críticas são divididas quando possível.
-- **`indgv`:** cria um resolver privado por função, com despacho `switch`
-  por IDs dispersos por função, para devolver o endereço de cada global
-  selecionada. ConstantExpr aninhadas e agregados suportados são materializados;
-  aliases, EH e opcodes não suportados permanecem diretos. Não compartilha estado.
+- **`indgv`:** usa tabela embaralhada com decoys, índice MBA e decode
+  não-linear por site. `level>=2` inicializa/remascara a tabela em
+  `.init_array`. `scope=module` compartilha a tabela. ConstantExpr aninhadas
+  e agregados suportados são materializados; aliases, EH e opcodes não
+  suportados permanecem diretos.
 
-Os três passes não usam `EncryptedPtrTable`. `indbr` e `indgv` rejeitam
-`scope=module`. `icall` aceita `scope=module` (padrão) e `scope=function`.
-Os parâmetros legados `mode` e `cache` não selecionam backends.
+Os três passes não usam `EncryptedPtrTable`. `indbr` rejeita `scope=module`.
+`icall` aceita `scope=module` (padrão) e `scope=function`. `indgv` aceita
+`scope=function` e `scope=module`. Os parâmetros legados `mode` e `cache`
+não selecionam backends; em `indbr`/`indgv` emitem aviso de deprecação.
 
 ## Como escolher
 
@@ -53,9 +55,10 @@ Os parâmetros legados `mode` e `cache` não selecionam backends.
    somente naquela função.
 3. `fw`, `fpart`, `icall`, `vcall`, `indbr` e `indgv` são passes de
    função; seleção, orçamento e estruturas locais são independentes por função.
-4. `scope=module` é rejeitado por `indbr` e `indgv`. `icall` usa
-   `scope=module` por padrão e aceita `scope=function`. `loops=skip` é
-   o padrão para `indbr` e `icall`; `loops=include` permite os candidatos em loops.
+4. `scope=module` é rejeitado por `indbr`. `icall` usa `scope=module` por
+   padrão e aceita `scope=function`. `indgv` aceita `scope=function` e
+   `scope=module`. `loops=skip` é o padrão para `indbr` e `icall`;
+   `loops=include` permite os candidatos em loops.
 5. `strenc`, `aes_stub` e `fmerge` são passes de módulo.
 
 ## Técnicas externas pesquisadas

@@ -11,8 +11,10 @@ Transforma branches condicionais/incondicionais elegíveis em `indirectbr`.
 1. Cada destino recebe uma célula `alloca i64` própria na entry block.
 2. O endereço do destino é obtido por `blockaddress` e convertido para i64.
 3. Um mask é derivado em runtime do endereço da célula XOR um salt por aresta.
-4. O valor codificado é armazenado com `store volatile`.
-5. O pass executa `load volatile`, decodifica e produz o endereço para `indirectbr`.
+4. A codificação do destino varia por site (`level`): XOR, rotate, afim ou
+   multiplicador ímpar. `level>=2` mistura também uma máscara runtime.
+5. O valor codificado é armazenado com `store volatile`.
+6. O pass executa `load volatile`, decodifica e produz o endereço para `indirectbr`.
 
 O salt literal não é a chave XOR final, mas isso é somente uma barreira modesta
 à leitura estática: o IR contém a derivação completa e não constitui criptografia.
@@ -78,21 +80,26 @@ não criptografia.
 
 ## indgv — referências indiretas a globais
 
-Para cada função, o pass cria sob demanda um resolver privado que recebe um
-ID de 32 bits e retorna o endereço de uma global por meio de `switch`.
-Os IDs dos casos são aleatórios e dispersos por função; não são índices
-sequenciais. O resolver é independente e não compartilha dados com os outros
-passes.
+O pass substitui referências elegíveis por lookup em uma tabela embaralhada
+com entradas decoy, índice ofuscado por MBA/afim e decodificação não-linear
+variada por site (XOR, rotate, afim ou multiplicador ímpar módulo 2^64).
+
+- `level=1`: tabela de ponteiros em tempo de compilação, decode leve por site.
+- `level=2` (padrão quando `level` é omitido): tabela `i64` mascarada,
+  preenchida por construtor `.init_array`.
+- `level=3`: decode multiestágio e MBA mais forte no índice.
+- `scope=function`: uma tabela por função.
+- `scope=module`: uma tabela compartilhada no módulo.
 
 Materialização:
 - Referências diretas a `GlobalVariable` em instruções são substituídas por
-  chamadas ao resolver.
+  lookup na tabela com decode por site.
 - `ConstantExpr` aninhadas e constantes agregadas (arrays, structs e vetores
   fixos) são percorridas e materializadas quando os opcodes e o ponto de
   inserção são suportados.
 - PHI operands são resolvidos no predecessor correspondente, antes do
   terminador, para que o valor domine a aresta.
-- O resolver é criado somente quando existe pelo menos uma referência que
+- A tabela é criada somente quando existe pelo menos uma referência que
   pode ser reescrita.
 
 Limitações intencionais:
@@ -103,9 +110,8 @@ Limitações intencionais:
   permanecer diretas.
 - EH/funclets, inline assembly, terminadores especiais e constant expressions
   com opcode não suportado permanecem diretos.
-- O resolver é privado, `noinline`, `optnone` e `nounwind`. `optnone`
-  evita que o despacho seja reduzido a referências diretas durante a otimização,
-  mas aumenta tamanho de `.text` e limita otimizações do resolver.
+- Loads da tabela e da máscara runtime são `volatile`, para impedir que o
+  otimizador reconstrua a referência direta.
 
 Exemplo: `indgv(prob=80,maxSites=24)`.
 
@@ -121,10 +127,11 @@ Exemplo: `indgv(prob=80,maxSites=24)`.
 | `loops=skip` | Padrão de `indbr` e `icall`: ignora blocos dentro de loops. |
 | `loops=include` | Permite transformar candidatos dentro de loops. |
 | `local=true` (`icall`) | Inclui destinos default-visible somente quando LLVM marca o símbolo como `dso_local`; não força símbolos preemptíveis/importados. |
-| `scope=module` | Rejeitado por `indbr` e `indgv`. Em `icall`, compartilha a tabela no módulo (padrão). |
-| `scope=function` | Em `icall`, emite uma tabela independente por caller. |
+| `scope=module` | Rejeitado por `indbr`. Em `icall`, compartilha a tabela no módulo (padrão). Em `indgv`, compartilha uma tabela no módulo. |
+| `scope=function` | Em `icall`, emite uma tabela independente por caller. Em `indgv`, uma tabela por função (padrão). |
 | `external=include` (`icall`) | Converte imports; o construtor grava o endereço runtime na tabela. |
-| `level=1..3` (`icall`) | Seleciona a força do decode, além dos presets de `prob`/`maxSites`. |
+| `level=1..3` | Seleciona a força do decode em `icall`/`indgv`/`indbr`, além dos presets de `prob`/`maxSites`. |
+| `mode` / `cache` | Deprecados em `indbr`/`indgv`: emitem aviso e não alteram o backend. Em `icall` são ignorados. |
 
 ## Validação necessária
 

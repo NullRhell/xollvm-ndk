@@ -151,7 +151,7 @@ def register(reg: Registry, **_opts) -> None:
             gates=["icall_abi_invoke"], category="cpp",
             expect_no_skips=False)
 
-    # indgv: private per-function resolver with randomized switch IDs.
+    # indgv: shuffled pointer table with decoys and per-site decoding.
     ann_gv = ann_specs([pass_spec("indgv", {
         "prob": 100, "maxSites": 32
     })])
@@ -176,6 +176,34 @@ def register(reg: Registry, **_opts) -> None:
             src_override=programs.render(
                 "indirect.globals_atomic_volatile", annotation=ann_gv),
             gates=["indgv_atomic_volatile"], category="pass")
+
+    ann_gv_mod = ann_specs([pass_spec("indgv", {
+        "prob": 100, "maxSites": 32, "scope": "module"
+    })])
+    reg.add(name="rt_indgv_module_scope", passes=["indgv"],
+            ann_override=ann_gv_mod, src_override=globs(ann_gv_mod),
+            gates=["indgv_transformed"], category="pass")
+
+    ann_gv_l1 = ann_specs([pass_spec("indgv", {
+        "prob": 100, "maxSites": 32, "level": 1
+    })])
+    reg.add(name="rt_indgv_level1", passes=["indgv"],
+            ann_override=ann_gv_l1, src_override=globs(ann_gv_l1),
+            gates=["indgv_transformed"], category="pass")
+
+    ann_gv_l3 = ann_specs([pass_spec("indgv", {
+        "prob": 100, "level": 3
+    })])
+    reg.add(name="rt_indgv_level3_seed", passes=["indgv"],
+            ann_override=ann_gv_l3, src_override=globs(ann_gv_l3),
+            gates=["seed_determinism"], category="pass")
+
+    ann_br_l3 = ann_specs([pass_spec("indbr", {
+        "prob": 100, "loops": "skip", "level": 3
+    })])
+    reg.add(name="rt_indbr_level3", passes=["indbr"],
+            ann_override=ann_br_l3, src_override=branches(ann_br_l3),
+            gates=["indbr_transformed"], category="pass")
 
     ann_combo = ann_specs([
         pass_spec("mba", {"prob": 100, "depth": 2, "maxSites": 80}),

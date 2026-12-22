@@ -31,8 +31,8 @@ Globalmente, pelo perfil padrão:
 Somente allocas estáticas no bloco de entrada, address space 0, com contagem constante igual a 1 e alinhamento até 16 bytes. Todos os usos precisam ser loads/stores diretos, não voláteis e não atômicos. Para cada variável selecionada, o pass:
 
 1. Cria um slot local que armazena o ponteiro da variável original.
-2. Inicializa o slot com o endereço da alloca original.
-3. Carrega o ponteiro do slot antes de cada load/store original e redireciona o acesso.
+2. Inicializa o slot com o endereço da alloca original, usando `store volatile`.
+3. Carrega o ponteiro do slot com `load volatile` antes de cada load/store original e redireciona o acesso.
 
 Isso introduz um nível de aliasing sem alterar o tipo, tamanho, alinhamento ou posição da variável original.
 

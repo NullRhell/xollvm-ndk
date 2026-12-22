@@ -20,6 +20,8 @@
 #include "llvm/Transforms/Obfuscator/PassCtx.h"
 #include "llvm/Transforms/Obfuscator/Utils.h"
 #include "llvm/Transforms/Utils/BasicBlockUtils.h"
+#include "llvm/Transforms/Utils/ModuleUtils.h"
+#include "llvm/IR/Module.h"
 
 #include <cctype>
 #include <cstdint>
@@ -129,13 +131,35 @@ static bool buildSite(Instruction *Term, BranchSite &Out) {
   return Out.Cond && Out.Succ0 && Out.Succ1;
 }
 
-/// Store each block address in a private stack cell. The mask is derived at
-/// runtime from the cell's stack address and a per-edge salt, so the literal
-/// salt is not itself the XOR key next to the volatile load. This is only
-/// mild static-analysis friction, not cryptographic protection.
+static uint64_t modInverseOdd64(uint64_t A) {
+  uint64_t Inv = 1;
+  for (int I = 0; I < 6; ++I)
+    Inv *= 2 - A * Inv;
+  return Inv;
+}
+
+static Value *rotl64(IRBuilder<> &B, Value *X, unsigned R) {
+  R &= 63u;
+  if (!R)
+    return X;
+  Type *I64 = X->getType();
+  return B.CreateOr(B.CreateShl(X, ConstantInt::get(I64, R)),
+                    B.CreateLShr(X, ConstantInt::get(I64, 64u - R)),
+                    "indbr.rotl");
+}
+
+static Value *rotr64(IRBuilder<> &B, Value *X, unsigned R) {
+  return rotl64(B, X, (64u - (R & 63u)) & 63u);
+}
+
+/// Store each block address in a private stack cell. Decoding varies per site
+/// (xor / rotate / affine / odd-multiplier) and, at higher levels, mixes a
+/// runtime mask. All encodings stay PIC/PIE-safe: blockaddress is taken in
+/// the same function and never stored as an absolute text relocation.
 static Value *decodeBlockAddress(IRBuilder<> &B, Function &F,
                                  BasicBlock *Dest, uint64_t Salt,
-                                 StringRef Tag) {
+                                 unsigned Level, unsigned Kind,
+                                 GlobalVariable *RuntimeMask, StringRef Tag) {
   if (!Salt)
     Salt = 0x9e3779b97f4a7c15ull;
 
@@ -150,18 +174,72 @@ static Value *decodeBlockAddress(IRBuilder<> &B, Function &F,
   Value *CellAddress = B.CreatePtrToInt(Cell, I64, (Tag + ".cell.addr").str());
   Value *Mask = B.CreateXor(CellAddress, ConstantInt::get(I64, Salt),
                             (Tag + ".mask").str());
+  if (RuntimeMask) {
+    LoadInst *RM = B.CreateLoad(I64, RuntimeMask, (Tag + ".rtmask").str());
+    RM->setVolatile(true);
+    RM->setAlignment(Align(8));
+    Mask = B.CreateXor(Mask, RM, (Tag + ".mask.rt").str());
+  }
   Value *Raw = B.CreatePtrToInt(BlockAddress::get(&F, Dest), I64,
                                 (Tag + ".raw").str());
-  Value *Encoded = B.CreateXor(Raw, Mask, (Tag + ".encoded").str());
 
-  StoreInst *Store = B.CreateStore(Encoded, Cell);
-  Store->setVolatile(true);
-  Store->setAlignment(Align(8));
-
-  LoadInst *Loaded = B.CreateLoad(I64, Cell, (Tag + ".loaded").str());
-  Loaded->setVolatile(true);
-  Loaded->setAlignment(Align(8));
-  Value *Decoded = B.CreateXor(Loaded, Mask, (Tag + ".decoded").str());
+  unsigned Family = Kind % ((Level >= 3) ? 4u : (Level >= 2 ? 3u : 2u));
+  Value *Encoded = nullptr;
+  Value *Decoded = nullptr;
+  if (Family == 1) {
+    unsigned Rot = 1u + static_cast<unsigned>(Salt % 63u);
+    Encoded = B.CreateXor(rotl64(B, Raw, Rot), Mask, (Tag + ".encoded").str());
+    StoreInst *Store = B.CreateStore(Encoded, Cell);
+    Store->setVolatile(true);
+    Store->setAlignment(Align(8));
+    LoadInst *Loaded = B.CreateLoad(I64, Cell, (Tag + ".loaded").str());
+    Loaded->setVolatile(true);
+    Loaded->setAlignment(Align(8));
+    Decoded = rotr64(B, B.CreateXor(Loaded, Mask, (Tag + ".rx").str()), Rot);
+  } else if (Family == 2) {
+    uint64_t Mul = Salt | 1ull;
+    uint64_t Add = Salt * 0x9e3779b97f4a7c15ull;
+    uint64_t Inv = modInverseOdd64(Mul);
+    Encoded = B.CreateXor(
+        B.CreateAdd(B.CreateMul(Raw, ConstantInt::get(I64, Mul)),
+                    ConstantInt::get(I64, Add)),
+        Mask, (Tag + ".encoded").str());
+    StoreInst *Store = B.CreateStore(Encoded, Cell);
+    Store->setVolatile(true);
+    Store->setAlignment(Align(8));
+    LoadInst *Loaded = B.CreateLoad(I64, Cell, (Tag + ".loaded").str());
+    Loaded->setVolatile(true);
+    Loaded->setAlignment(Align(8));
+    Value *T = B.CreateXor(Loaded, Mask, (Tag + ".ax").str());
+    Decoded = B.CreateMul(B.CreateSub(T, ConstantInt::get(I64, Add)),
+                          ConstantInt::get(I64, Inv), (Tag + ".decoded").str());
+  } else if (Family == 3) {
+    uint64_t Mul = (Salt ^ 0xD1B54A32D192ED03ull) | 1ull;
+    uint64_t Inv = modInverseOdd64(Mul);
+    Encoded = B.CreateMul(B.CreateXor(Raw, Mask), ConstantInt::get(I64, Mul),
+                          (Tag + ".encoded").str());
+    StoreInst *Store = B.CreateStore(Encoded, Cell);
+    Store->setVolatile(true);
+    Store->setAlignment(Align(8));
+    LoadInst *Loaded = B.CreateLoad(I64, Cell, (Tag + ".loaded").str());
+    Loaded->setVolatile(true);
+    Loaded->setAlignment(Align(8));
+    Decoded = B.CreateXor(B.CreateMul(Loaded, ConstantInt::get(I64, Inv)), Mask,
+                          (Tag + ".decoded").str());
+  } else {
+    Encoded = B.CreateXor(Raw, Mask, (Tag + ".encoded").str());
+    StoreInst *Store = B.CreateStore(Encoded, Cell);
+    Store->setVolatile(true);
+    Store->setAlignment(Align(8));
+    LoadInst *Loaded = B.CreateLoad(I64, Cell, (Tag + ".loaded").str());
+    Loaded->setVolatile(true);
+    Loaded->setAlignment(Align(8));
+    Decoded = B.CreateXor(Loaded, Mask, (Tag + ".decoded").str());
+  }
+  if (Level >= 3) {
+    unsigned Rot = 1u + static_cast<unsigned>((Salt >> 7) % 63u);
+    Decoded = rotr64(B, rotl64(B, Decoded, Rot), Rot);
+  }
   return B.CreateIntToPtr(Decoded, PointerType::getUnqual(C),
                           (Tag + ".address").str());
 }
@@ -189,6 +267,34 @@ PreservedAnalyses IndirectBranchPass::run(Function &F,
   }
   if (!Cfg.enable || Cfg.prob <= 0)
     return PreservedAnalyses::all();
+
+  if (PC->params.count("mode") || PC->params.count("cache"))
+    errs() << "[indbr] warning: 'mode'/'cache' are deprecated no-ops\n";
+
+  const unsigned Level = Cfg.level ? Cfg.level : 1u;
+  GlobalVariable *RuntimeMask = nullptr;
+  if (Level >= 2) {
+    Module &M = *F.getParent();
+    RuntimeMask = M.getGlobalVariable(".obf.indbr.rtmask", true);
+    if (!RuntimeMask) {
+      Type *I64 = Type::getInt64Ty(F.getContext());
+      RuntimeMask = new GlobalVariable(
+          M, I64, /*isConstant=*/false, GlobalValue::PrivateLinkage,
+          ConstantInt::get(I64, 0), ".obf.indbr.rtmask");
+      RuntimeMask->setAlignment(Align(8));
+      Function *Ctor = Function::Create(
+          FunctionType::get(Type::getVoidTy(F.getContext()), false),
+          GlobalValue::PrivateLinkage, ".obf.indbr.rtmask.init", M);
+      Ctor->addFnAttr(Attribute::NoUnwind);
+      llvm::obf::markObfGenerated(*Ctor);
+      BasicBlock *EB = BasicBlock::Create(F.getContext(), "entry", Ctor);
+      IRBuilder<> CB(EB);
+      uint64_t Imm = Ctx.R.fork("indbr.rtmask").u64() | 1ull;
+      CB.CreateStore(ConstantInt::get(I64, Imm), RuntimeMask)->setVolatile(true);
+      CB.CreateRetVoid();
+      appendToGlobalCtors(M, Ctor, 0, nullptr);
+    }
+  }
 
   const DataLayout &DL = F.getParent()->getDataLayout();
   const llvm::obf::TargetInfo TI = llvm::obf::TargetInfo::fromModule(*F.getParent());
@@ -285,14 +391,18 @@ PreservedAnalyses IndirectBranchPass::run(Function &F,
     std::string SiteTag = "indbr.site." + std::to_string(Converted);
 
     uint64_t Salt0 = Ctx.R.fork(SiteTag + ".target0").u64();
-    Value *Addr = decodeBlockAddress(B, F, S.Succ0, Salt0, "indbr");
+    Value *Addr = decodeBlockAddress(B, F, S.Succ0, Salt0, Level,
+                                     static_cast<unsigned>(Salt0), RuntimeMask,
+                                     "indbr");
 
     SmallVector<BasicBlock *, 2> Dests;
     Dests.push_back(S.Succ0);
     if (S.Succ1) {
       uint64_t Salt1 = Ctx.R.fork(SiteTag + ".target1").u64();
       Value *FalseAddr =
-          decodeBlockAddress(B, F, S.Succ1, Salt1, "indbr.false");
+          decodeBlockAddress(B, F, S.Succ1, Salt1, Level,
+                             static_cast<unsigned>(Salt1), RuntimeMask,
+                             "indbr.false");
       Addr = B.CreateSelect(S.Cond, Addr, FalseAddr, "indbr.sel");
       if (S.Succ1 != S.Succ0)
         Dests.push_back(S.Succ1);
@@ -310,7 +420,8 @@ PreservedAnalyses IndirectBranchPass::run(Function &F,
 
   if (ObfVerbose)
     errs() << "[indbr] " << F.getName() << ": indirectbr " << Converted
-           << " branch(es), encoding=stack-cell-derived-mask\n";
+           << " branch(es), encoding=per-site stack-cell decode, level="
+           << Level << "\n";
 
   return PreservedAnalyses::none();
 }

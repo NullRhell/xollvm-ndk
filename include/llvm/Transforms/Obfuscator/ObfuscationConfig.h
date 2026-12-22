@@ -199,7 +199,7 @@ namespace llvm {
 		unsigned minAbs   = 2;    // skip |C| < minAbs
 		bool     encInt   = true;
 		bool     encFP    = true;
-		bool     wrapMBA  = false;
+		bool     wrapMBA  = true;
 
 		static ConstEncConfig fromPassConfig(const PassConfig& pc);
 		bool validate() const;
@@ -380,7 +380,7 @@ namespace llvm {
 		// global, filled by a global constructor. Default off (byte-identical
 		// plaintext vtable when false). Falls back to plaintext when
 		// mergeVTables is also on (not supported together yet).
-		bool encryptTable = false;
+		bool encryptTable = true;
 
 		static VirtualCallConfig fromPassConfig(const PassConfig& pc);
 		bool validate() const;

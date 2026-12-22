@@ -10,7 +10,7 @@ Esta release reúne os toolchains e plugins compilados a partir da branch `Archa
 
 - **`indbr`** — converte branches elegíveis em `indirectbr`, com células locais e máscara derivada em runtime. Loops são ignorados por padrão (`loops=include` é opt-in). `scope=module` é rejeitado.
 - **`icall`** — converte `call`/`invoke` diretos elegíveis através de uma tabela embaralhada com decoys e índice ofuscado. `level=1` usa encoding relativo estático; `level=2/3` preenchem a tabela no construtor `.init_array` e aplicam máscara de runtime. `external=include` resolve imports no construtor. Os parâmetros legados `mode` e `cache` não selecionam backends.
-- **`indgv`** — substitui referências elegíveis a globais por um resolver privado por função, com IDs de switch dispersos. TLS, aliases, EH e usos especiais permanecem diretos. `scope=module` é rejeitado.
+- **`indgv`** — substitui referências elegíveis a globais por lookup em tabela embaralhada com decoys, índice MBA e decode não-linear por site. `level=2/3` preenchem a tabela no construtor `.init_array`. `scope=module` compartilha uma tabela. TLS, aliases, EH e usos especiais permanecem diretos.
 
 Essas transformações mudam a representação de branches, chamadas e acessos a dados. Elas não removem os símbolos de destino do binário e não constituem criptografia.
 

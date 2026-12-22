@@ -48,7 +48,9 @@ def indbr_transformed(obf_ir: str) -> Optional[str]:
                    "load volatile i64", "xor i64"):
         if marker not in body:
             return f"indbr stack-cell decode is missing {marker}"
-    if "__obf_indbr_" in obf_ir or ".obf.indbr." in obf_ir:
+    if "__obf_indbr_" in obf_ir:
+        return "indbr unexpectedly emitted a legacy global table"
+    if ".obf.indbr." in obf_ir and ".obf.indbr.rtmask" not in obf_ir:
         return "indbr unexpectedly emitted a global table or runtime initializer"
     return None
 
@@ -242,15 +244,12 @@ def indgv_transformed(obf_ir: str) -> Optional[str]:
             return f"direct @{global_name} reference survived"
     if "@g_tls" not in body:
         return "TLS @g_tls must remain direct"
-    resolver = re.search(
-        r"define private [^\n]*@__obf_indgv_resolve[^\n]*\{.*?^\}",
-        obf_ir, re.MULTILINE | re.DOTALL)
-    if not resolver:
-        return "private per-function resolver missing"
-    if "switch i32" not in resolver.group(0):
-        return "resolver has no switch dispatch"
-    if "optnone" not in resolver.group(0) and "noinline" not in resolver.group(0):
-        return "resolver lost anti-inlining/optimization attributes"
+    if not re.search(r"@\.obf\.indgv\.", obf_ir):
+        return "shuffled indgv pointer/encoded table missing"
+    if "load volatile" not in body or "inttoptr" not in body:
+        return "indgv table load/decode is missing"
+    if "__obf_indgv_resolve" in obf_ir or "switch i32" in body:
+        return "legacy per-function switch resolver is still present"
     return None
 
 
@@ -261,11 +260,12 @@ def indgv_nested_constexpr(obf_ir: str) -> Optional[str]:
         return "direct @g_constexpr reference survived nested ConstantExpr rewrite"
     if "ptrtoint" not in body or "getelementptr" not in body:
         return "nested ptrtoint/GEP expression was not materialized into instructions"
-    if "__obf_indgv_resolve" not in obf_ir:
-        return "private resolver for nested ConstantExpr is missing"
+    if not re.search(r"@\.obf\.indgv\.", obf_ir):
+        return "indgv table for nested ConstantExpr is missing"
     return None
 
 
+@register("indgv_phi_incoming", needs="ir")
 @register("indgv_conditional_pointer", needs="ir")
 def indgv_conditional_pointer(obf_ir: str) -> Optional[str]:
     body = _body(obf_ir)
@@ -273,8 +273,8 @@ def indgv_conditional_pointer(obf_ir: str) -> Optional[str]:
         return "direct global address survived in conditional pointer selection"
     if "select i1" not in body and "phi ptr" not in body:
         return "fixture did not produce a conditional pointer selection"
-    if "__obf_indgv_resolve" not in obf_ir:
-        return "private resolver for conditional pointer selection is missing"
+    if not re.search(r"@\.obf\.indgv\.", obf_ir):
+        return "indgv table for conditional pointer selection is missing"
     return None
 
 
@@ -292,8 +292,8 @@ def indgv_atomic_volatile(obf_ir: str) -> Optional[str]:
         return "TLS must remain direct"
     if "atomicrmw" not in body or "volatile" not in body:
         return "atomic/volatile memory semantics were lost"
-    if "__obf_indgv_resolve" not in obf_ir or "switch i32" not in obf_ir:
-        return "private switch resolver missing"
+    if not re.search(r"@\.obf\.indgv\.", obf_ir):
+        return "indgv shuffled table missing"
     if ".guard" in obf_ir or "EncryptedPtrTable" in obf_ir:
         return "legacy table/guard backend unexpectedly present"
     return None
@@ -307,7 +307,7 @@ def indirect_combo_markers(obf_ir: str) -> Optional[str]:
         missing.append("indbr")
     if _icall_elf_target(obf_ir) and not _icall_indirect_body(body):
         missing.append("icall")
-    if "__obf_indgv_resolve" not in obf_ir:
+    if not re.search(r"@\.obf\.indgv\.", obf_ir):
         missing.append("indgv")
     if missing:
         return "combo IR missing: " + ", ".join(missing)

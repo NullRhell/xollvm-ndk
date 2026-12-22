@@ -116,8 +116,8 @@ três inclui ou utiliza `EncryptedPtrTable`.
   `scope=module` (padrão) compartilha a tabela; `scope=function` isola por
   função. `external=include` resolve imports no construtor. Loops são
   ignorados por padrão (`loops=include` é opt-in e `maxSites` limita o custo).
-- `indgv`: substitui referências elegíveis a globais por chamadas a um resolver
-  privado por função, com IDs de switch dispersos; constantes agregadas e
+- `indgv`: substitui referências elegíveis a globais por lookup em tabela
+  embaralhada com decoys e decode não-linear por site; constantes agregadas e
   ConstantExpr suportadas são materializadas, enquanto aliases/EH ficam diretos.
 
 O `icall` exige ponteiros integrais de 64 bits. Destinos definidos precisam
