@@ -28,6 +28,7 @@
 #include "llvm/Transforms/Obfuscator/PassRng.h"
 #include "llvm/Transforms/Obfuscator/SeedManifest.h"
 #include "llvm/Transforms/Obfuscator/StringEncryption.h"
+#include "llvm/Transforms/Obfuscator/RodataSplit.h"
 #include "llvm/Transforms/Obfuscator/TargetCompat.h"
 #include "llvm/Transforms/Obfuscator/Utils.h"
 #include "llvm/Transforms/Utils/Cloning.h"
@@ -619,6 +620,11 @@ namespace llvm {
 
 			if (ObfVerify)
 				MPM.addPass(llvm::obf::ObfVerifyModulePass("strenc"));
+
+			MPM.addPass(RodataSplitPass());
+
+			if (ObfVerify)
+				MPM.addPass(llvm::obf::ObfVerifyModulePass("rodatasplit"));
 
 			// stub extracts exported bodies before the function driver so the
 			// hidden implementation inherits the remaining obfuscation passes

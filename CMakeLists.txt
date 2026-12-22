@@ -172,6 +172,9 @@ set(OBF_SOURCES
   FunctionOutline.cpp
   FuncOutline.cpp
   BogusFuncs.cpp
+  CmpObf.cpp
+  VarSplit.cpp
+  RodataSplit.cpp
   ExportStub.cpp
   Flattening.cpp
   MBAUtils.cpp

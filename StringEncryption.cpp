@@ -1110,7 +1110,8 @@ namespace {
         // decompilers can display the original string.
         if (GV.getMetadata("obf.watermark") ||
             GV.getName() == "__archaic_watermark" ||
-            GV.getName().starts_with(".obf.wm."))
+            GV.getName().starts_with(".obf.wm.") ||
+            GV.getName().starts_with(".obf."))
             return false;
 
         StringRef S = CDA->getAsCString();
@@ -1129,6 +1130,36 @@ namespace {
         if (isAddressTakenAsInteger(&GV)) return false;
 
         return true;
+    }
+
+    static StringEncryptionConfig functionStrencCfg(
+        const ObfuscationAnnotationCache& Ann, Function* F,
+        const StringEncryptionConfig& Fallback) {
+        if (!F) return Fallback;
+        auto PC = Ann.getConfig(*F).getPassConfig("strenc");
+        if (!PC) return Fallback;
+        StringEncryptionConfig Local = StringEncryptionConfig::fromPassConfig(*PC);
+        if (!Local.validate() || !Local.enable) return Fallback;
+        return Local;
+    }
+
+    static void emitVolatileZeroize(Function* F, Value* Buf, uint64_t Bytes) {
+        if (!F || !Buf || Bytes == 0) return;
+        LLVMContext& C = F->getContext();
+        Type* I8Ty = Type::getInt8Ty(C);
+        Type* I64Ty = Type::getInt64Ty(C);
+        for (BasicBlock& BB : *F) {
+            auto* Ret = dyn_cast<ReturnInst>(BB.getTerminator());
+            if (!Ret) continue;
+            IRBuilder<> SB(Ret);
+            for (uint64_t I = 0; I < Bytes; ++I) {
+                Value* Ptr = SB.CreateInBoundsGEP(
+                    I8Ty, Buf, ConstantInt::get(I64Ty, I), "strenc.zw.ptr");
+                StoreInst* St = SB.CreateStore(ConstantInt::get(I8Ty, 0), Ptr);
+                St->setVolatile(true);
+                St->setAlignment(Align(1));
+            }
+        }
     }
 
     GlobalVariable* StrEncImpl::createCiphertextGlobal(Module& M,
@@ -1498,6 +1529,11 @@ namespace {
                     if (!I || I->getFunction() != F) continue;
                     I->replaceUsesOfWith(GV, Buf);
                 }
+
+                StringEncryptionConfig Local =
+                    functionStrencCfg(Ctx.Ann, F, Ctx.Cfg);
+                if (Local.zeroize)
+                    emitVolatileZeroize(F, Buf, CtBytes);
 
                 ++DecryptCallsInserted;
                 Changed = true;
@@ -1943,15 +1979,21 @@ namespace {
                 // need consumer-level data-flow / escape analysis (out of
                 // scope; marginal given the consumer must see plaintext at
                 // point-of-use anyway).
-                if (!NeedsFallback) {
-                    for (BasicBlock& BB : *F) {
-                        auto* Ret = dyn_cast<ReturnInst>(BB.getTerminator());
-                        if (!Ret) continue;
-                        IRBuilder<> SB(Ret);
-                        SB.CreateMemSet(gepI8(SB, ci.CtTy, Buf),
-                            ConstantInt::get(I8Ty, 0),
-                            ConstantInt::get(I64Ty, ci.CtBytes),
-                            Align(16));
+                StringEncryptionConfig Local =
+                    functionStrencCfg(Ctx.Ann, F, Ctx.Cfg);
+                if (!NeedsFallback || Local.stackMode || Local.zeroize) {
+                    if (Local.zeroize) {
+                        emitVolatileZeroize(F, Buf, ci.CtBytes);
+                    } else if (!NeedsFallback) {
+                        for (BasicBlock& BB : *F) {
+                            auto* Ret = dyn_cast<ReturnInst>(BB.getTerminator());
+                            if (!Ret) continue;
+                            IRBuilder<> SB(Ret);
+                            SB.CreateMemSet(gepI8(SB, ci.CtTy, Buf),
+                                ConstantInt::get(I8Ty, 0),
+                                ConstantInt::get(I64Ty, ci.CtBytes),
+                                Align(16));
+                        }
                     }
                 }
 
@@ -2170,6 +2212,10 @@ namespace {
                     if (!I || I->getFunction() != F) continue;
                     I->replaceUsesOfWith(GV, Buf);
                 }
+                StringEncryptionConfig Local =
+                    functionStrencCfg(Ctx.Ann, F, Ctx.Cfg);
+                if (Local.zeroize)
+                    emitVolatileZeroize(F, Buf, Enc.size());
                 ++DecryptCallsInserted;
                 Changed = true;
             }

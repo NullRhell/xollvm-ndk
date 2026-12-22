@@ -57,6 +57,9 @@ O pass `aliasaccess` adiciona um slot de ponteiro local para redirecionar loads/
   - [foutline](#foutline)
   - [outline](#outline)
   - [bogusfuncs](#bogusfuncs)
+  - [cmpobf](#cmpobf)
+  - [rodatasplit](#rodatasplit)
+  - [varsplit](#varsplit)
   - [stub](#stub)
   - [fw](#fw)
   - [indbr](#indbr)
@@ -133,6 +136,10 @@ In C++ you can also use the attribute syntax:
 | Function structure | `foutline` | `function-outline`, `functionoutline` |
 | Function structure | `outline` | `func-outline`, `funcoutline`, `func_outline` |
 | Function structure | `bogusfuncs` | `bogusfunc`, `bogus-funcs`, `bogus-func`, `bogus_funcs` |
+| Expression / data-flow | `cmpobf` | `cmp-obf`, `cmp` |
+| Data | `rodatasplit` | `rodata-split`, `rodata_split` |
+| Data | `varsplit` | `var-split`, `var_split` |
+| Data | `dataobf` | `data-obf`, `data_obf` (enables `rodatasplit` + `varsplit`) |
 | Function structure | `fpart` | `function-partitioning`, `functionpartitioning`, `partition` |
 | Function structure | `bbdup` | `bb-dup`, `blockdup` |
 | Function structure | `stub` | `exportstub`, `export-stub`, `export_stub` |
@@ -888,6 +895,66 @@ int mix(int a, int b);
 
 ---
 
+### cmpobf
+
+Aliases: `cmp-obf`, `cmp`.
+
+Rewrites eligible scalar integer `icmp` predicates (`eq`/`ne` and signed/unsigned
+ordered compares) on `i8`/`i16`/`i32`/`i64`. Equality becomes an MBA XOR zero-test;
+ordered compares widen to twice the bit width, subtract with MBA, and test the
+sign of the difference so `INT_MIN`/`INT_MAX`/`UINT_MAX` stay well-defined.
+Pointers, vectors, `i1`, and EH pads are skipped.
+
+| Key | Default | Range | Meaning |
+|---|---:|---:|---|
+| `prob` | 100 | 1–100 | Probability (%) for each eligible compare. |
+| `level` | 1 | 1–3 | MBA mixing strength. |
+
+```c
+__attribute__((annotate("obf: cmpobf(prob=100,level=2)")))
+```
+
+---
+
+### rodatasplit
+
+Aliases: `rodata-split`, `rodata_split`. Module-only.
+
+Slices eligible internal constant integer arrays (`>= 8` bytes) into
+`chunks` XOR-masked fragments. C strings stay with `strenc`. Watermark
+globals, `.obf.*` internals, section-pinned symbols, and externally visible
+tables are skipped. Each using function reconstructs a stack buffer, or a
+private constructor fills a mutable buffer when the pointer escapes.
+
+| Key | Default | Range | Meaning |
+|---|---:|---:|---|
+| `chunks` | 4 | 2–8 | Number of encrypted fragments. |
+| `prob` | 100 | 1–100 | Probability (%) for each eligible array. |
+
+---
+
+### varsplit
+
+Aliases: `var-split`, `var_split`.
+
+Splits eligible local `i32`/`i64` allocas that are only loaded and stored
+inside the function into two encoded shares. `level=1` XOR-shares; `level=2`
+uses additive shares. Address-taken, volatile, and escaping allocas are left
+unchanged.
+
+| Key | Default | Range | Meaning |
+|---|---:|---:|---|
+| `prob` | 100 | 1–100 | Probability (%) for each eligible alloca. |
+| `level` | 1 | 1–2 | Share encoding. |
+
+`dataobf` (`data-obf`) enables both `rodatasplit` and `varsplit`.
+
+```c
+__attribute__((annotate("obf: dataobf(chunks=4,prob=100,level=2)")))
+```
+
+---
+
 ### stub
 
 Aliases: `exportstub`, `export-stub`, `export_stub`.
@@ -1147,6 +1214,9 @@ variable updates.
 | `perDispatcherDomain` / `domain` | 1 | 0/1 | Per-dispatcher switch domain encoding. |
 | `obfuscateStatePtr` / `ptr` | 1 | 0/1 | Pointer games around state storage. |
 | `opaqueAliasStatePtr` / `alias` | 1 | 0/1 | Add hard-false alias pointers to confuse alias analysis. |
+| `level` | — | 1–3 | Optional preset. Unspecified keeps the legacy dispatcher heuristic. `1` is classic single-dispatcher CFF; `2` enables multi-dispatcher + MBA state updates; `3` raises dispatcher count and MBA mixing. |
+| `dispatchers` | auto | 1–4 | Number of secondary switch dispatchers. Overrides the `level` preset when set. |
+| `mba_state` | 0 | 0/1 | Encode state stores as MBA identities of the live state word instead of a plain constant. Default `1` when `level>=2`. |
 
 > [!WARNING]
 > `flattening` **conflicts with `vm`** — both restructure the entire CFG.
@@ -1325,6 +1395,8 @@ Enabled when at least one annotated function includes `strenc(...)` anywhere in 
 | `keysplit` | 1 | 0/1 | AES path only — `1` splits the masked 176-byte schedule across data and code; `0` keeps the masked schedule in data only. Both halves are unmasked at runtime. |
 | `skipfmt` / `skipformat` | 1 | 0/1 | Preserve recognized printf format directives; ordinary percent text is still encrypted. |
 | `encfmt` / `encryptformat` | 0 | 0/1 | Encrypt printf format strings too. Module-wide when enabled. |
+| `mode` | `global` | `global`/`stack` | `stack` decrypts non-escaping uses into a function-local alloca immediately before the use. Escaping pointers fall back to the existing global path. |
+| `zeroize` | 0 / 1 | 0/1 | Volatile wipe of the stack buffer. Defaults to `0` for `mode=global` and `1` for `mode=stack` unless set explicitly. |
 
 Example:
 

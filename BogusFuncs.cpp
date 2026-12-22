@@ -1,5 +1,6 @@
 #include "llvm/Transforms/Obfuscator/BogusFuncs.h"
 
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/Statistic.h"
 #include "llvm/IR/Attributes.h"
@@ -222,7 +223,15 @@ static bool anchorDecoys(Function &F, ArrayRef<Function *> Decoys,
 
   LLVMContext &Ctx = F.getContext();
   BasicBlock *Entry = &F.getEntryBlock();
-  Instruction *SplitPt = &*Entry->getFirstInsertionPt();
+  // Split after static allocas so they remain in the entry block and keep
+  // dominating later uses. Flattening and other CFG passes require that.
+  Instruction *SplitPt = Entry->getTerminator();
+  for (Instruction &I : *Entry) {
+    if (isa<PHINode>(I) || isa<AllocaInst>(I) || I.isDebugOrPseudoInst())
+      continue;
+    SplitPt = &I;
+    break;
+  }
   if (!SplitPt)
     return false;
 
@@ -238,9 +247,25 @@ static bool anchorDecoys(Function &F, ArrayRef<Function *> Decoys,
       EB.CreateICmpNE(Live, ConstantInt::get(EB.getInt32Ty(), 0), "obf.aux.pred");
   EB.CreateCondBr(TakeDead, Dead, Real);
 
-  IRBuilder<> DB(Dead);
-  AllocaInst *Slot = DB.CreateAlloca(DB.getInt32Ty(), nullptr, "obf.aux.slot");
+  // Keep the decoy slot in the entry block so later CFG passes such as
+  // flattening still see a dominating static alloca.
+  IRBuilder<> SlotB(&*Entry->getFirstInsertionPt());
+  AllocaInst *Slot =
+      SlotB.CreateAlloca(SlotB.getInt32Ty(), nullptr, "obf.aux.slot");
   Slot->setAlignment(Align(4));
+  // If the entry split left later allocas behind, hoist them now.
+  for (BasicBlock &BB : F) {
+    if (&BB == Entry)
+      continue;
+    for (Instruction &I : llvm::make_early_inc_range(BB)) {
+      auto *AI = dyn_cast<AllocaInst>(&I);
+      if (!AI)
+        continue;
+      AI->moveBefore(*Entry, Entry->getFirstInsertionPt());
+    }
+  }
+
+  IRBuilder<> DB(Dead);
   DB.CreateStore(ConstantInt::get(DB.getInt32Ty(), 0), Slot)->setVolatile(true);
   Value *A = firstIntArgOrConst(F, DB, 0, 0x11u);
   Value *B = firstIntArgOrConst(F, DB, 1, 0x22u);

@@ -234,6 +234,8 @@ static std::string canonicalParamKey(StringRef Input) {
 		{"minabs", "minAbs"}, {"encint", "encInt"}, {"encfp", "encFP"}, {"wrapmba", "wrapMBA"},
 		{"min_insts", "minInsts"}, {"max_outlines", "maxOutlines"},
 		{"maxoutlines", "maxOutlines"},
+		{"mba_state", "mba_state"}, {"mbastate", "mba_state"},
+		{"rodata_split", "rodatasplit"}, {"var_split", "varsplit"},
 		{"asmprob", "asmProb"}, {"ibrprob", "ibrProb"}, {"decoyprob", "decoyProb"},
 		{"callprob", "callProb"}, {"aliasprob", "aliasProb"},
 		{"fakeloopprob", "fakeLoopProb"}, {"rdtscprob", "rdtscProb"},
@@ -418,7 +420,8 @@ bool AnnotationParser::validatePassConfig(const PassConfig& config) {
 			                "faketransitions", "fake", "fakecases", "fakecase",
 			                "perdispatcherdomain", "domain", "obfuscatestateptr",
 			                "stateptr", "ptr", "opaquealiasstateptr", "aliasptr",
-			                "alias", "budget", "budgetmax", "budgetmultiplier"}},
+			                "alias", "level", "dispatchers", "mba_state", "mbastate",
+			                "budget", "budgetmax", "budgetmultiplier"}},
 			{"split", {"num", "n", "budget", "budgetmax", "budgetmultiplier"}},
 			{"substitution", {"loop", "maxsites", "max", "sites", "budget", "budgetmax", "budgetmultiplier"}},
 			{"constenc", {"prob", "maxsites", "minabs", "encint", "encfp", "wrapmba",
@@ -426,6 +429,7 @@ bool AnnotationParser::validatePassConfig(const PassConfig& config) {
 			{"sdiff", {"prob", "slots", "maxsites", "max", "sites", "budget", "budgetmax", "budgetmultiplier"}},
 			{"strenc", {"minlen", "minlength", "min", "aes", "keysplit", "cipher",
 			            "skipfmt", "skipformat", "encfmt", "encryptformat",
+			            "mode", "zeroize",
 			            "budget", "budgetmax", "budgetmultiplier"}},
 			{"vcall", {"prob", "maxsites", "max", "sites", "opaquevtablenames", "opaquenames",
 			           "adddecoyentries", "decoys", "decoymin", "decoymax",
@@ -468,6 +472,13 @@ bool AnnotationParser::validatePassConfig(const PassConfig& config) {
 			             "max_outlines", "budget", "budgetmax", "budgetmultiplier"}},
 			{"bogusfuncs", {"count", "prob", "budget", "budgetmax",
 			                "budgetmultiplier"}},
+			{"cmpobf", {"prob", "level", "budget", "budgetmax", "budgetmultiplier"}},
+			{"rodatasplit", {"chunks", "prob", "budget", "budgetmax",
+			                 "budgetmultiplier"}},
+			{"varsplit", {"prob", "level", "budget", "budgetmax",
+			              "budgetmultiplier"}},
+			{"dataobf", {"chunks", "prob", "level", "budget", "budgetmax",
+			             "budgetmultiplier"}},
 			{"shuffle", {"prob", "maxsites", "budget", "budgetmax", "budgetmultiplier"}},
 			{"structaccess", {"prob", "maxsites", "budget", "budgetmax", "budgetmultiplier"}},
 			{"aliasaccess", {"prob", "maxsites", "budget", "budgetmax", "budgetmultiplier"}},
@@ -636,6 +647,36 @@ ObfuscationConfig AnnotationParser::parseAnnotationString(
 		PassConfig pc = parsePassConfig(passSpec);
 		if (!pc.enabled || !validatePassConfig(pc))
 			return ObfuscationConfig();
+		if (pc.passName == "dataobf") {
+			PassConfig RS;
+			RS.passName = "rodatasplit";
+			RS.enabled = true;
+			PassConfig VS;
+			VS.passName = "varsplit";
+			VS.enabled = true;
+			for (const auto& KV : pc.params) {
+				std::string Key = KV.first;
+				for (char& C : Key)
+					C = static_cast<char>(std::tolower(static_cast<unsigned char>(C)));
+				if (Key == "chunks")
+					RS.params["chunks"] = KV.second;
+				else if (Key == "level")
+					VS.params["level"] = KV.second;
+				else if (Key == "prob") {
+					RS.params["prob"] = KV.second;
+					VS.params["prob"] = KV.second;
+				} else if (Key == "budget" || Key == "budgetmax" ||
+				           Key == "budgetmultiplier") {
+					RS.params[Key] = KV.second;
+					VS.params[Key] = KV.second;
+				}
+			}
+			if (!validatePassConfig(RS) || !validatePassConfig(VS))
+				return ObfuscationConfig();
+			config.passes.push_back(std::move(RS));
+			config.passes.push_back(std::move(VS));
+			continue;
+		}
 		config.passes.push_back(std::move(pc));
 	}
 
@@ -904,6 +945,22 @@ FlatteningConfig FlatteningConfig::fromPassConfig(const PassConfig& pc) {
 		if (P.count("aliasptr")) getB("aliasptr", cfg.OpaqueAliasStatePtr);
 		if (P.count("alias")) getB("alias", cfg.OpaqueAliasStatePtr);
 
+		if (P.count("level")) {
+			getU("level", cfg.Level);
+			cfg.LevelExplicit = true;
+		}
+		if (P.count("dispatchers")) {
+			getU("dispatchers", cfg.Dispatchers);
+			cfg.DispatchersExplicit = true;
+		}
+		if (P.count("mba_state") || P.count("mbastate")) {
+			bool V = false;
+			if (P.count("mba_state")) getB("mba_state", V);
+			else getB("mbastate", V);
+			cfg.MbaState = V;
+			cfg.MbaStateExplicit = true;
+		}
+
 	}
 	catch (const std::exception& e) {
 		errs() << "Error parsing Flattening parameters: " << e.what() << "\n";
@@ -914,6 +971,19 @@ FlatteningConfig FlatteningConfig::fromPassConfig(const PassConfig& pc) {
 	// pick a small practical default.
 	if (cfg.enable && cfg.FakeTransitions && cfg.FakeCases == 0)
 		cfg.FakeCases = 2;
+
+	if (cfg.enable && cfg.LevelExplicit) {
+		if (!cfg.DispatchersExplicit) {
+			if (cfg.Level <= 1)
+				cfg.Dispatchers = 1;
+			else if (cfg.Level == 2)
+				cfg.Dispatchers = 2;
+			else
+				cfg.Dispatchers = 3;
+		}
+		if (!cfg.MbaStateExplicit)
+			cfg.MbaState = cfg.Level >= 2;
+	}
 
 	return cfg;
 }
@@ -936,6 +1006,18 @@ bool FlatteningConfig::validate() const {
 	if (FakeCases > 64) {
 		errs() << "Flattening: FakeCases too large (" << FakeCases
 			<< ", must be <= 64)\n";
+		return false;
+	}
+
+	if (LevelExplicit && (Level < 1 || Level > 3)) {
+		errs() << "Flattening: Invalid Level " << Level
+			<< " (must be 1..3)\n";
+		return false;
+	}
+
+	if (DispatchersExplicit && (Dispatchers < 1 || Dispatchers > 4)) {
+		errs() << "Flattening: Invalid Dispatchers " << Dispatchers
+			<< " (must be 1..4)\n";
 		return false;
 	}
 
@@ -1860,6 +1942,19 @@ StringEncryptionConfig::fromPassConfig(const PassConfig& pc) {
 		};
 		boolParam({"skipfmt", "skipformat"}, cfg.skipFormat, false);
 		boolParam({"encfmt", "encryptformat"}, cfg.skipFormat, true);
+
+		if (pc.params.count("mode")) {
+			std::string v = toLowerCopy(pc.params.at("mode"));
+			if (v == "stack") cfg.stackMode = true;
+			else if (v == "global") cfg.stackMode = false;
+			else throw std::invalid_argument("mode must be global or stack");
+		}
+		if (pc.params.count("zeroize")) {
+			getBool("zeroize", cfg.zeroize);
+			cfg.zeroizeExplicit = true;
+		} else {
+			cfg.zeroize = cfg.stackMode;
+		}
 	}
 	catch (const std::exception& e) {
 		errs() << "[strenc] error parsing params: " << e.what() << "\n";
@@ -1875,6 +1970,120 @@ bool StringEncryptionConfig::validate() const {
 	if (minLength < 1 || minLength > 100) {
 		errs() << "[strenc] invalid minLength=" << minLength
 			<< " (must be 1�100)\n";
+		return false;
+	}
+	return true;
+}
+
+CmpObfConfig CmpObfConfig::fromPassConfig(const PassConfig& pc) {
+	CmpObfConfig cfg;
+	cfg.enable = pc.enabled;
+	try {
+		if (pc.params.count("prob")) {
+			size_t Consumed = 0;
+			cfg.prob = std::stoi(pc.params.at("prob"), &Consumed, 10);
+			if (Consumed != pc.params.at("prob").size())
+				throw std::invalid_argument("prob must be an integer");
+		}
+		if (pc.params.count("level")) {
+			size_t Consumed = 0;
+			unsigned long Value = std::stoul(pc.params.at("level"), &Consumed, 10);
+			if (Consumed != pc.params.at("level").size())
+				throw std::invalid_argument("level must be an integer");
+			cfg.level = static_cast<unsigned>(Value);
+		}
+	} catch (const std::exception& E) {
+		errs() << "cmpobf: invalid parameter: " << E.what()
+		       << "; disabling pass for this function\n";
+		cfg.enable = false;
+	}
+	return cfg;
+}
+
+bool CmpObfConfig::validate() const {
+	if (!enable) return true;
+	if (prob < 1 || prob > 100) {
+		errs() << "cmpobf: prob must be between 1 and 100\n";
+		return false;
+	}
+	if (level < 1 || level > 3) {
+		errs() << "cmpobf: level must be in range 1..3\n";
+		return false;
+	}
+	return true;
+}
+
+RodataSplitConfig RodataSplitConfig::fromPassConfig(const PassConfig& pc) {
+	RodataSplitConfig cfg;
+	cfg.enable = pc.enabled;
+	try {
+		if (pc.params.count("prob")) {
+			size_t Consumed = 0;
+			cfg.prob = std::stoi(pc.params.at("prob"), &Consumed, 10);
+			if (Consumed != pc.params.at("prob").size())
+				throw std::invalid_argument("prob must be an integer");
+		}
+		if (pc.params.count("chunks")) {
+			size_t Consumed = 0;
+			unsigned long Value = std::stoul(pc.params.at("chunks"), &Consumed, 10);
+			if (Consumed != pc.params.at("chunks").size())
+				throw std::invalid_argument("chunks must be an integer");
+			cfg.chunks = static_cast<unsigned>(Value);
+		}
+	} catch (const std::exception& E) {
+		errs() << "rodatasplit: invalid parameter: " << E.what()
+		       << "; disabling pass\n";
+		cfg.enable = false;
+	}
+	return cfg;
+}
+
+bool RodataSplitConfig::validate() const {
+	if (!enable) return true;
+	if (prob < 1 || prob > 100) {
+		errs() << "rodatasplit: prob must be between 1 and 100\n";
+		return false;
+	}
+	if (chunks < 2 || chunks > 8) {
+		errs() << "rodatasplit: chunks must be in range 2..8\n";
+		return false;
+	}
+	return true;
+}
+
+VarSplitConfig VarSplitConfig::fromPassConfig(const PassConfig& pc) {
+	VarSplitConfig cfg;
+	cfg.enable = pc.enabled;
+	try {
+		if (pc.params.count("prob")) {
+			size_t Consumed = 0;
+			cfg.prob = std::stoi(pc.params.at("prob"), &Consumed, 10);
+			if (Consumed != pc.params.at("prob").size())
+				throw std::invalid_argument("prob must be an integer");
+		}
+		if (pc.params.count("level")) {
+			size_t Consumed = 0;
+			unsigned long Value = std::stoul(pc.params.at("level"), &Consumed, 10);
+			if (Consumed != pc.params.at("level").size())
+				throw std::invalid_argument("level must be an integer");
+			cfg.level = static_cast<unsigned>(Value);
+		}
+	} catch (const std::exception& E) {
+		errs() << "varsplit: invalid parameter: " << E.what()
+		       << "; disabling pass for this function\n";
+		cfg.enable = false;
+	}
+	return cfg;
+}
+
+bool VarSplitConfig::validate() const {
+	if (!enable) return true;
+	if (prob < 1 || prob > 100) {
+		errs() << "varsplit: prob must be between 1 and 100\n";
+		return false;
+	}
+	if (level < 1 || level > 2) {
+		errs() << "varsplit: level must be in range 1..2\n";
 		return false;
 	}
 	return true;

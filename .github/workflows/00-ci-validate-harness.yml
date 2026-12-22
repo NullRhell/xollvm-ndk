@@ -89,6 +89,16 @@ jobs:
         run: python3 utils/test_func_outline.py --plugin "$PWD/build/Obfuscator.so"
       - name: Bogus decoy functions (.obf.aux)
         run: python3 utils/test_bogus_funcs.py --plugin "$PWD/build/Obfuscator.so"
+      - name: String encryption stack mode + zeroize
+        run: python3 utils/test_strenc_stack.py --plugin "$PWD/build/Obfuscator.so"
+      - name: Hardened flattening
+        run: python3 utils/test_fla_hard.py --plugin "$PWD/build/Obfuscator.so"
+      - name: Comparison obfuscation
+        run: python3 utils/test_cmp_obf.py --plugin "$PWD/build/Obfuscator.so"
+      - name: Rodata slicing and variable split
+        run: python3 utils/test_data_obf.py --plugin "$PWD/build/Obfuscator.so"
+      - name: Combo pipeline and aarch64-linux-android24
+        run: python3 utils/test_obf_combo_stack.py --plugin "$PWD/build/Obfuscator.so"
 
       - name: Smoke test do Binary Watermarking em ELF
         run: |

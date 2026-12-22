@@ -12,6 +12,9 @@
 #include "llvm/Transforms/Obfuscator/FunctionOutline.h"
 #include "llvm/Transforms/Obfuscator/FuncOutline.h"
 #include "llvm/Transforms/Obfuscator/BogusFuncs.h"
+#include "llvm/Transforms/Obfuscator/CmpObf.h"
+#include "llvm/Transforms/Obfuscator/VarSplit.h"
+#include "llvm/Transforms/Obfuscator/RodataSplit.h"
 #include "llvm/Transforms/Obfuscator/ExportStub.h"
 #include "llvm/Transforms/Obfuscator/Substitution.h"
 #include "llvm/Transforms/Obfuscator/ShuffleOperations.h"
@@ -52,9 +55,9 @@ ObfuscationPipeline::getOrderingRules() {
 		{},
 		{"constenc", "mba", "substitution", "shuffle", "structaccess",
 		 "aliasaccess", "split", "sdiff", "bbdup", "fpart", "foutline",
-		 "outline", "bogusfuncs",
+		 "outline", "bogusfuncs", "cmpobf", "varsplit",
 		 "bcf", "flattening", "fw", "vcall", "icall", "indbr", "indgv",
-		 "vm", "shield", "adec", "strenc", "watermark"},
+		 "vm", "shield", "adec", "strenc", "rodatasplit", "watermark"},
 		{}
 	};
 
@@ -182,6 +185,22 @@ ObfuscationPipeline::getOrderingRules() {
 		{}
 	};
 
+	// cmpobf rewrites integer compares before MBA/flattening consume them.
+	rules["cmpobf"] = PassOrderingRules{
+		{"stub", "outline", "bogusfuncs"},
+		{"mba", "substitution", "bcf", "flattening", "icall", "indbr",
+		 "vm", "shield", "adec", "watermark"},
+		{}
+	};
+
+	// varsplit encodes local integer allocas before aliasaccess/flattening
+	// rewrite stack slots.
+	rules["varsplit"] = PassOrderingRules{
+		{"stub", "outline"},
+		{"aliasaccess", "flattening", "shield", "adec", "watermark"},
+		{}
+	};
+
 	// fpart extracts a natural loop while the original loop structure exists.
 	// It runs after local arithmetic/CFG preparation and before passes that
 	// replace the structured CFG with dispatchers or indirect branches.
@@ -231,6 +250,14 @@ ObfuscationPipeline::getOrderingRules() {
 	// encrypt strings on already-obfuscated code, before final anti-decompiler.
 	rules["strenc"] = PassOrderingRules{
 		{"mba", "substitution", "split", "sdiff", "bcf", "vcall", "icall", "indbr", "indgv", "flattening", "shield"},
+		{"adec", "rodatasplit"},
+		{}
+	};
+
+	// rodatasplit is module-only and runs after strenc so C strings stay
+	// owned by the string encryptor.
+	rules["rodatasplit"] = PassOrderingRules{
+		{"strenc"},
 		{"adec"},
 		{}
 	};
@@ -538,6 +565,10 @@ void ObfuscationPipeline::buildPipeline(FunctionPassManager& FPM,
 			continue; // module pass only
 		}
 
+		if (passName == "rodatasplit") {
+			continue; // module pass only
+		}
+
 		if (passName == "stub") {
 			add(ExportStubPass(), passName, false);
 		}
@@ -592,6 +623,12 @@ void ObfuscationPipeline::buildPipeline(FunctionPassManager& FPM,
 		else if (passName == "bogusfuncs") {
 			add(BogusFuncsPass(), passName, false);
 		}
+		else if (passName == "cmpobf") {
+			add(CmpObfPass(), passName, false);
+		}
+		else if (passName == "varsplit") {
+			add(VarSplitPass(), passName, false);
+		}
 		else if (passName == "sdiff")
 		{
 			add(SemanticDiffusionPass(), passName, false);
@@ -639,6 +676,9 @@ std::vector<ObfPassEntry> ObfuscationPipeline::getPassEntries(
 			continue; // module pass only
 
 		if (passName == "fmerge")
+			continue; // module pass only
+
+		if (passName == "rodatasplit")
 			continue; // module pass only
 
 		ObfPassEntry E;
@@ -733,6 +773,16 @@ std::vector<ObfPassEntry> ObfuscationPipeline::getPassEntries(
 		else if (passName == "bogusfuncs") {
 			E.Run = [](Function& F, FunctionAnalysisManager& AM) {
 				return BogusFuncsPass().run(F, AM);
+				};
+		}
+		else if (passName == "cmpobf") {
+			E.Run = [](Function& F, FunctionAnalysisManager& AM) {
+				return CmpObfPass().run(F, AM);
+				};
+		}
+		else if (passName == "varsplit") {
+			E.Run = [](Function& F, FunctionAnalysisManager& AM) {
+				return VarSplitPass().run(F, AM);
 				};
 		}
 		else if (passName == "sdiff") {

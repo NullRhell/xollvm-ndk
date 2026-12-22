@@ -13,7 +13,8 @@ namespace llvm::obf {
 			"flattening", "bcf", "split", "fpart", "substitution", "mba", "fw", "vcall",
 			"strenc", "aes_stub", "sdiff", "adec", "shield", "vm", "constenc",
 			 "fmerge", "indbr", "icall", "indgv", "shuffle", "structaccess", "aliasaccess", "bbdup", "foutline",
-			 "watermark", "stub", "outline", "bogusfuncs"
+			 "watermark", "stub", "outline", "bogusfuncs",
+			 "cmpobf", "rodatasplit", "varsplit", "dataobf"
 		};
 		return Ids;
 	}
@@ -82,6 +83,14 @@ namespace llvm::obf {
 			return "indgv";
 		if (S == "watermark" || S == "wm" || S == "mark")
 			return "watermark";
+		if (S == "cmpobf" || S == "cmp-obf" || S == "cmp")
+			return "cmpobf";
+		if (S == "rodatasplit" || S == "rodata-split" || S == "rodata_split")
+			return "rodatasplit";
+		if (S == "varsplit" || S == "var-split" || S == "var_split")
+			return "varsplit";
+		if (S == "dataobf" || S == "data-obf" || S == "data_obf")
+			return "dataobf";
 		// Unknown stays unknown (validator will reject)
 		return S;
 	}
@@ -94,6 +103,7 @@ namespace llvm::obf {
 	}
 
 	inline bool isModuleOnlyPassId(llvm::StringRef Canon) {
-		return Canon == "strenc" || Canon == "aes_stub" || Canon == "fmerge";
+		return Canon == "strenc" || Canon == "aes_stub" || Canon == "fmerge" ||
+		       Canon == "rodatasplit";
 	}
 } // namespace llvm::obf

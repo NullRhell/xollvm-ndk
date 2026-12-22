@@ -18,6 +18,7 @@
 #include "llvm/Transforms/Obfuscator/ObfuscationConfig.h"
 #include "llvm/Transforms/Obfuscator/Utils.h"
 #include "llvm/Transforms/Obfuscator/OpaqueUtils.h"
+#include "llvm/Transforms/Obfuscator/MBAUtils.h"
 #include "llvm/Transforms/Obfuscator/EHUtils.h"
 
 
@@ -96,7 +97,8 @@ namespace {
 		// --------------------------------------------------------------------------
 		static bool isFlattenEligible(const Function& F, const FunctionObfContext& Ctx,
 			const FlatteningConfig& Cfg, raw_ostream* Reason = nullptr);
-		static unsigned computeNumDispatchers(const FunctionObfContext& Ctx);
+		static unsigned computeNumDispatchers(const FunctionObfContext& Ctx,
+			const FlatteningConfig& Cfg);
 		static AllocaInst* createStateVariable(Function& F);
 		static void createDispatchers(Function& F, FunctionObfContext& Ctx);
 		static void assignBlockIDs(FlaCtx& PCtx);
@@ -140,8 +142,10 @@ namespace {
 		llvm::obf::Rng FakeRng;   // fake edges/cases selection
 		llvm::obf::Rng DomainRng;
 		llvm::obf::Rng PtrRng;
+		llvm::obf::Rng MbaRng;
 
 		llvm::obf::OpaqueUtils Opaque;
+		llvm::obf::MbaUtils MBA;
 
 		static llvm::obf::OpaqueUtils::Options makeOpaqueOpts(const FlatteningConfig& Cfg) {
 			const bool WantOpaqueConsts = Cfg.OpaqueState;
@@ -175,7 +179,9 @@ namespace {
 			IdRng(R.fork("ids")),
 			DomainRng(R.fork("domain")),
 			PtrRng(R.fork("ptr")),
-			Opaque(M, OpaqueRng, FlaImpl::kFlaOpaqueSlot, makeOpaqueOpts(Cfg)) {
+			MbaRng(R.fork("mba")),
+			Opaque(M, OpaqueRng, FlaImpl::kFlaOpaqueSlot, makeOpaqueOpts(Cfg)),
+			MBA(M, MbaRng, "fla.mba.noise.i32") {
 		}
 	};
 
@@ -347,9 +353,22 @@ namespace {
 	}
 
 	void FlaImpl::storeState(IRBuilder<>& B, FlaCtx& PCtx, FunctionObfContext& Ctx, Value* V) {
+		if (PCtx.Cfg.MbaState) {
+			// Encode the next state from the live state word so the store is
+			// not a plain constant. MBA add/sub wrap modulo 2^32, matching
+			// the encoded-state domain at -O0 and -O2.
+			Value* Cur = loadState(B, PCtx, Ctx);
+			Value* Delta = PCtx.MBA.sub(B, V, Cur);
+			V = PCtx.MBA.add(B, Cur, Delta);
+			if (PCtx.Cfg.Level >= 3) {
+				Value* Mix = PCtx.MBA.bitwiseXor(B, V, Cur);
+				V = PCtx.MBA.bitwiseXor(B, Mix, Cur);
+			}
+		}
 		Value* P = getStateI32Ptr(B, PCtx, Ctx);
 		auto* S = B.CreateStore(V, P);
-		if (PCtx.Cfg.OpaqueState || PCtx.Cfg.FakeTransitions || PCtx.Cfg.ObfuscateStatePtr)
+		if (PCtx.Cfg.OpaqueState || PCtx.Cfg.FakeTransitions || PCtx.Cfg.ObfuscateStatePtr ||
+			PCtx.Cfg.MbaState)
 			S->setVolatile(true);
 	}
 
@@ -359,7 +378,17 @@ namespace {
 		return (Raw ^ Ctx.StateXorKey) + Ctx.StateAddKey;
 	}
 
-	unsigned FlaImpl::computeNumDispatchers(const FunctionObfContext& Ctx) {
+	unsigned FlaImpl::computeNumDispatchers(const FunctionObfContext& Ctx,
+		const FlatteningConfig& Cfg) {
+		if (Cfg.DispatchersExplicit && Cfg.Dispatchers >= 1 && Cfg.Dispatchers <= 4)
+			return Cfg.Dispatchers;
+		if (Cfg.LevelExplicit) {
+			if (Cfg.Level <= 1)
+				return 1;
+			if (Cfg.Level == 2)
+				return Ctx.NumBlocks < 10 ? 2u : 3u;
+			return Ctx.NumBlocks < 8 ? 3u : 4u;
+		}
 		if (Ctx.NumBlocks < 6)
 			return 1;
 
@@ -1141,7 +1170,12 @@ namespace {
 				return false;
 
 		Ctx.StatVar = createStateVariable(F);
-		Ctx.NumDispatchers = computeNumDispatchers(Ctx);
+		if (PCtx.Cfg.MbaState) {
+			IRBuilder<> IB(getAllocaIP(F));
+			IB.CreateStore(ConstantInt::get(Type::getInt32Ty(F.getContext()), 0),
+				Ctx.StatVar);
+		}
+		Ctx.NumDispatchers = computeNumDispatchers(Ctx, PCtx.Cfg);
 		// State encoding keys
 		Ctx.StateXorKey = PCtx.KeysRng.u32();
 		Ctx.StateAddKey = PCtx.KeysRng.u32();

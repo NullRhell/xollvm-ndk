@@ -94,6 +94,15 @@ namespace llvm {
 		bool ObfuscateStatePtr = true;
 		// Add hard-false pointer alias to poison  AA/MemorySSA
 		bool OpaqueAliasStatePtr = true;
+		// 0 = unspecified (legacy dispatcher heuristic). 1..3 select the
+		// hardened presets unless dispatchers/mba_state override them.
+		unsigned Level = 0;
+		// 0 = auto from Level / legacy heuristic. Explicit 1..4 wins.
+		unsigned Dispatchers = 0;
+		bool MbaState = false;
+		bool LevelExplicit = false;
+		bool DispatchersExplicit = false;
+		bool MbaStateExplicit = false;
 
 		static FlatteningConfig fromPassConfig(const PassConfig& pc);
 		bool validate() const;
@@ -312,11 +321,46 @@ namespace llvm {
 		                             // false → encrypt format strings too.
 		                             //         Set with skipfmt=0 / skipformat=0 or
 		                             //         encfmt=1 / encryptformat=1.
+		// mode=global (default) keeps the existing decrypt placement.
+		// mode=stack decrypts into a function-local alloca immediately before
+		// a non-escaping use and falls back to the global path on escape.
+		bool stackMode = false;
+		// zeroize defaults to 0 for mode=global and 1 for mode=stack unless
+		// the annotation sets zeroize= explicitly.
+		bool zeroize = false;
+		bool zeroizeExplicit = false;
 		// Passes to apply to the linked stub functions.
 		// Populated from a sibling strenc_stub(...) annotation token.
 		ObfuscationConfig stubPasses;
 
 		static StringEncryptionConfig fromPassConfig(const PassConfig& pc);
+		bool validate() const;
+	};
+
+	struct CmpObfConfig {
+		bool enable = false;
+		int prob = 100;
+		unsigned level = 1;
+
+		static CmpObfConfig fromPassConfig(const PassConfig& pc);
+		bool validate() const;
+	};
+
+	struct RodataSplitConfig {
+		bool enable = false;
+		unsigned chunks = 4;
+		int prob = 100;
+
+		static RodataSplitConfig fromPassConfig(const PassConfig& pc);
+		bool validate() const;
+	};
+
+	struct VarSplitConfig {
+		bool enable = false;
+		int prob = 100;
+		unsigned level = 1;
+
+		static VarSplitConfig fromPassConfig(const PassConfig& pc);
 		bool validate() const;
 	};
 

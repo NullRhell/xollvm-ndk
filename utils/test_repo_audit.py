@@ -146,6 +146,14 @@ def check_docs(cl_opts: set[str], errors: list[str]) -> None:
         errors.append("README.md does not name Android NDK r30")
     if "skipfmt" not in user or "encfmt" not in user:
         errors.append("docs/USER.md does not document strenc skipfmt/encfmt")
+    if "mode=stack" not in user or "zeroize" not in user:
+        errors.append("docs/USER.md does not document strenc mode/zeroize")
+    if "mba_state" not in user or "dispatchers" not in user:
+        errors.append("docs/USER.md does not document flattening dispatchers/mba_state")
+    if "### cmpobf" not in user:
+        errors.append("docs/USER.md is missing the cmpobf section")
+    if "### rodatasplit" not in user or "### varsplit" not in user:
+        errors.append("docs/USER.md is missing rodatasplit/varsplit sections")
 
 
 def check_python(errors: list[str]) -> None:
@@ -221,6 +229,10 @@ def check_pass_ids(errors: list[str]) -> None:
         "stub",
         "outline",
         "bogusfuncs",
+        "cmpobf",
+        "rodatasplit",
+        "varsplit",
+        "dataobf",
     ):
         if needed not in ids:
             errors.append(f"PassIds.h missing canonical id {needed}")

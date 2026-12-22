@@ -13,6 +13,9 @@ Este índice organiza os guias por tarefa. Identificadores de passes, flags e AP
 - [Guia do usuário — outline](USER.md#outline) — extração de blocos para helpers `.obf.out.<hex>` (`outline` / `func-outline`).
 - [Guia do usuário — bogusfuncs](USER.md#bogusfuncs) — decoys `.obf.aux.<hex>` ancorados por ramo opaco.
 - [Guia do usuário — stub](USER.md#stub) — trampolim de funções exportadas (`stub` / `exportstub`).
+- [Guia do usuário — cmpobf](USER.md#cmpobf) — ofuscação de comparações inteiras.
+- [Guia do usuário — rodatasplit](USER.md#rodatasplit) — fatiamento de tabelas `.rodata`.
+- [Guia do usuário — varsplit](USER.md#varsplit) — split de allocas locais `i32`/`i64`.
 - [Shuffle Operations](SHUFFLE_OPERATIONS.md) — reordenação local e segura de operações independentes.
 - [Struct Access](STRUCT_ACCESS.md) — acesso a campos por offsets calculados via DataLayout.
 - [Alias Access](ALIAS_ACCESS.md) — indireção por slots de ponteiro para variáveis locais elegíveis.
