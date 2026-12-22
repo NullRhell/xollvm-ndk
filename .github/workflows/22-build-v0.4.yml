@@ -209,11 +209,17 @@ jobs:
             $sevenZip = 'C:\Program Files\7-Zip\7z.exe'
           }
 
-          $archive = 'xollvm-android-ndk-r30-windows-x86_64-v0.4.0.7z'
-          $ndkParent = Join-Path (Get-Location) 'ndk-extract'
+          $archiveName = 'xollvm-android-ndk-r30-windows-x86_64-v0.4.0.7z'
+          $workspace = (Get-Location).Path
+          $archive = Join-Path $workspace $archiveName
+          $ndkParent = Join-Path $workspace 'ndk-extract'
+          if (-not (Test-Path (Join-Path $ndkParent 'android-ndk-r30'))) {
+            throw "Assembled NDK folder is missing under $ndkParent"
+          }
+
           Push-Location $ndkParent
           try {
-            & $sevenZip a -t7z -m0=lzma2 -mx=5 -mmt=on (Join-Path (Get-Location).Parent.FullName $archive) 'android-ndk-r30'
+            & $sevenZip a -t7z -m0=lzma2 -mx=5 -mmt=on $archive 'android-ndk-r30'
             if ($LASTEXITCODE -ne 0) { throw "7z compression of the complete NDK failed" }
           } finally {
             Pop-Location
@@ -227,12 +233,12 @@ jobs:
             Remove-Item $archive -Force
             Push-Location $ndkParent
             try {
-              & $sevenZip a -t7z -m0=lzma2 -mx=5 -mmt=on -v1900m (Join-Path (Get-Location).Parent.FullName $archive) 'android-ndk-r30'
+              & $sevenZip a -t7z -m0=lzma2 -mx=5 -mmt=on -v1900m $archive 'android-ndk-r30'
               if ($LASTEXITCODE -ne 0) { throw "7z split compression of the complete NDK failed" }
             } finally {
               Pop-Location
             }
-            $parts = @(Get-ChildItem -Filter 'xollvm-android-ndk-r30-windows-x86_64-v0.4.0.7z*')
+            $parts = @(Get-ChildItem -Path $workspace -Filter "$archiveName*")
             if ($parts.Count -lt 2) { throw "Expected split NDK archive volumes" }
             foreach ($part in $parts) {
               if ($part.Length -ge (2GB)) {
@@ -244,7 +250,7 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "7z integrity test of the complete NDK failed" }
           }
 
-          Get-ChildItem -Filter 'xollvm-android-ndk-r30-windows-x86_64-v0.4.0.7z*' |
+          Get-ChildItem -Path $workspace -Filter "$archiveName*" |
             Select-Object Name, Length | Format-Table -AutoSize
 
       - name: Upload complete Windows NDK package
