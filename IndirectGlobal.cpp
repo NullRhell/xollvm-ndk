@@ -61,12 +61,14 @@ static bool nameBlocked(StringRef Name) {
          Name.starts_with("__strenc") || Name.starts_with("strenc.") ||
          Name.starts_with("__decrypt") || Name.starts_with("__obf_") ||
          Name.starts_with(".obf.") || Name.starts_with("__vm_") ||
-         Name.starts_with(".vt.") || Name.starts_with(".vtable.");
+         Name.starts_with(".vt.") || Name.starts_with(".vtable.") ||
+         Name.starts_with(".obf.wm.") || Name.starts_with("__archaic_watermark");
 }
 
 static bool isEligibleGlobal(const GlobalVariable *GV) {
   if (!GV || GV->isThreadLocal() || GV->getAddressSpace() != 0 ||
       nameBlocked(GV->getName()) || GV->hasMetadata("obf.owned.se") ||
+      GV->hasMetadata("obf.watermark") ||
       GV->hasMetadata("obf.icall.cell") || GV->hasAppendingLinkage())
     return false;
 

@@ -1106,6 +1106,13 @@ namespace {
         if (GV.getMetadata("obf.owned.se"))
             return false;
 
+        // Per-function and module watermarks must remain plaintext so
+        // decompilers can display the original string.
+        if (GV.getMetadata("obf.watermark") ||
+            GV.getName() == "__archaic_watermark" ||
+            GV.getName().starts_with(".obf.wm."))
+            return false;
+
         StringRef S = CDA->getAsCString();
         if ((int)S.size() < minLength) return false;
 

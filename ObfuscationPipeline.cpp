@@ -1,6 +1,7 @@
 
 #include "llvm/Transforms/Obfuscator/ObfuscationPipeline.h"
 #include "llvm/Transforms/Obfuscator/AntiOptimizationShield.h"
+#include "llvm/Transforms/Obfuscator/ArchaicWatermark.h"
 #include "llvm/Transforms/Obfuscator/ObfuscationOptions.h"
 #include "llvm/Transforms/Obfuscator/ObfVerify.h"
 #include "llvm/Transforms/Obfuscator/AntiDecompiler.h"
@@ -198,9 +199,22 @@ ObfuscationPipeline::getOrderingRules() {
 		{}
 	};
 
-	// Anti-decompiler runs last.
+	// Anti-decompiler runs after shield; watermark is planted last so the
+	// plaintext string reference stays visible in the final function body.
 	rules["adec"] = PassOrderingRules{
 		{"mba", "substitution", "split", "sdiff", "bcf", "vcall", "icall", "indbr", "indgv", "flattening", "shield", "strenc"},
+		{"watermark"},
+		{}
+	};
+
+	// Per-function watermark anchors a plaintext .rodata string in the
+	// annotated function. Run after CFG/VM/indirection/shield/adec so those
+	// passes cannot hide or rewrite the direct reference.
+	rules["watermark"] = PassOrderingRules{
+		{"constenc", "mba", "substitution", "shuffle", "structaccess",
+		 "aliasaccess", "split", "sdiff", "bbdup", "fpart", "foutline", "fw",
+		 "bcf", "flattening", "vcall", "icall", "indbr", "indgv", "vm",
+		 "shield", "adec", "strenc"},
 		{},
 		{}
 	};
@@ -551,6 +565,9 @@ void ObfuscationPipeline::buildPipeline(FunctionPassManager& FPM,
 		else if (passName == "vm") {
 			add(VMPass(), passName, false);
 		}
+		else if (passName == "watermark") {
+			add(FunctionWatermarkPass(), passName, false);
+		}
 	}
 
 	if (ObfVerify)
@@ -687,6 +704,11 @@ std::vector<ObfPassEntry> ObfuscationPipeline::getPassEntries(
 				return VMPass().run(F, AM);
 				};
 			E.NeedsSSARepair = true;   // restructures CFG aggressively
+		}
+		else if (passName == "watermark") {
+			E.Run = [](Function& F, FunctionAnalysisManager& AM) {
+				return FunctionWatermarkPass().run(F, AM);
+				};
 		}
 		else {
 			continue; // unknown pass, skip
