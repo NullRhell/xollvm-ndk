@@ -45,6 +45,7 @@ O projeto distribui toolchains integradas e plugins carregáveis. A disponibilid
 | `icall`, `indbr` e `indgv` | [Passes indiretos](https://github.com/YanRhell/xollvm-ndk/blob/Archaic/docs/INDIRECT.md) |
 | Function Partitioning | [Particionamento de funções](https://github.com/YanRhell/xollvm-ndk/blob/Archaic/docs/FUNCTION_PARTITIONING.md) |
 | Function Outline | [Extração de blocos para helpers](https://github.com/YanRhell/xollvm-ndk/blob/Archaic/docs/FUNCTION_OUTLINE.md) |
+| Export stub | [Guia do usuário — stub](https://github.com/YanRhell/xollvm-ndk/blob/Archaic/docs/USER.md#stub) |
 | Shuffle Operations | [Embaralhamento de operações](https://github.com/YanRhell/xollvm-ndk/blob/Archaic/docs/SHUFFLE_OPERATIONS.md) |
 | Struct Access | [Acessos a structs](https://github.com/YanRhell/xollvm-ndk/blob/Archaic/docs/STRUCT_ACCESS.md) |
 | Alias Access | [Acessos por aliases](https://github.com/YanRhell/xollvm-ndk/blob/Archaic/docs/ALIAS_ACCESS.md) |
@@ -94,7 +95,7 @@ Os passes podem ser combinados conforme a função, o escopo e as regras de comp
 | Fluxo de controle | `bcf`, `flattening`, `split`, `indbr` | Alteração da estrutura do grafo de controle e indirecionamento de branches. |
 | Chamadas | `fw`, `icall`, `vcall` | Wrappers por call site, chamadas indiretas e despacho virtual. |
 | Strings e dados | `strenc`, `indgv`, `structaccess`, `aliasaccess` | Criptografia de strings elegíveis e indirecionamento de acessos a dados. |
-| Estrutura de funções | `fpart`, `foutline`, `fmerge`, `bbdup` | Particionamento, extração, combinação e duplicação de estruturas elegíveis. |
+| Estrutura de funções | `fpart`, `foutline`, `fmerge`, `bbdup`, `stub` | Particionamento, extração, combinação e duplicação de estruturas elegíveis. `stub` (`exportstub`) isola o corpo de funções exportadas (`JNI_OnLoad`, `Java_*`) num símbolo interno oculto e deixa o export como trampolim. |
 | Proteção e virtualização | `vm`, `adec`, `shield`, `sdiff` | Virtualização de funções elegíveis e transformações voltadas à análise/decompilação. |
 | Marca por função | `watermark` | Planta um texto em claro no corpo da função anotada, visível no pseudocódigo e nas xrefs do IDA/Ghidra. |
 

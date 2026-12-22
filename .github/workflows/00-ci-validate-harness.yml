@@ -83,6 +83,8 @@ jobs:
         run: python -m unittest utils.test_binary_watermark
       - name: Watermark por função no IR e no binário
         run: python3 utils/test_function_watermark.py --plugin "$PWD/build/Obfuscator.so"
+      - name: Stub de funções exportadas
+        run: python3 utils/test_export_stub.py --plugin "$PWD/build/Obfuscator.so"
 
       - name: Smoke test do Binary Watermarking em ELF
         run: |

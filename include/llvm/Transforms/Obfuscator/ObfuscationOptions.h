@@ -81,6 +81,10 @@ namespace llvm {
 	// per-function annotations remain independent of this global filter.
 	extern llvm::cl::opt<std::string> ObfInclude;
 
+	// When true, every exported defined function (ExternalLinkage +
+	// DefaultVisibility) receives stub(exported=1) unless it opted out.
+	extern llvm::cl::opt<bool> ObfExportStub;
+
 	// Parse a raw comma-separated ordering string into a normalized list:
 	// trim whitespace, lowercase, drop empty entries. Does not validate names.
 	std::vector<std::string> ParsePipelineOrdering(llvm::StringRef raw);

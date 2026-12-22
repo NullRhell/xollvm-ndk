@@ -13,6 +13,7 @@
 #include "llvm/Transforms/Obfuscator/AntiOptimizationShield.h"
 #include "llvm/Transforms/Obfuscator/ArchaicWatermark.h"
 #include "llvm/Transforms/Obfuscator/EHUtils.h"
+#include "llvm/Transforms/Obfuscator/ExportStub.h"
 #include "llvm/Transforms/Obfuscator/FunctionMerging.h"
 #include "llvm/Transforms/Obfuscator/FunctionObfContextAnalysis.h"
 #include "llvm/Transforms/Obfuscator/IRBudget.h"
@@ -618,6 +619,14 @@ namespace llvm {
 
 			if (ObfVerify)
 				MPM.addPass(llvm::obf::ObfVerifyModulePass("strenc"));
+
+			// stub extracts exported bodies before the function driver so the
+			// hidden implementation inherits the remaining obfuscation passes
+			// and the original symbol stays a thin forwarding stub.
+			MPM.addPass(ExportStubModulePass());
+
+			if (ObfVerify)
+				MPM.addPass(llvm::obf::ObfVerifyModulePass("stub"));
 
 			FunctionPassManager FPM;
 			FPM.addPass(ObfuscationFunctionDriverPass());

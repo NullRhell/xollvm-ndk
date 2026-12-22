@@ -146,6 +146,19 @@ namespace llvm {
 		bool validate() const;
 	};
 
+	// Extract a function body into a hidden internal implementation and leave
+	// the original symbol as a thin forwarding stub.
+	//   exported=1  only rewrite ExternalLinkage + DefaultVisibility definitions
+	//   icall=1     also enable icall on the stub and the extracted body
+	struct ExportStubConfig {
+		bool enable = false;
+		bool exportedOnly = false;
+		bool composeICall = false;
+
+		static ExportStubConfig fromPassConfig(const PassConfig& pc);
+		bool validate() const;
+	};
+
 	struct SubstitutionConfig {
 		bool enable = false;
 		int loop = 1;

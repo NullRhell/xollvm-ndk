@@ -116,6 +116,7 @@ set(OBF_SOURCES
   SplitBasicBlock.cpp
   FunctionPartitioning.cpp
   FunctionOutline.cpp
+  ExportStub.cpp
   Flattening.cpp
   MBAUtils.cpp
   MBAObfuscation.cpp

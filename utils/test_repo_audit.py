@@ -97,6 +97,7 @@ def check_docs(cl_opts: set[str], errors: list[str]) -> None:
         "-obf-verify",
         "-obf-seed",
         "-obf-watermark",
+        "-obf-export-stub",
         "-obf-report-dir",
         "-obf-report-json",
         "-obf-pipeline-ordering",
@@ -216,6 +217,8 @@ def check_pass_ids(errors: list[str]) -> None:
         "structaccess",
         "aliasaccess",
         "bbdup",
+        "watermark",
+        "stub",
     ):
         if needed not in ids:
             errors.append(f"PassIds.h missing canonical id {needed}")
@@ -275,6 +278,7 @@ def main() -> int:
         "obf-jni-entry",
         "enable-obfuscation",
         "obf-watermark",
+        "obf-export-stub",
         "obf-seed-manifest",
         "obf-debug",
         "obf-metrics-function",

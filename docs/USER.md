@@ -55,6 +55,7 @@ O pass `aliasaccess` adiciona um slot de ponteiro local para redirecionar loads/
   - [substitution](#substitution)
   - [vcall](#vcall)
   - [foutline](#foutline)
+  - [stub](#stub)
   - [fw](#fw)
   - [indbr](#indbr)
   - [icall](#icall)
@@ -130,6 +131,7 @@ In C++ you can also use the attribute syntax:
 | Function structure | `foutline` | `function-outline`, `functionoutline`, `outline` |
 | Function structure | `fpart` | `function-partitioning`, `functionpartitioning`, `partition` |
 | Function structure | `bbdup` | `bb-dup`, `blockdup` |
+| Function structure | `stub` | `exportstub`, `export-stub`, `export_stub` |
 | Call hardening | `vcall` | — |
 | Call indirection | `fw` | `functionwrapper`, `function-wrapper`, `funcwrap` |
 | CFG | `indbr` | `ibr`, `indirectbr`, `indirect-br` |
@@ -344,6 +346,7 @@ special-case IR; a recognized entry point does not override those pass-level saf
 | `-obf-vm-allow-antidebug-bypass` | off | Emit the `__OBF_DISABLE_ANTIDEBUG` environment-variable escape hatch in the VM anti-debug gate. CI/testing only. |
 | `-obf-metrics-function=<name>` | empty | With `-passes=obf-metrics`, emit metrics only for this exact function name. |
 | `-obf-metrics-include-decls` | off | With `-passes=obf-metrics`, also emit metrics for declarations. |
+| `-obf-export-stub` | off | Automatically apply `stub(exported=1)` to every defined function with `ExternalLinkage` and `DefaultVisibility`. Internal, static, and hidden functions are left unchanged. `noobf` / `obf: none` still opt a function out. |
 
 ### Whole translation unit (`-obf-default`)
 
@@ -823,6 +826,44 @@ binary boundary. Every extraction introduces a real call, so avoid hot paths and
 runtime cost. See [Function Outline](FUNCTION_OUTLINE.md) for the eligibility rules.
 
 Runs after `fpart` and before BCF, flattening, indirect calls/branches, and VM.
+
+---
+
+### stub
+
+Aliases: `exportstub`, `export-stub`, `export_stub`.
+
+Moves the real body of a function into an anonymous `InternalLinkage` + `noinline` implementation (`.obf.impl.<hex>`, which becomes `sub_XXXX` after `strip`) and rebuilds the original symbol as a thin forwarding stub. LLVM requires default visibility on local-linkage symbols; internal linkage already keeps the implementation out of `.dynsym`. External callers, `.dynsym` exports, and the ABI stay on the original name (`JNI_OnLoad`, `Java_*`, or any `JNIEXPORT` / default-visibility symbol). The pass runs before the rest of the function pipeline so later passes (`flattening`, `mba`, `icall`, `vm`, …) obfuscate the extracted implementation. The stub itself keeps `icall` when that pass was enabled, so the forward call can be indirected and IDA/Ghidra need not show a direct `BL sub_XXXX` from the export.
+
+| Key | Default | Meaning |
+|---|---:|---|
+| `exported` | 0 | When `1`, stub only `ExternalLinkage` + `DefaultVisibility` definitions. Internal/static/hidden functions are skipped. |
+| `icall` | 0 | When `1`, also enable `icall` on the stub and on the extracted implementation. |
+
+Per-function annotation (stubs that function even if it is internal):
+
+```c
+__attribute__((annotate("obf: stub")))
+JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved) {
+    return JNI_VERSION_1_6;
+}
+```
+
+Automatic exported-only mode for a whole module:
+
+```bash
+# Every exported function, without annotating JNI_OnLoad / Java_* one by one:
+-mllvm -obf-default="stub(exported=1),icall,flattening,mba"
+-mllvm -obf-export-stub
+```
+
+```c
+__attribute__((annotate("obf: stub(exported=1), icall, flattening, mba")))
+```
+
+Combining `stub` with `icall` is the intended pairing: `stub` runs first, then `icall` hides the stub's call to the internal implementation. `flattening` / `mba` then rewrite that implementation, not the two-instruction export.
+
+The pass skips declarations, intrinsics, varargs, naked functions, `available_externally`, obfuscator-generated helpers, `inalloca` / `preallocated` / Swift error parameters, coroutine IR, and functions whose basic blocks are referenced by `blockaddress`. `main` can be stubbed when it is selected. Debug builds (`-g`) move the `DISubprogram` onto the implementation so the verifier stays clean.
 
 ---
 

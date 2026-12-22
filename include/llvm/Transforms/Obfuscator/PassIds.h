@@ -13,7 +13,7 @@ namespace llvm::obf {
 			"flattening", "bcf", "split", "fpart", "substitution", "mba", "fw", "vcall",
 			"strenc", "aes_stub", "sdiff", "adec", "shield", "vm", "constenc",
 			 "fmerge", "indbr", "icall", "indgv", "shuffle", "structaccess", "aliasaccess", "bbdup", "foutline",
-			 "watermark"
+			 "watermark", "stub"
 		};
 		return Ids;
 	}
@@ -37,6 +37,9 @@ namespace llvm::obf {
 		if (S == "foutline" || S == "function-outline" ||
 		    S == "functionoutline" || S == "outline")
 			return "foutline";
+		if (S == "stub" || S == "exportstub" || S == "export-stub" ||
+		    S == "export_stub")
+			return "stub";
 		if (S == "mba")
 			return "mba";
 		if (S == "bcf")
