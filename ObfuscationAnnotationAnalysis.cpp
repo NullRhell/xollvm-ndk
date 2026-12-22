@@ -236,6 +236,14 @@ ObfuscationAnnotationAnalysis::run(Module& M, ModuleAnalysisManager& MAM) {
 		errs() << "[obf] -obf-default: " << ObfDefault << " ("
 		       << DefaultConfig.passes.size() << " pass(es))\n";
 
+	ObfuscationConfig ExportStubOnly;
+	if (ObfExportStub) {
+		ExportStubOnly = AnnotationParser::parseAnnotationString(
+			"obf: stub(exported=1)");
+		if (ObfVerbose)
+			errs() << "[obf] -obf-export-stub: stub(exported=1) on exported functions\n";
+	}
+
 	for (Function& F : M) {
 		if (F.isDeclaration())
 			continue;
@@ -277,6 +285,13 @@ ObfuscationAnnotationAnalysis::run(Module& M, ModuleAnalysisManager& MAM) {
 		if (ObfAll.empty() && !JNIEntryConfig.passes.empty() && !Naked &&
 		    isJNIEntryPoint(F) && !excludedByName(F) && includedByName(F))
 			Cfg = mergeOver(JNIEntryConfig, Cfg);
+
+		// Module-wide exported stubbing. Applied after other policies so an
+		// explicit stub(...) annotation can still override exported/icall.
+		// Internal/static/hidden functions are not selected by this flag.
+		if (!ExportStubOnly.passes.empty() && !Naked &&
+		    F.hasExternalLinkage() && F.hasDefaultVisibility())
+			Cfg = mergeOver(ExportStubOnly, Cfg);
 
 		if (!Cfg.passes.empty())
 			Out.PerFunction[&F] = std::move(Cfg);

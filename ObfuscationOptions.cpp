@@ -124,6 +124,13 @@ cl::opt<std::string> llvm::ObfExclude(
 	         "are still honored. Empty = no filter."),
 	cl::init(""));
 
+cl::opt<bool> llvm::ObfExportStub(
+	"obf-export-stub",
+	cl::desc("Automatically stub every exported function "
+	         "(ExternalLinkage + DefaultVisibility) with stub(exported=1). "
+	         "Internal/static functions are left unchanged."),
+	cl::init(false));
+
 cl::opt<std::string> llvm::ObfInclude(
 	"obf-include",
 	cl::desc("Comma-separated exact linkage names selected for -obf-default. "

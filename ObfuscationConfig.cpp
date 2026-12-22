@@ -361,6 +361,16 @@ bool AnnotationParser::validatePassConfig(const PassConfig& config) {
 
 	// These three related passes intentionally expose a small, explicit option
 	// surface. Reject misspelled knobs instead of silently running defaults.
+	if (config.passName == "stub") {
+		for (const auto& KV : config.params) {
+			if (KV.first != "exported" && KV.first != "icall") {
+				errs() << "Error: unknown parameter '" << KV.first
+				       << "' for pass 'stub'\n";
+				return false;
+			}
+		}
+	}
+
 	if (config.passName == "indbr" || config.passName == "icall" ||
 	    config.passName == "indgv") {
 		static const char* Common[] = {
@@ -2027,6 +2037,32 @@ bool ShieldConfig::validate() const {
 	return true;
 
 }
+
+// ============================================================================
+// stub / exportstub
+// ============================================================================
+
+ExportStubConfig ExportStubConfig::fromPassConfig(const PassConfig& pc) {
+	ExportStubConfig cfg;
+	cfg.enable = pc.enabled;
+	auto GetBool = [&](const char* Key, bool& Dst) {
+		auto It = pc.params.find(Key);
+		if (It == pc.params.end())
+			return;
+		bool V = false;
+		if (!parseBoolLoose(It->second, V)) {
+			errs() << "stub: invalid boolean for " << Key << "\n";
+			cfg.enable = false;
+			return;
+		}
+		Dst = V;
+	};
+	GetBool("exported", cfg.exportedOnly);
+	GetBool("icall", cfg.composeICall);
+	return cfg;
+}
+
+bool ExportStubConfig::validate() const { return true; }
 
 // ============================================================================
 // indbr / icall / indgv

@@ -9,6 +9,7 @@
 #include "llvm/Transforms/Obfuscator/SplitBasicBlock.h"
 #include "llvm/Transforms/Obfuscator/FunctionPartitioning.h"
 #include "llvm/Transforms/Obfuscator/FunctionOutline.h"
+#include "llvm/Transforms/Obfuscator/ExportStub.h"
 #include "llvm/Transforms/Obfuscator/Substitution.h"
 #include "llvm/Transforms/Obfuscator/ShuffleOperations.h"
 #include "llvm/Transforms/Obfuscator/StructAccess.h"
@@ -40,6 +41,18 @@ using namespace llvm;
 std::unordered_map<std::string, ObfuscationPipeline::PassOrderingRules>
 ObfuscationPipeline::getOrderingRules() {
 	std::unordered_map<std::string, PassOrderingRules> rules;
+
+	// stub / exportstub extracts the real body before any other function
+	// transform so later passes obfuscate the hidden implementation, while
+	// icall on the stub can hide the forward call.
+	rules["stub"] = PassOrderingRules{
+		{},
+		{"constenc", "mba", "substitution", "shuffle", "structaccess",
+		 "aliasaccess", "split", "sdiff", "bbdup", "fpart", "foutline",
+		 "bcf", "flattening", "fw", "vcall", "icall", "indbr", "indgv",
+		 "vm", "shield", "adec"},
+		{}
+	};
 
 	// fmerge is module-only (like strenc) and actually runs first of all,
 	// before the function pipeline (see ObfuscationModulePass in
@@ -487,7 +500,10 @@ void ObfuscationPipeline::buildPipeline(FunctionPassManager& FPM,
 			continue; // module pass only
 		}
 
-		if (passName == "constenc") {
+		if (passName == "stub") {
+			add(ExportStubPass(), passName, false);
+		}
+		else if (passName == "constenc") {
 			add(ConstEncPass(), passName, false);
 		}
 		else if (passName == "mba") {
@@ -582,7 +598,12 @@ std::vector<ObfPassEntry> ObfuscationPipeline::getPassEntries(
 		E.Name = passName;
 		E.NeedsSSARepair = false;
 
-		if (passName == "constenc") {
+		if (passName == "stub") {
+			E.Run = [](Function& F, FunctionAnalysisManager& AM) {
+				return ExportStubPass().run(F, AM);
+				};
+		}
+		else if (passName == "constenc") {
 			E.Run = [](Function& F, FunctionAnalysisManager& AM) {
 				return ConstEncPass().run(F, AM);
 				};

@@ -88,6 +88,8 @@
 #define OBF_FLATTEN     OBF("flattening")
 #define OBF_CONSTENC    OBF("constenc")
 #define OBF_FMERGE      OBF("fmerge")
+#define OBF_STUB        OBF("stub")
+#define OBF_EXPORT_STUB OBF("stub(exported=1)")
 
 /*===----------------------------------------------------------------------===*\
 |*  SPEC SYNTAX                                                               *|
@@ -301,6 +303,22 @@
  *   keysplit [0/1]                (1)   split the key across segments
  *
  *   e.g.  OBF("strenc(cipher=chacha, min=4)")
+ *--------------------------------------------------------------------------*/
+
+/*----------------------------------------------------------------------------
+ * stub                    alias: exportstub              Export Function Stub
+ *   Moves the real body into an internal noinline implementation
+ *   (.obf.impl.<hex> / sub_XXXX after strip) and leaves the original
+ *   symbol as a thin forwarding stub. Runs first so later passes obfuscate
+ *   the implementation. Combine with icall to hide the stub's forward call.
+ *
+ *   exported [0/1] (0)  only stub ExternalLinkage + DefaultVisibility defs
+ *   icall    [0/1] (0)  also enable icall on the stub and the implementation
+ *
+ *   e.g.  OBF("stub")
+ *   e.g.  OBF("stub(exported=1), icall, flattening, mba")
+ *   CLI:  -obf-export-stub   (same as stub(exported=1) on every export)
+ *         -obf-default="stub(exported=1),icall"
  *--------------------------------------------------------------------------*/
 
 /*----------------------------------------------------------------------------
