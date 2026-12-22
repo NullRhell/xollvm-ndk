@@ -17,6 +17,7 @@
 #include "llvm/IR/PassManager.h"
 #include "llvm/Support/Debug.h"
 #include "llvm/Support/raw_ostream.h"
+#include <cctype>
 
 #include "llvm/Transforms/Obfuscator/VMPass.h"
 #include "llvm/Transforms/Obfuscator/VMPass_Impl.h"
@@ -43,9 +44,32 @@ VMPassConfig VMPassConfig::fromPassConfig(const PassConfig& PC) {
 	// attacker's opt-O3 folded the light-preset VM output smaller than the
 	// unobfuscated baseline it was hiding. Anyone who wants the same bundle
 	// can spell it out explicitly.)
-	auto It = PC.params.find("preset");
-	if (It != PC.params.end()) {
-		const std::string& P = It->second;
+	auto findParam = [&](StringRef K) -> const std::string* {
+		auto It = PC.params.find(K.str());
+		if (It != PC.params.end())
+			return &It->second;
+		std::string Want = K.lower();
+		for (const auto& KV : PC.params) {
+			if (StringRef(KV.first).lower() == Want)
+				return &KV.second;
+		}
+		return nullptr;
+	};
+	auto parseBool = [](const std::string& In) {
+		std::string S = In;
+		for (char& C : S)
+			C = (char)std::tolower((unsigned char)C);
+		if (S == "1" || S == "true" || S == "yes" || S == "on")
+			return true;
+		if (S == "0" || S == "false" || S == "no" || S == "off")
+			return false;
+		return In != "0" && In != "false";
+	};
+
+	if (const std::string* PresetVal = findParam("preset")) {
+		std::string P = *PresetVal;
+		for (char& C : P)
+			C = (char)std::tolower((unsigned char)C);
 		if (P == "medium") {
 			// current defaults; explicit for readability + stability
 			Cfg.obfRegIdx = true;
@@ -97,12 +121,12 @@ VMPassConfig VMPassConfig::fromPassConfig(const PassConfig& PC) {
 	}
 
 	auto getUInt = [&](StringRef K, unsigned& O) {
-		auto It = PC.params.find(K.str());
-		if (It != PC.params.end()) O = (unsigned)std::stoul(It->second);
+		if (const std::string* V = findParam(K))
+			O = (unsigned)std::stoul(*V);
 		};
 	auto getBool = [&](StringRef K, bool& O) {
-		auto It = PC.params.find(K.str());
-		if (It != PC.params.end()) O = (It->second != "0" && It->second != "false");
+		if (const std::string* V = findParam(K))
+			O = parseBool(*V);
 		};
 	getUInt("minBlocks", Cfg.minBlocks);
 	getUInt("maxBlocks", Cfg.maxBlocks);

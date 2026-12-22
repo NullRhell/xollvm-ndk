@@ -9,7 +9,8 @@ cl::opt<uint64_t> llvm::ObfSeed("obf-seed",
 	cl::init(0));
 
 cl::opt<bool> llvm::ObfDeterministic("obf-deterministic",
-	cl::desc("If true and -obf-seed is not provided"),
+	cl::desc("When -obf-seed is omitted or 0, derive a stable module seed "
+	         "from the module identifier instead of OS entropy."),
 	cl::init(false));
 
 cl::opt<bool> llvm::ObfVerbose("obf-verbose",

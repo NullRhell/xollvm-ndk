@@ -35,7 +35,7 @@ namespace llvm::obf {
 			return "vcall";
 		if (S == "strenc")
 			return "strenc";
-		if (S == "aes_stub")
+		if (S == "aes_stub" || S == "strenc_stub")
 			return "aes_stub";
 		if (S == "adec" || S == "antidecompiler" || S == "anti-decompiler")
 			return "adec";

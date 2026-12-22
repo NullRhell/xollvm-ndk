@@ -5,6 +5,7 @@
 #include "llvm/Transforms/Obfuscator/PassIds.h"
 #include "llvm/Transforms/Obfuscator/ObfuscationOptions.h"
 
+#include "llvm/ADT/StringRef.h"
 #include "llvm/IR/Function.h"
 #include "llvm/Support/raw_ostream.h"
 #include <algorithm>
@@ -12,6 +13,7 @@
 #include <stdexcept>
 #include <cctype>
 #include <initializer_list>
+#include <limits>
 
 using namespace llvm;
 
@@ -47,8 +49,8 @@ std::vector<std::string> ObfuscationConfig::getEnabledPasses() const {
 // ============================================================================
 
 std::string AnnotationParser::extractObfuscationSpec(const std::string& annotation) {
-	// Handle "obf:" prefix
-	std::regex obfPrefixRe(R"(obf\s*:\s*(.+))");
+	// Handle "obf:" prefix (case-insensitive: "OBF:", "Obf :", ...).
+	std::regex obfPrefixRe(R"(obf\s*:\s*(.+))", std::regex::icase);
 	std::smatch m;
 
 	if (std::regex_search(annotation, m, obfPrefixRe)) {
@@ -185,32 +187,67 @@ ObfuscationConfig AnnotationParser::parseAnnotationString(
 		passSpecs.push_back(current);
 	}
 
-	// Parse each pass specification
+	auto parseBudgetUInt = [](StringRef Raw, unsigned& Out) -> bool {
+		Raw = Raw.trim();
+		if (Raw.empty())
+			return false;
+		unsigned long long V = 0;
+		if (Raw.getAsInteger(10, V))
+			return false;
+		if (V > std::numeric_limits<unsigned>::max())
+			return false;
+		Out = static_cast<unsigned>(V);
+		return true;
+	};
+
+	auto applyBudgetKey = [&](StringRef Key, StringRef Val) -> bool {
+		std::string K = Key.trim().lower();
+		unsigned N = 0;
+		if (K == "budget" || K == "budgetmultiplier") {
+			if (!parseBudgetUInt(Val, N)) {
+				errs() << "Error parsing budget parameters: invalid value '"
+				       << Val.trim() << "'\n";
+				return true;
+			}
+			config.budgetMultiplier = N;
+			return true;
+		}
+		if (K == "budgetmax") {
+			if (!parseBudgetUInt(Val, N)) {
+				errs() << "Error parsing budget parameters: invalid value '"
+				       << Val.trim() << "'\n";
+				return true;
+			}
+			config.budgetHardCap = N;
+			return true;
+		}
+		return false;
+	};
+
+	// Parse each pass specification. Standalone budget tokens
+	// (`budget=40`, `budgetMax=50000`, `budgetMultiplier=40`) are accepted
+	// here so the documented annotation syntax actually takes effect.
 	for (const auto& passSpec : passSpecs) {
+		StringRef Spec = StringRef(passSpec).trim();
+		if (Spec.equals_insensitive("none") || Spec.equals_insensitive("noobf"))
+			continue;
+		auto Eq = Spec.find('=');
+		if (Eq != StringRef::npos && Spec.find('(') == StringRef::npos) {
+			if (applyBudgetKey(Spec.take_front(Eq), Spec.drop_front(Eq + 1)))
+				continue;
+		}
+
 		PassConfig pc = parsePassConfig(passSpec);
 		if (pc.enabled && validatePassConfig(pc)) {
 			config.passes.push_back(pc);
 		}
 	}
 
-
-
-
-	// Parse top-level budget params (not per-pass).
-	// Annotation syntax: obf: budget=40, budgetMax=50000, mba(...), bcf(...)
-	// Budget params can appear as standalone tokens in the annotation.
+	// Nested budget params on any pass token, e.g. mba(budget=40).
+	// Last occurrence wins, matching annotation merge semantics.
 	for (const auto& pc : config.passes) {
-		try {
-			if (pc.params.count("budget"))
-				config.budgetMultiplier = (unsigned)std::stoul(pc.params.at("budget"));
-			if (pc.params.count("budgetMax"))
-				config.budgetHardCap = (unsigned)std::stoul(pc.params.at("budgetMax"));
-			if (pc.params.count("budgetMultiplier"))
-				config.budgetMultiplier = (unsigned)std::stoul(pc.params.at("budgetMultiplier"));
-		}
-		catch (const std::exception& e) {
-			errs() << "Error parsing budget parameters: " << e.what() << "\n";
-		}
+		for (const auto& KV : pc.params)
+			applyBudgetKey(KV.first, KV.second);
 	}
 
 	return config;
@@ -235,6 +272,10 @@ ObfuscationConfig AnnotationParser::parseAnnotations(Function* F) {
 	// Parse each annotation and merge
 	for (const auto& ann : annotations) {
 		if (ObfVerbose) errs() << "  Parsing: '" << ann << "'\n";
+
+		StringRef AnnRef = StringRef(ann).trim();
+		if (AnnRef.equals_insensitive("noobf"))
+			continue;
 
 		ObfuscationConfig parsedConfig = parseAnnotationString(ann);
 
@@ -323,6 +364,35 @@ static bool parseBoolLoose(const std::string& In, bool& Out) {
 	return false;
 }
 
+// Historical parsers treated every value other than "0" as true. Keep that
+// fallback for unknown tokens, but honor documented false spellings.
+static bool parseBoolCompat(const std::string& In) {
+	bool Out = false;
+	if (parseBoolLoose(In, Out))
+		return Out;
+	return In != "0";
+}
+
+static std::unordered_map<std::string, std::string>
+lowerParamKeys(const std::unordered_map<std::string, std::string>& In) {
+	std::unordered_map<std::string, std::string> Out;
+	Out.reserve(In.size());
+	for (const auto& KV : In)
+		Out[toLowerCopy(KV.first)] = KV.second;
+	return Out;
+}
+
+static const std::string* findParam(
+	const std::unordered_map<std::string, std::string>& P,
+	std::initializer_list<const char*> Keys) {
+	for (const char* Key : Keys) {
+		auto It = P.find(Key);
+		if (It != P.end())
+			return &It->second;
+	}
+	return nullptr;
+}
+
 // ============================================================================
 // Bogus control flow
 // ============================================================================
@@ -330,17 +400,15 @@ static bool parseBoolLoose(const std::string& In, bool& Out) {
 BCFConfig BCFConfig::fromPassConfig(const PassConfig& pc) {
 	BCFConfig cfg;
 	cfg.enable = pc.enabled;
+	auto P = lowerParamKeys(pc.params);
 
 	try {
-		if (pc.params.count("prob")) {
-			cfg.prob = std::stoi(pc.params.at("prob"));
-		}
-		if (pc.params.count("loop")) {
-			cfg.loop = std::stoi(pc.params.at("loop"));
-		}
-		if (pc.params.count("maxBlocks")) {
-			cfg.maxBlocks = std::stoi(pc.params.at("maxBlocks"));
-		}
+		if (const std::string* V = findParam(P, {"prob"}))
+			cfg.prob = std::stoi(*V);
+		if (const std::string* V = findParam(P, {"loop"}))
+			cfg.loop = std::stoi(*V);
+		if (const std::string* V = findParam(P, {"maxblocks", "max"}))
+			cfg.maxBlocks = std::stoi(*V);
 	}
 	catch (const std::exception& e) {
 		errs() << "Error parsing BCF parameters: " << e.what() << "\n";
@@ -486,10 +554,10 @@ SplitConfig SplitConfig::fromPassConfig(const PassConfig& pc) {
 	SplitConfig cfg;
 	cfg.enable = pc.enabled;
 
+	auto P = lowerParamKeys(pc.params);
 	try {
-		if (pc.params.count("num")) {
-			cfg.num = std::stoi(pc.params.at("num"));
-		}
+		if (const std::string* V = findParam(P, {"num", "n"}))
+			cfg.num = std::stoi(*V);
 	}
 	catch (const std::exception& e) {
 		errs() << "Error parsing Split parameters: " << e.what() << "\n";
@@ -520,14 +588,12 @@ SubstitutionConfig SubstitutionConfig::fromPassConfig(const PassConfig& pc) {
 	SubstitutionConfig cfg;
 	cfg.enable = pc.enabled;
 
+	auto P = lowerParamKeys(pc.params);
 	try {
-		if (pc.params.count("loop")) {
-			cfg.loop = std::stoi(pc.params.at("loop"));
-		}
-		if (pc.params.count("maxSites")) {
-			cfg.maxSites = (unsigned)std::stoul(pc.params.at("maxSites"));
-
-		}
+		if (const std::string* V = findParam(P, {"loop"}))
+			cfg.loop = std::stoi(*V);
+		if (const std::string* V = findParam(P, {"maxsites", "max", "sites"}))
+			cfg.maxSites = (unsigned)std::stoul(*V);
 	}
 	catch (const std::exception& e) {
 		errs() << "Error parsing Substitution parameters: " << e.what() << "\n";
@@ -562,25 +628,21 @@ bool SubstitutionConfig::validate() const {
 ConstEncConfig ConstEncConfig::fromPassConfig(const PassConfig& pc) {
 	ConstEncConfig cfg;
 	cfg.enable = pc.enabled;
+	auto P = lowerParamKeys(pc.params);
 
 	try {
-		if (pc.params.count("prob")) {
-			cfg.prob = std::stoi(pc.params.at("prob"));
-		}
-		if (pc.params.count("maxSites")) {
-			cfg.maxSites = (unsigned)std::stoul(pc.params.at("maxSites"));
-		}
-		if (pc.params.count("minAbs")) {
-			cfg.minAbs = (unsigned)std::stoul(pc.params.at("minAbs"));
-		}
-		if (pc.params.count("encInt"))
-			cfg.encInt = (pc.params.at("encInt") != "0");
-		if (pc.params.count("encFP"))
-			cfg.encFP = (pc.params.at("encFP") != "0");
-		if (pc.params.count("wrapMBA"))
-			cfg.wrapMBA = (pc.params.at("wrapMBA") != "0");
-		if (pc.params.count("wrapMba"))
-			cfg.wrapMBA = (pc.params.at("wrapMba") != "0");
+		if (const std::string* V = findParam(P, {"prob"}))
+			cfg.prob = std::stoi(*V);
+		if (const std::string* V = findParam(P, {"maxsites"}))
+			cfg.maxSites = (unsigned)std::stoul(*V);
+		if (const std::string* V = findParam(P, {"minabs"}))
+			cfg.minAbs = (unsigned)std::stoul(*V);
+		if (const std::string* V = findParam(P, {"encint"}))
+			cfg.encInt = parseBoolCompat(*V);
+		if (const std::string* V = findParam(P, {"encfp"}))
+			cfg.encFP = parseBoolCompat(*V);
+		if (const std::string* V = findParam(P, {"wrapmba"}))
+			cfg.wrapMBA = parseBoolCompat(*V);
 	}
 	catch (const std::exception& e) {
 		errs() << "Error parsing ConstEnc parameters: " << e.what() << "\n";
@@ -614,12 +676,13 @@ bool ConstEncConfig::validate() const {
 MBAConfig MBAConfig::fromPassConfig(const PassConfig& pc) {
 	MBAConfig cfg;
 	cfg.enable = pc.enabled;
+	auto Params = lowerParamKeys(pc.params);
 	try {
 		// preset=<light|medium|high|max>: shortcut bundle applied BEFORE the
 		// explicit knobs below, so any explicit param in the annotation overrides
 		// the preset (same convention as the vm pass).
-		if (pc.params.count("preset")) {
-			const std::string& P = pc.params.at("preset");
+		if (const std::string* PresetVal = findParam(Params, {"preset"})) {
+			const std::string P = toLowerCopy(*PresetVal);
 			if (P == "light") {
 				// Cheapest: basic MBA rewriting only, no inflation.
 				cfg.prob = 40; cfg.maxDepth = 1;
@@ -651,69 +714,50 @@ MBAConfig MBAConfig::fromPassConfig(const PassConfig& pc) {
 			// whatever explicit knobs the annotation sets.
 		}
 
-		if (pc.params.count("prob")) {
-			cfg.prob = std::stoi(pc.params.at("prob"));
-		}
-		if (pc.params.count("depth")) {
-			cfg.maxDepth = (unsigned)std::stoul(pc.params.at("depth"));
-		}
-		if (pc.params.count("maxDepth")) {
-			cfg.maxDepth = (unsigned)std::stoul(pc.params.at("maxDepth"));
-
-		}
-		if (pc.params.count("maxSites")) {
-			cfg.maxSites = (unsigned)std::stoul(pc.params.at("maxSites"));
-
-		}
+		if (const std::string* V = findParam(Params, {"prob"}))
+			cfg.prob = std::stoi(*V);
+		if (const std::string* V = findParam(Params, {"maxdepth", "depth"}))
+			cfg.maxDepth = (unsigned)std::stoul(*V);
+		if (const std::string* V = findParam(Params, {"maxsites"}))
+			cfg.maxSites = (unsigned)std::stoul(*V);
 
 		// Advanced MBA
-		if (pc.params.count("linearTermsMin"))
-			cfg.linearTermsMin = (unsigned)std::stoul(pc.params.at("linearTermsMin"));
-		if (pc.params.count("linearTermsMax"))
-			cfg.linearTermsMax = (unsigned)std::stoul(pc.params.at("linearTermsMax"));
-		// short aliases
-		if (pc.params.count("termsMin"))
-			cfg.linearTermsMin = (unsigned)std::stoul(pc.params.at("termsMin"));
-		if (pc.params.count("termsMax"))
-			cfg.linearTermsMax = (unsigned)std::stoul(pc.params.at("termsMax"));
+		if (const std::string* V = findParam(Params, {"termsmin", "lineartermsmin"}))
+			cfg.linearTermsMin = (unsigned)std::stoul(*V);
+		if (const std::string* V = findParam(Params, {"termsmax", "lineartermsmax"}))
+			cfg.linearTermsMax = (unsigned)std::stoul(*V);
 
-		if (pc.params.count("enableNonLinear"))
-			cfg.enableNonLinear = (pc.params.at("enableNonLinear") != "0");
-		if (pc.params.count("nonLinearWeight"))
-			cfg.nonLinearWeight = (unsigned)std::stoul(pc.params.at("nonLinearWeight"));
-		if (pc.params.count("nonLinearProb"))
-			cfg.nonLinearWeight = (unsigned)std::stoul(pc.params.at("nonLinearProb"));
+		if (const std::string* V = findParam(Params, {"enablenonlinear"}))
+			cfg.enableNonLinear = parseBoolCompat(*V);
+		if (const std::string* V = findParam(Params, {"nonlinearprob", "nonlinearweight"}))
+			cfg.nonLinearWeight = (unsigned)std::stoul(*V);
 
-		if (pc.params.count("enableLayered"))
-			cfg.enableLayered = (pc.params.at("enableLayered") != "0");
-		if (pc.params.count("layeredWindow"))
-			cfg.layeredWindow = (unsigned)std::stoul(pc.params.at("layeredWindow"));
-		if (pc.params.count("layeredBudget"))
-			cfg.layeredBudget = (unsigned)std::stoul(pc.params.at("layeredBudget"));
+		if (const std::string* V = findParam(Params, {"enablelayered"}))
+			cfg.enableLayered = parseBoolCompat(*V);
+		if (const std::string* V = findParam(Params, {"layeredwindow"}))
+			cfg.layeredWindow = (unsigned)std::stoul(*V);
+		if (const std::string* V = findParam(Params, {"layeredbudget"}))
+			cfg.layeredBudget = (unsigned)std::stoul(*V);
 
 		// Input-derived zeros (V1)
-		if (pc.params.count("enableInputZero"))
-			cfg.enableInputZero = (pc.params.at("enableInputZero") != "0");
-		if (pc.params.count("inputZero"))
-			cfg.enableInputZero = (pc.params.at("inputZero") != "0");
-		if (pc.params.count("inputZeroWeight"))
-			cfg.inputZeroWeight = (unsigned)std::stoul(pc.params.at("inputZeroWeight"));
-		if (pc.params.count("inputZeroReplace"))
-			cfg.inputZeroReplace = (pc.params.at("inputZeroReplace") != "0");
-		if (pc.params.count("inputZeroCount"))
-			cfg.inputZeroCount = (unsigned)std::stoul(pc.params.at("inputZeroCount"));
+		if (const std::string* V = findParam(Params, {"inputzero", "enableinputzero"}))
+			cfg.enableInputZero = parseBoolCompat(*V);
+		if (const std::string* V = findParam(Params, {"inputzeroweight"}))
+			cfg.inputZeroWeight = (unsigned)std::stoul(*V);
+		if (const std::string* V = findParam(Params, {"inputzeroreplace"}))
+			cfg.inputZeroReplace = parseBoolCompat(*V);
+		if (const std::string* V = findParam(Params, {"inputzerocount"}))
+			cfg.inputZeroCount = (unsigned)std::stoul(*V);
 
 		// SLE pool (V2)
-		if (pc.params.count("enableSle"))
-			cfg.enableSle = (pc.params.at("enableSle") != "0");
-		if (pc.params.count("sle"))
-			cfg.enableSle = (pc.params.at("sle") != "0");
-		if (pc.params.count("sleWeight"))
-			cfg.sleWeight = (unsigned)std::stoul(pc.params.at("sleWeight"));
-		if (pc.params.count("sleCount"))
-			cfg.sleCount = (unsigned)std::stoul(pc.params.at("sleCount"));
-		if (pc.params.count("sleReplace"))
-			cfg.sleReplace = (pc.params.at("sleReplace") != "0");
+		if (const std::string* V = findParam(Params, {"sle", "enablesle"}))
+			cfg.enableSle = parseBoolCompat(*V);
+		if (const std::string* V = findParam(Params, {"sleweight"}))
+			cfg.sleWeight = (unsigned)std::stoul(*V);
+		if (const std::string* V = findParam(Params, {"slecount"}))
+			cfg.sleCount = (unsigned)std::stoul(*V);
+		if (const std::string* V = findParam(Params, {"slereplace"}))
+			cfg.sleReplace = parseBoolCompat(*V);
 	}
 	catch (const std::exception& e) {
 		errs() << "Error parsing MBA parameters: " << e.what() << "\n";
@@ -793,13 +837,14 @@ bool MBAConfig::validate() const {
 SemanticDiffusionConfig SemanticDiffusionConfig::fromPassConfig(const PassConfig& pc) {
 	SemanticDiffusionConfig cfg;
 	cfg.enable = pc.enabled;
+	auto P = lowerParamKeys(pc.params);
 	try {
-		auto it = pc.params.find("prob");
-		if (it != pc.params.end()) cfg.prob = std::stoi(it->second);
-		it = pc.params.find("slots");
-		if (it != pc.params.end()) cfg.slots = std::stoi(it->second);
-		it = pc.params.find("maxSites");
-		if (it != pc.params.end()) cfg.maxSites = std::stoi(it->second);
+		if (const std::string* V = findParam(P, {"prob"}))
+			cfg.prob = std::stoi(*V);
+		if (const std::string* V = findParam(P, {"slots"}))
+			cfg.slots = std::stoi(*V);
+		if (const std::string* V = findParam(P, {"maxsites", "max", "sites"}))
+			cfg.maxSites = std::stoi(*V);
 	}
 	catch (const std::exception& e) {
 		errs() << "Error parsing SemanticDiffusion parameters: " << e.what() << "\n";
@@ -827,53 +872,51 @@ StringEncryptionConfig
 StringEncryptionConfig::fromPassConfig(const PassConfig& pc) {
 	StringEncryptionConfig cfg;
 	cfg.enable = pc.enabled;
+	auto P = lowerParamKeys(pc.params);
 
 	try {
-		// minlen / minLength / min  � minimum string length
-		for (StringRef key : {"minlen", "minlength", "min"}) {
-			if (pc.params.count(key.str())) {
-				cfg.minLength = std::stoi(pc.params.at(key.str()));
-				break;
-			}
-		}
+		// minlen / minLength / min — minimum string length
+		if (const std::string* V = findParam(P, {"minlen", "minlength", "min"}))
+			cfg.minLength = std::stoi(*V);
 
-		// aes=0|1  � enable/disable AES-CTR. The explicit aes= knob opts out of the
+		// aes=0|1  — enable/disable AES-CTR. The explicit aes= knob opts out of the
 		// chacha default entirely: aes=1 selects AES, aes=0 selects the XOR fallback.
 		// cipher= below still overrides (it is parsed later).
-		if (pc.params.count("aes")) {
-			cfg.useAES = (pc.params.at("aes") != "0");
+		if (const std::string* V = findParam(P, {"aes"})) {
+			cfg.useAES = parseBoolCompat(*V);
 			cfg.useChaCha = false;
 		}
 
-		// keysplit=0|1  � split key across segments (default: 1)
-		if (pc.params.count("keysplit"))
-			cfg.keySplit = (pc.params.at("keysplit") != "0");
+		// keysplit=0|1  — split key across segments (default: 1)
+		if (const std::string* V = findParam(P, {"keysplit"}))
+			cfg.keySplit = parseBoolCompat(*V);
 
 		// cipher=chacha|aes|xor  (default: chacha, tableless). aes -> AES-128-CTR;
 		// xor -> legacy single-byte fallback.
-		if (pc.params.count("cipher")) {
-			const std::string& v = pc.params.at("cipher");
+		if (const std::string* V = findParam(P, {"cipher"})) {
+			const std::string v = toLowerCopy(*V);
 			if (v == "chacha")   { cfg.useChaCha = true;  cfg.useAES = true;  }
 			else if (v == "aes") { cfg.useChaCha = false; cfg.useAES = true;  }
 			else if (v == "xor") { cfg.useChaCha = false; cfg.useAES = false; }
+			else {
+				errs() << "[strenc] invalid cipher=" << *V
+					<< " (expected chacha, aes, or xor); ignored\n";
+			}
 		}
 
 		// skipfmt / skipformat = 0|1  (default: 1) — skip strings containing '%'.
 		// encfmt / encryptformat is the inverse alias: encfmt=1 → skipFormat=false.
 		auto boolParam = [&](std::initializer_list<const char*> keys,
 		                     bool& out, bool invert) {
-			for (const char* key : keys) {
-				auto it = pc.params.find(key);
-				if (it == pc.params.end()) continue;
-				bool v = false;
-				if (!parseBoolLoose(it->second, v)) {
-					errs() << "[strenc] invalid " << key << "=" << it->second
-						<< " (expected 0/1, true/false, on/off, yes/no); ignored\n";
-					return;
-				}
-				out = invert ? !v : v;
+			const std::string* Val = findParam(P, keys);
+			if (!Val) return;
+			bool v = false;
+			if (!parseBoolLoose(*Val, v)) {
+				errs() << "[strenc] invalid " << *keys.begin() << "=" << *Val
+					<< " (expected 0/1, true/false, on/off, yes/no); ignored\n";
 				return;
 			}
+			out = invert ? !v : v;
 		};
 		boolParam({"skipfmt", "skipformat"}, cfg.skipFormat, false);
 		boolParam({"encfmt", "encryptformat"}, cfg.skipFormat, true);
@@ -930,8 +973,12 @@ FunctionMergingConfig FunctionMergingConfig::fromPassConfig(const PassConfig& pc
 	try {
 		// group=NAME  — bucket label. Stored raw (case preserved), so look it
 		// up from the original (non-lowercased) params map.
-		if (pc.params.count("group"))
-			cfg.group = pc.params.at("group");
+		for (const auto& KV : pc.params) {
+			if (toLowerCopy(KV.first) == "group") {
+				cfg.group = KV.second;
+				break;
+			}
+		}
 
 		if (P.count("chunk")) getU("chunk", cfg.chunk);
 		if (P.count("c"))     getU("c", cfg.chunk);
@@ -1025,66 +1072,68 @@ unsigned AntiDecompilerConfig::effectiveStrength(std::string_view techName) cons
 AntiDecompilerConfig AntiDecompilerConfig::fromPassConfig(const PassConfig& pc) {
 	AntiDecompilerConfig cfg;
 	cfg.enable = pc.enabled;
+	auto P = lowerParamKeys(pc.params);
 
 	try {
-		if (pc.params.count("prob"))
-			cfg.prob = std::stoi(pc.params.at("prob"));
-		if (pc.params.count("maxSites"))
-			cfg.maxSites = (unsigned)std::stoul(pc.params.at("maxSites"));
-		if (pc.params.count("strength"))
-			cfg.strength = (unsigned)std::stoul(pc.params.at("strength"));
+		if (const std::string* V = findParam(P, {"prob"}))
+			cfg.prob = std::stoi(*V);
+		if (const std::string* V = findParam(P, {"maxsites"}))
+			cfg.maxSites = (unsigned)std::stoul(*V);
+		if (const std::string* V = findParam(P, {"strength"}))
+			cfg.strength = (unsigned)std::stoul(*V);
 
-		// Individual toggles (0/1 or true/false)
-		auto boolParam = [&](const char* key) -> std::optional<bool> {
-			auto it = pc.params.find(key);
-			if (it == pc.params.end()) return std::nullopt;
-			return it->second != "0" && it->second != "false";
-			};
+		auto boolParam = [&](std::initializer_list<const char*> keys) -> std::optional<bool> {
+			const std::string* Val = findParam(P, keys);
+			if (!Val) return std::nullopt;
+			return parseBoolCompat(*Val);
+		};
 
-		if (auto v = boolParam("indirectBr"))      cfg.enableIndirectBr = *v;
-		if (auto v = boolParam("asmAntiDisasm"))    cfg.enableAsmAntiDisasm = *v;
-		if (auto v = boolParam("stackPollution"))   cfg.enableStackPollution = *v;
-		if (auto v = boolParam("deadCodeDecoys"))   cfg.enableDeadCodeDecoys = *v;
-		if (auto v = boolParam("callObfuscation"))  cfg.enableCallObfuscation = *v;
-		if (auto v = boolParam("aliasConfusion"))   cfg.enableAliasConfusion = *v;
-		if (auto v = boolParam("fakeLoop"))         cfg.enableFakeLoop = *v;
-		if (auto v = boolParam("rdtscStretch"))     cfg.enableRdtscStretch = *v;
-		if (auto v = boolParam("constLaunder"))     cfg.enableConstLaunder = *v;
+		if (auto v = boolParam({"indirectbr", "enableindirectbr", "ibr"}))
+			cfg.enableIndirectBr = *v;
+		if (auto v = boolParam({"asmantidisasm", "enableasmantidisasm", "asm"}))
+			cfg.enableAsmAntiDisasm = *v;
+		if (auto v = boolParam({"stackpollution", "enablestackpollution", "stack"}))
+			cfg.enableStackPollution = *v;
+		if (auto v = boolParam({"deadcodedecoys", "enabledeadcodedecoys", "decoy"}))
+			cfg.enableDeadCodeDecoys = *v;
+		if (auto v = boolParam({"callobfuscation", "enablecallobfuscation", "call"}))
+			cfg.enableCallObfuscation = *v;
+		if (auto v = boolParam({"aliasconfusion", "enablealiasconfusion", "alias"}))
+			cfg.enableAliasConfusion = *v;
+		if (auto v = boolParam({"fakeloop", "enablefakeloop", "loop"}))
+			cfg.enableFakeLoop = *v;
+		if (auto v = boolParam({"rdtscstretch", "enablerdtscstretch", "rdtsc"}))
+			cfg.enableRdtscStretch = *v;
+		if (auto v = boolParam({"constlaunder", "enableconstlaunder", "clndr"}))
+			cfg.enableConstLaunder = *v;
 
-		// Shorthand aliases
-		if (auto v = boolParam("asm"))    cfg.enableAsmAntiDisasm = *v;
-		if (auto v = boolParam("ibr"))    cfg.enableIndirectBr = *v;
-		if (auto v = boolParam("decoy"))  cfg.enableDeadCodeDecoys = *v;
-		if (auto v = boolParam("alias"))  cfg.enableAliasConfusion = *v;
-		if (auto v = boolParam("loop"))   cfg.enableFakeLoop = *v;
-		if (auto v = boolParam("rdtsc"))  cfg.enableRdtscStretch = *v;
-		if (auto v = boolParam("clndr"))  cfg.enableConstLaunder = *v;
+		if (const std::string* V = findParam(P, {"asmprob"}))
+			cfg.asmProb = std::stoi(*V);
+		if (const std::string* V = findParam(P, {"ibrprob"}))
+			cfg.ibrProb = std::stoi(*V);
+		if (const std::string* V = findParam(P, {"decoyprob"}))
+			cfg.decoyProb = std::stoi(*V);
+		if (const std::string* V = findParam(P, {"callprob"}))
+			cfg.callProb = std::stoi(*V);
+		if (const std::string* V = findParam(P, {"aliasprob"}))
+			cfg.aliasProb = std::stoi(*V);
+		if (const std::string* V = findParam(P, {"fakeloopprob"}))
+			cfg.fakeLoopProb = std::stoi(*V);
+		if (const std::string* V = findParam(P, {"rdtscprob"}))
+			cfg.rdtscProb = std::stoi(*V);
+		if (const std::string* V = findParam(P, {"constlaunderprob"}))
+			cfg.constLaunderProb = std::stoi(*V);
 
-		// Per-technique probability overrides.
-		if (pc.params.count("asmProb"))      cfg.asmProb      = std::stoi(pc.params.at("asmProb"));
-		if (pc.params.count("ibrProb"))      cfg.ibrProb      = std::stoi(pc.params.at("ibrProb"));
-		if (pc.params.count("decoyProb"))    cfg.decoyProb    = std::stoi(pc.params.at("decoyProb"));
-		if (pc.params.count("callProb"))     cfg.callProb     = std::stoi(pc.params.at("callProb"));
-		if (pc.params.count("aliasProb"))    cfg.aliasProb    = std::stoi(pc.params.at("aliasProb"));
-		if (pc.params.count("fakeLoopProb")) cfg.fakeLoopProb = std::stoi(pc.params.at("fakeLoopProb"));
-		if (pc.params.count("rdtscProb"))    cfg.rdtscProb    = std::stoi(pc.params.at("rdtscProb"));
-		if (pc.params.count("constLaunderProb"))
-			cfg.constLaunderProb = std::stoi(pc.params.at("constLaunderProb"));
+		if (const std::string* V = findParam(P, {"decoystrength"}))
+			cfg.decoyStrength = std::stoi(*V);
+		if (const std::string* V = findParam(P, {"stackstrength"}))
+			cfg.stackStrength = std::stoi(*V);
 
-		// Per-technique strength overrides.
-		if (pc.params.count("decoyStrength"))
-			cfg.decoyStrength = std::stoi(pc.params.at("decoyStrength"));
-		if (pc.params.count("stackStrength"))
-			cfg.stackStrength = std::stoi(pc.params.at("stackStrength"));
+		if (const std::string* V = findParam(P, {"gadgets"}))
+			cfg.gadgetsFile = *V;
+		if (const std::string* V = findParam(P, {"asminline"}))
+			cfg.inlineAsm = *V;
 
-		// External gadget JSON path.
-		if (pc.params.count("gadgets"))
-			cfg.gadgetsFile = pc.params.at("gadgets");
-		// Inline ad-hoc asm gadgets (';' separated raw bodies).
-		if (pc.params.count("asmInline"))
-			cfg.inlineAsm = pc.params.at("asmInline");
-
-		// Technique / category filters (comma separated).
 		auto splitCsv = [](const std::string& s) {
 			std::vector<std::string> out;
 			std::string cur;
@@ -1098,10 +1147,10 @@ AntiDecompilerConfig AntiDecompilerConfig::fromPassConfig(const PassConfig& pc) 
 			if (!cur.empty()) out.push_back(cur);
 			return out;
 		};
-		if (pc.params.count("techniques"))
-			cfg.techniquesAllowed = splitCsv(pc.params.at("techniques"));
-		if (pc.params.count("categories"))
-			cfg.categoriesAllowed = splitCsv(pc.params.at("categories"));
+		if (const std::string* V = findParam(P, {"techniques"}))
+			cfg.techniquesAllowed = splitCsv(*V);
+		if (const std::string* V = findParam(P, {"categories"}))
+			cfg.categoriesAllowed = splitCsv(*V);
 	}
 	catch (const std::exception& e) {
 		errs() << "Error parsing AntiDecompiler parameters: " << e.what() << "\n";
@@ -1162,33 +1211,33 @@ bool AntiDecompilerConfig::validate() const {
 VirtualCallConfig VirtualCallConfig::fromPassConfig(const PassConfig& pc) {
 	VirtualCallConfig cfg;
 	cfg.enable = pc.enabled;
+	auto P = lowerParamKeys(pc.params);
 
 	try {
-		if (pc.params.count("prob")) {
-			cfg.prob = std::stoi(pc.params.at("prob"));
-		}
-		if (pc.params.count("maxSites")) {
-			cfg.maxSites = (unsigned)std::stoul(pc.params.at("maxSites"));
-		}
+		if (const std::string* V = findParam(P, {"prob"}))
+			cfg.prob = std::stoi(*V);
+		if (const std::string* V = findParam(P, {"maxsites", "max", "sites"}))
+			cfg.maxSites = (unsigned)std::stoul(*V);
 
+		if (const std::string* V = findParam(P, {"opaquevtablenames", "opaquenames"}))
+			cfg.opaqueVTableNames = parseBoolCompat(*V);
+		if (const std::string* V = findParam(P, {"adddecoyentries", "decoys"}))
+			cfg.addDecoyEntries = parseBoolCompat(*V);
+		if (const std::string* V = findParam(P, {"decoymin"}))
+			cfg.decoyMin = (unsigned)std::stoul(*V);
+		if (const std::string* V = findParam(P, {"decoymax"}))
+			cfg.decoyMax = (unsigned)std::stoul(*V);
 
-		if (pc.params.count("opaqueVTableNames")) cfg.opaqueVTableNames = (pc.params.at("opaqueVTableNames") != "0");
-		if (pc.params.count("opaqueNames")) cfg.opaqueVTableNames = (pc.params.at("opaqueNames") != "0");
+		if (const std::string* V = findParam(P, {"varyindexpercallsite", "varyindex"}))
+			cfg.varyIndexPerCallsite = parseBoolCompat(*V);
+		if (const std::string* V = findParam(P, {"indexstrength"}))
+			cfg.indexStrength = (unsigned)std::stoul(*V);
 
-		if (pc.params.count("addDecoyEntries")) cfg.addDecoyEntries = (pc.params.at("addDecoyEntries") != "0");
-		if (pc.params.count("decoys")) cfg.addDecoyEntries = (pc.params.at("decoys") != "0");
-		if (pc.params.count("decoyMin")) cfg.decoyMin = (unsigned)std::stoul(pc.params.at("decoyMin"));
-		if (pc.params.count("decoyMax")) cfg.decoyMax = (unsigned)std::stoul(pc.params.at("decoyMax"));
+		if (const std::string* V = findParam(P, {"mergevtables", "merge"}))
+			cfg.mergeVTables = parseBoolCompat(*V);
 
-		if (pc.params.count("varyIndexPerCallsite")) cfg.varyIndexPerCallsite = (pc.params.at("varyIndexPerCallsite") != "0");
-		if (pc.params.count("varyIndex")) cfg.varyIndexPerCallsite = (pc.params.at("varyIndex") != "0");
-		if (pc.params.count("indexStrength")) cfg.indexStrength = (unsigned)std::stoul(pc.params.at("indexStrength"));
-
-		if (pc.params.count("mergeVTables")) cfg.mergeVTables = (pc.params.at("mergeVTables") != "0");
-		if (pc.params.count("merge")) cfg.mergeVTables = (pc.params.at("merge") != "0");
-
-		if (pc.params.count("encryptTable")) cfg.encryptTable = (pc.params.at("encryptTable") != "0");
-		if (pc.params.count("encTable")) cfg.encryptTable = (pc.params.at("encTable") != "0");
+		if (const std::string* V = findParam(P, {"encrypttable", "enctable"}))
+			cfg.encryptTable = parseBoolCompat(*V);
 	}
 	catch (const std::exception& e) {
 		errs() << "Error parsing VirtualCall parameters: " << e.what() << "\n";
@@ -1228,18 +1277,18 @@ bool VirtualCallConfig::validate() const {
 ShieldConfig ShieldConfig::fromPassConfig(const PassConfig& pc) {
 	ShieldConfig cfg;
 	cfg.enable = pc.enabled;
-	auto& P = pc.params;
+	auto P = lowerParamKeys(pc.params);
 	try {
-		if (P.count("maxSites"))
-			cfg.maxSites = std::stoul(P.at("maxSites"));
-		if (P.count("volatile"))
-			cfg.volatileBarriers = (P.at("volatile") != "0");
-		if (P.count("identity"))
-			cfg.opaqueIdentities = (P.at("identity") != "0");
-		if (P.count("dse"))
-			cfg.deadStoreProtect = (P.at("dse") != "0");
-		if (P.count("cfg"))
-			cfg.cfgGuards = (P.at("cfg") != "0");
+		if (const std::string* V = findParam(P, {"maxsites"}))
+			cfg.maxSites = std::stoul(*V);
+		if (const std::string* V = findParam(P, {"volatile", "volatilebarriers"}))
+			cfg.volatileBarriers = parseBoolCompat(*V);
+		if (const std::string* V = findParam(P, {"identity", "opaqueidentities"}))
+			cfg.opaqueIdentities = parseBoolCompat(*V);
+		if (const std::string* V = findParam(P, {"dse", "deadstoreprotect"}))
+			cfg.deadStoreProtect = parseBoolCompat(*V);
+		if (const std::string* V = findParam(P, {"cfg", "cfgguards"}))
+			cfg.cfgGuards = parseBoolCompat(*V);
 	}
 	catch (const std::exception& e) {
 		errs() << "Error parsing Shield parameters: " << e.what() << "\n";
@@ -1264,25 +1313,20 @@ IndirectSiteConfig IndirectSiteConfig::fromPassConfig(const PassConfig& pc,
 	const char* passLabel) {
 	IndirectSiteConfig cfg;
 	cfg.enable = pc.enabled;
+	auto P = lowerParamKeys(pc.params);
 	bool probSet = false;
 	bool sitesSet = false;
 	try {
-		if (pc.params.count("prob")) {
-			cfg.prob = std::stoi(pc.params.at("prob"));
+		if (const std::string* V = findParam(P, {"prob"})) {
+			cfg.prob = std::stoi(*V);
 			probSet = true;
 		}
-		if (pc.params.count("maxSites")) {
-			cfg.maxSites = (unsigned)std::stoul(pc.params.at("maxSites"));
-			sitesSet = true;
-		} else if (pc.params.count("max")) {
-			cfg.maxSites = (unsigned)std::stoul(pc.params.at("max"));
-			sitesSet = true;
-		} else if (pc.params.count("sites")) {
-			cfg.maxSites = (unsigned)std::stoul(pc.params.at("sites"));
+		if (const std::string* V = findParam(P, {"maxsites", "max", "sites"})) {
+			cfg.maxSites = (unsigned)std::stoul(*V);
 			sitesSet = true;
 		}
-		if (pc.params.count("level"))
-			cfg.level = (unsigned)std::stoul(pc.params.at("level"));
+		if (const std::string* V = findParam(P, {"level"}))
+			cfg.level = (unsigned)std::stoul(*V);
 
 		if (cfg.level && !probSet) {
 			if (cfg.level == 1) cfg.prob = 40;
@@ -1295,12 +1339,10 @@ IndirectSiteConfig IndirectSiteConfig::fromPassConfig(const PassConfig& pc,
 			else cfg.maxSites = 0;
 		}
 
-		std::string Scope;
-		if (pc.params.count("scope"))
-			Scope = pc.params.at("scope");
-		for (char& C : Scope)
-			C = (char)std::tolower((unsigned char)C);
-		cfg.moduleScope = (Scope == "module" || Scope == "mod");
+		if (const std::string* V = findParam(P, {"scope"})) {
+			std::string Scope = toLowerCopy(*V);
+			cfg.moduleScope = (Scope == "module" || Scope == "mod");
+		}
 	}
 	catch (const std::exception& e) {
 		errs() << "Error parsing " << passLabel << " parameters: " << e.what() << "\n";
