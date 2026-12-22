@@ -1,7 +1,7 @@
 name: "Build • Reusable"
 
-# Reusable build for ONE stock-LLVM version. Called by release.yml once per
-# supported LLVM major (22, 23). Produces, for that version:
+# Reusable build for ONE stock-LLVM version. Called by build-llvm21.yml
+# (and any future caller) with llvm_major / llvm_ref. Produces, for that version:
 #   * toolchain  — stock LLVM + clang/opt with the obfuscator linked in
 #                  statically (LLVM_EXTERNAL_PROJECTS extension), Linux + Windows.
 #   * plugin       — loadable Obfuscator.so (-fpass-plugin), Linux.
@@ -15,7 +15,7 @@ on:
         required: true
         type: string
       llvm_ref:
-        description: 'Stock LLVM branch or tag to build against (e.g. release/22.x)'
+        description: 'Stock LLVM branch or tag to build against (e.g. llvmorg-21.1.8)'
         required: true
         type: string
 

@@ -365,7 +365,7 @@ providing an at-a-glance view of which pass caused which CFG change.
 
 ### HTML generator
 
-`llvm/utils/obfuscator/obf_report_html.py` consumes `obf_report.json` and emits a single
+`utils/obf_report_html.py` consumes `obf_report.json` and emits a single
 self-contained HTML file.
 
 Available renderers (`--renderer`):
@@ -442,8 +442,8 @@ When in doubt:
 
 Options:
 
-- `-obf-strip-debug`: remove debug metadata (explicit opt-in).
-- `-obf-debug-synthetic`: mark inserted instructions as synthetic debug info where possible.
+- `-obf-strip-debug` and `-obf-debug-synthetic` are **not implemented** on this branch.
+- Per-pass knobs such as `fmerge(stripDbg=1)` still control debug metadata where documented.
 
 The `DebugInfoPreserver` utility should be used by passes that:
 - Clone instructions.

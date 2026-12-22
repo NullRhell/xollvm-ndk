@@ -36,6 +36,7 @@ This guide explains how to **enable and tune** the obfuscation pipeline, how to 
   - [adec](#adec)
   - [vm](#vm)
   - [strenc](#strenc)
+  - [fmerge](#fmerge)
 - [Choosing an obfuscation strategy](#choosing-an-obfuscation-strategy)
 - [Troubleshooting](#troubleshooting)
 
@@ -104,6 +105,8 @@ In C++ you can also use the attribute syntax:
 | Post-hardening | `adec` | `anti-decompiler`, `antidecompiler` |
 | Virtualisation | `vm` | `virtualize`, `virt` |
 | Module-only | `strenc` | — |
+| Module-only | `fmerge` | `funcmerge`, `merge` |
+| Module-only (AES stub) | `aes_stub` | `strenc_stub` |
 
 Aliases are case-insensitive. Canonical IDs in reports and manifests are always the canonical form.
 
@@ -119,7 +122,7 @@ Aliases are case-insensitive. Canonical IDs in reports and manifests are always 
 
 ### Parameter parsing rules
 
-- Keys are `[A-Za-z0-9_]` (no dashes).
+- Keys are `[A-Za-z0-9_]` (no dashes) and are matched case-insensitively.
 - Values can be:
   - unquoted: `maxSites=200`
   - quoted: `tag="hello world"`
@@ -224,6 +227,12 @@ opt -passes=obf-metrics -S test.ll -o /dev/null > metrics.jsonl
 | `-obf-default=<spec>` | empty (off) | Apply `<spec>` to every eligible defined function. Same grammar as an `obf:` annotation, with or without the `obf:` prefix. Explicit `obf:` annotations merge on top (their params win). Empty preserves annotation-only behaviour. |
 | `-obf-exclude=<substrs>` | empty | Comma-separated substrings of the linkage name. Matching functions do not receive `-obf-default`. Explicit `obf:` annotations on them are still honored. |
 | `-obf-all=<spec>` | empty (off) | Replace annotations entirely with `<spec>` (does not merge). Takes precedence over `-obf-default`. |
+| `-enable-obfuscation` | off | Inject the module obfuscation pass at the start of clang's pipeline. Hidden flag; pass it as `-mllvm -enable-obfuscation`. |
+| `-obf-no-skips` | off | Escalate any skip (eligibility, budget, cap) to a fatal error. Intended for tests. |
+| `-obf-debug` | off | Enable per-function debug context (`FunctionObfContext`). |
+| `-obf-vm-allow-antidebug-bypass` | off | Emit the `getenv("__OBF_DISABLE_ANTIDEBUG")` escape hatch in the VM anti-debug gate. CI/testing only. |
+| `-obf-metrics-function=<name>` | empty | When running `-passes=obf-metrics`, emit metrics only for this exact function name. |
+| `-obf-metrics-include-decls` | off | Also emit metrics for function declarations. |
 
 ### Whole translation unit (`-obf-default`)
 
@@ -319,15 +328,12 @@ Both override modes still run conflict checks.
 
 | Option | Default | Meaning |
 |---|---:|---|
-| `-obf-seed-manifest=<path>` | "" | Write a JSON seed manifest (base/module/function/pass seeds) to stderr if set to `-`, else to the given path. |
+| `-obf-seed-manifest` | off | Print the per-function/per-pass seed manifest to stderr. This flag is boolean; it does not take a file path. |
 | `-obf-seed-manifest-md` | off | Also emit per-pass seed manifest into LLVM IR metadata (`obf.seed.manifest.<passId>`). |
 
 ### Debug info
 
-| Option | Default | Meaning |
-|---|---:|---|
-| `-obf-strip-debug` | off | Strip debug metadata from obfuscated functions only. |
-| `-obf-debug-synthetic` | on | Assign synthetic line-0 debug locations to obfuscation-inserted instructions so source steppers do not jump erratically. |
+The flags `-obf-strip-debug` and `-obf-debug-synthetic` are not implemented on this branch. Debug-info handling is left to individual passes (for example `fmerge(stripDbg=1)`).
 
 ### Shield auto-enable
 
@@ -388,7 +394,7 @@ This produces:
 ### Generate the HTML viewer
 
 ```bash
-python llvm/utils/obfuscator/obf_report_html.py \
+python utils/obf_report_html.py \
   --json obf_report/obf_report.json \
   --out  obf_report/obf_report.html \
   --renderer dot
@@ -564,9 +570,10 @@ semantically equivalent (but structurally different) idiom sequences.
 
 | Key | Default | Range | Meaning |
 |---|---:|---:|---|
-| `prob` | 50 | 0–100 | Probability (%) to substitute at a candidate site. |
 | `loop` | 1 | 1–10 | Number of substitution rounds. |
 | `maxSites` / `max` / `sites` | 0 | 0–100000 | Cap on number of substituted sites (0 = auto). |
+
+This pass has no `prob` knob: every eligible site is a candidate on each round, subject to `maxSites` and the IR budget.
 
 Example:
 
@@ -727,6 +734,8 @@ sub-blocks connected with unconditional branches.
 |---|---:|---:|---|
 | `num` / `n` | 5 | 2–10 | Split factor. Higher values create more blocks. |
 
+
+
 Example:
 
 ```c
@@ -767,7 +776,7 @@ injects fake edges into the CFG to confuse decompilers and CFG analysis tools.
 |---|---:|---:|---|
 | `prob` | 30 | 0–100 | Site probability (%). |
 | `loop` | 1 | 1–10 | Number of application rounds. |
-| `maxBlocks` / `max` | 5000 | 0–100000 | Hard maximum block count (safety valve). |
+| `maxBlocks` / `max` | 0 (auto) | 0–100000 | Hard maximum block count (safety valve). `0` deixa o passe escolher o limite. |
 
 Example:
 
@@ -883,7 +892,6 @@ The easiest way in is a **preset** bundle; explicit knobs override it:
 
 | `preset=` | Gives you |
 |---|---|
-| `light` | Structural virtualisation only. |
 | `medium` | Today's defaults (bit-identical to a bare `vm`). |
 | `high` | `medium` + structural hardening + threaded & IP-keyed dispatch. |
 | `max` | The strongest tier — everything below, plus a private, metamorphic engine per function, `handlerVariants=4`, and `handlerDecoys=2` (28 static + live decoy handlers on the plain engine; the inner nested engine layer from `nestedVM=1` skips decoys). |
@@ -892,7 +900,7 @@ Common knobs (see VM.md for the full list):
 
 | Key | Default | Range | Meaning |
 |---|---:|---:|---|
-| `preset` | — | light/medium/high/max | Canned knob bundle (above). |
+| `preset` | — | medium/high/max | Canned knob bundle (above). `light` is ignored. |
 | `minBlocks` | 1 | 1–∞ | Skip virtualisation if the function has fewer than N basic blocks. |
 | `maxBlocks` | 400 | 0–∞ | Skip virtualisation if the function has more than N blocks (0 = no limit). |
 | `obfRegIdx` | 1 | 0/1 | XOR every register-index byte in the bytecode with a compile-time salt. |
@@ -972,9 +980,11 @@ cipher (or `keysplit`), it is applied to every encrypted string in the module.
 | Key | Default | Range | Meaning |
 |---|---:|---:|---|
 | `minlen` / `minLength` / `min` | 4 | 1–100 | Minimum string length to encrypt. |
-| `cipher` | `chacha` | `aes`/`chacha`/`xor` | Cipher selection (see above). `chacha` is the default and wins over `aes`. |
+| `cipher` | `chacha` | `aes`/`chacha`/`xor` | Cipher selection (see above). `chacha` is the default and wins over `aes`. Case-insensitive. |
 | `aes` | 1 | 0/1 | Shorthand toggle for the AES path. Explicit `aes=1` selects AES over the `chacha` default; `cipher=` still overrides. |
 | `keysplit` | 1 | 0/1 | AES path only — split the 176-byte AES round-key schedule across module segments so the full key never appears contiguously. |
+| `skipfmt` / `skipformat` | 1 | 0/1 | Skip printf-style strings that contain `%`. |
+| `encfmt` / `encryptformat` | 0 | 0/1 | Inverse of `skipfmt`: `encfmt=1` encrypts format strings. |
 
 Example:
 
@@ -986,6 +996,20 @@ void init(void) { puts("confidential string"); }
 // Opt into AES-128-CTR
 __attribute__((annotate("obf: strenc(minlen=4,cipher=aes)")))
 void init2(void) { puts("another secret"); }
+```
+
+---
+
+### fmerge
+
+`fmerge` is a **module-only** pass. It merges annotated functions into a super-function dispatched by a selector. See [FMERGE.md](FMERGE.md) for eligibility, groups, and knobs (`group`, `chunk`, `dispatch`, `minInsts`, `maxInsts`, `opaqueSel`, `thunkAddrTaken`, `launderSel`).
+
+```c
+__attribute__((annotate("obf: fmerge(group=auth)")))
+int check_a(int x);
+
+__attribute__((annotate("obf: fmerge(group=auth)")))
+int check_b(int x);
 ```
 
 ---

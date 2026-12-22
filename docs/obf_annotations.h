@@ -283,10 +283,12 @@
  *   Encrypts string literals; a runtime stub decrypts them lazily. This is a
  *   module-level pass — annotate any one function to enable it module-wide.
  *
- *   min|minlen|minLength [1-100]  (?)  only encrypt strings this long or more
- *   cipher   {chacha|aes|xor}     (aes)  cipher family (chacha = tableless)
+ *   min|minlen|minLength [1-100]  (4)  only encrypt strings this long or more
+ *   cipher   {chacha|aes|xor}     (chacha)  cipher family (chacha = tableless)
  *   aes      [0/1]                (1)   enable AES-CTR (ignored if cipher set)
  *   keysplit [0/1]                (1)   split the key across segments
+ *   skipfmt|skipformat [0/1]      (1)   skip printf-style strings containing '%'
+ *   encfmt|encryptformat [0/1]    (0)   inverse of skipfmt
  *
  *   e.g.  OBF("strenc(cipher=chacha, min=4)")
  *--------------------------------------------------------------------------*/
@@ -365,10 +367,10 @@
  *   Compiles the function to bytecode run by an embedded interpreter. The
  *   strongest (and heaviest) technique.
  *
- *   preset  [light|medium|high|max]  canned knob bundle, applied before the
+ *   preset  [medium|high|max]  canned knob bundle, applied before the
  *                            explicit knobs below (which still override it).
- *                            max = full stack + a private metamorphic engine
- *                            per function.
+ *                            `light` is ignored (removed). max = full stack
+ *                            + a private metamorphic engine per function.
  *   minBlocks        (1)     don't virtualize below this many blocks
  *   maxBlocks        (400)   don't virtualize above this (0 = no limit)
  *   handlerVariants  [1-64] (3)  polymorphic handler-body variants (1 = off);

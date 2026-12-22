@@ -29,13 +29,13 @@ Mode-specific:
 
 | Build | Also needs |
 |---|---|
-| Static extension (toolchain) | A checkout of **stock LLVM** (`release/22.x` **or** `release/23.x`) and an **external `clang`** on `PATH` (see the cycle note below) |
-| Loadable plugin | An **installed LLVM 22 or 23** with CMake config + dev headers (`llvm-22-dev` / `llvm-23-dev`) and `clang-22` / `clang-23` |
+| Static extension (toolchain) | A checkout of **stock LLVM** `llvmorg-21.1.8` (NDK r30) and an **external `clang`** on `PATH` (see the cycle note below) |
+| Loadable plugin | An **installed LLVM 21.1.8** with CMake config + dev headers (`llvm-21-dev`) and `clang-21` |
 
 > [!NOTE]
-> xollvm supports **LLVM 22 and 23** from the same sources — the version is detected at compile
-> time (`LLVM_VERSION_MAJOR`), no flags to set. Every command below that pins `release/22.x`
-> works identically with `release/23.x`. Changes are validated against both before merge.
+> This branch targets **LLVM 21.1.8** (Android NDK r30). The plugin entry also
+> accepts LLVM 22 headers (`llvm/Plugins/PassPlugin.h`) when that major is detected
+> at compile time, but the documented NDK toolchain is 21.1.8.
 
 ### The external-clang requirement (static extension only)
 
@@ -43,7 +43,7 @@ The AES runtime stub is compiled to LLVM bitcode by `clang`. When the obfuscator
 the tools (`LINK_INTO_TOOLS`), it **cannot** use the in-tree `clang` being built — that would form a
 dependency cycle (`clang` → `LLVMExtensions` → `Obfuscator` → aes → `clang`). So the build uses a
 **separate, already-installed `clang`** found on `PATH`. Any reasonably recent clang works; its
-bitcode is read by the LLVM 22/23 you're building (LLVM reads older bitcode).
+bitcode is read by the LLVM 21 you're building (LLVM reads older bitcode).
 
 - **Linux:** `sudo apt-get install -y clang` (or `clang-NN`)
 - **Windows:** `choco install llvm` (provides `C:\Program Files\LLVM\bin\clang.exe`)
@@ -57,8 +57,8 @@ Builds `clang`, `opt`, etc. with the obfuscator compiled in.
 
 ```bash
 # stock LLVM + xollvm side by side
-git clone --depth 1 --branch release/22.x https://github.com/llvm/llvm-project
-git clone https://github.com/und3ath/xollvm
+git clone --depth 1 --branch llvmorg-21.1.8 https://github.com/llvm/llvm-project
+git clone https://github.com/YanRhell/xollvm-ndk.git xollvm
 
 sudo apt-get install -y ninja-build cmake python3 clang    # external clang for the aes stub
 
@@ -99,8 +99,8 @@ Trim `LLVM_TARGETS_TO_BUILD` to what you need (e.g. just `X86`) for a much faste
 From an **x64 Native Tools** developer prompt (or after `choco install llvm ninja`):
 
 ```bat
-git clone --depth 1 --branch release/22.x https://github.com/llvm/llvm-project
-git clone https://github.com/und3ath/xollvm
+git clone --depth 1 --branch llvmorg-21.1.8 https://github.com/llvm/llvm-project
+git clone https://github.com/YanRhell/xollvm-ndk.git xollvm
 
 cmake -S llvm-project\llvm -B build -G Ninja ^
   -DCMAKE_BUILD_TYPE=Release ^
@@ -129,23 +129,20 @@ cmake --build build --target install-distribution
 
 ## 3. Loadable plugin — `Obfuscator.so` (Linux / macOS)
 
-Builds only the pass, against an **installed** LLVM 22 or 23. No LLVM source build needed — fast.
+Builds only the pass, against an **installed** LLVM 21.1.8. No LLVM source build needed — fast.
 
 ```bash
-# Ubuntu 24.04 has no clang-22/llvm-22 in its default repos; add apt.llvm.org:
-wget -qO llvm.sh https://apt.llvm.org/llvm.sh && chmod +x llvm.sh && sudo ./llvm.sh 22
-sudo apt-get install -y ninja-build clang-22 llvm-22 llvm-22-dev
+# Ubuntu 24.04 has no clang-21/llvm-21 in its default repos; add apt.llvm.org:
+wget -qO llvm.sh https://apt.llvm.org/llvm.sh && chmod +x llvm.sh && sudo ./llvm.sh 21
+sudo apt-get install -y ninja-build clang-21 llvm-21 llvm-21-dev
 
-git clone https://github.com/und3ath/xollvm
+git clone https://github.com/YanRhell/xollvm-ndk.git xollvm
 cmake -S xollvm -B build -G Ninja \
-  -DLLVM_DIR=/usr/lib/llvm-22/lib/cmake/llvm \
-  -DCMAKE_C_COMPILER=clang-22 -DCMAKE_CXX_COMPILER=clang++-22 \
+  -DLLVM_DIR=/usr/lib/llvm-21/lib/cmake/llvm \
+  -DCMAKE_C_COMPILER=clang-21 -DCMAKE_CXX_COMPILER=clang++-21 \
   -DCMAKE_BUILD_TYPE=Release
 ninja -C build Obfuscator            # -> build/Obfuscator.so
 ```
-
-> On distros that already ship LLVM 22 (e.g. Ubuntu 26.04), the `llvm.sh` step is unnecessary —
-> just `apt-get install llvm-22-dev clang-22`.
 
 ---
 
@@ -172,7 +169,7 @@ clang -O0 -emit-llvm -S ann.c -o ann.ll
 **Loadable plugin** — load the `.so`:
 
 ```bash
-opt-22 -load-pass-plugin=./build/Obfuscator.so -passes=obfuscation ann.ll -S -o ann.obf.ll
+opt-21 -load-pass-plugin=./build/Obfuscator.so -passes=obfuscation ann.ll -S -o ann.obf.ll
 ```
 
 `@secret` should grow substantially; an unannotated function is left untouched.
@@ -183,7 +180,7 @@ opt-22 -load-pass-plugin=./build/Obfuscator.so -passes=obfuscation ann.ll -S -o 
 
 | Symptom | Cause / fix |
 |---|---|
-| `Unable to locate package clang-22 / llvm-22-dev` | Ubuntu 24.04 default repos lack LLVM 22. Add apt.llvm.org: `sudo ./llvm.sh 22` (see §3). |
+| `Unable to locate package clang-21 / llvm-21-dev` | Ubuntu 24.04 default repos lack LLVM 21. Add apt.llvm.org: `sudo ./llvm.sh 21` (see §3). |
 | `fatal error: aes_stub_bc.inc: No such file` | The AES stub header wasn't generated before compile. Make sure you built with the current `CMakeLists.txt` (the dependency ordering is handled by `add_dependencies(obj.Obfuscator aes_stub_inc)`). Reconfigure from clean. |
 | `aes stub: external clang not found` | No `clang` on `PATH` for the stub. Install one (§1) — the in-tree clang can't be used under `LINK_INTO_TOOLS`. |
 | dependency-cycle error at configure | The aes stub picked the in-tree clang. Ensure an **external** clang is found first, or that `LLVM_OBFUSCATOR_LINK_INTO_TOOLS=ON` is set so xollvm switches to the external clang automatically. |
@@ -194,10 +191,11 @@ opt-22 -load-pass-plugin=./build/Obfuscator.so -passes=obfuscation ann.ll -S -o 
 
 ## 6. CI
 
-`.github/workflows/release.yml` runs the same recipes on GitHub-hosted runners (manual trigger):
-a `toolchain` matrix (Linux + Windows static-extension builds) and a `plugin` job (Linux `.so`),
-then attaches all artifacts to a **draft** release. See the workflow for the exact, reproducible
-flags.
+`.github/workflows/build-llvm21.yml` calls the reusable recipe in
+`.github/workflows/build.yml` (manual trigger): a `toolchain` matrix
+(Linux + Windows + macOS ARM64 static-extension builds) plus loadable plugin jobs.
+`.github/workflows/build-llvm21-win-ndk.yml` rebuilds the Windows toolchain with the
+NDK GNU default triple. See those workflows for the exact, reproducible flags.
 
 
 ## Build nativo no Termux (Android ARM64)
