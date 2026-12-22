@@ -44,6 +44,7 @@ O pass `aliasaccess` adiciona um slot de ponteiro local para redirecionar loads/
 - [JNI Entry Protection](#jni-entry-protection)
 - [Global command-line options](#global-command-line-options)
 - [Binary watermark](#binary-watermark)
+  - [Per-function watermark](#per-function-watermark)
 - [Obfuscation reports](#obfuscation-reports)
   - [Enable report generation](#enable-report-generation)
   - [Generate the HTML viewer](#generate-the-html-viewer)
@@ -136,6 +137,7 @@ In C++ you can also use the attribute syntax:
 | Post-hardening | `adec` | `anti-decompiler`, `antidecompiler` |
 | Virtualisation | `vm` | `virtualize`, `virt` |
 | Module-only | `strenc` | — |
+| Post-hardening | `watermark` | `wm`, `mark` |
 
 Aliases are case-insensitive. Canonical IDs in reports and manifests are always the canonical form.
 
@@ -320,7 +322,7 @@ special-case IR; a recognized entry point does not override those pass-level saf
 | `-obf-deterministic` | off | When seed is 0: derive module seed from module identifier hash (otherwise uses `random_device`). |
 | `-obf-verify` | off | Run IR verification before/after each obfuscation stage. |
 | `-obf-verbose` | off | Print extra info (parsing, skips, budgets, pipeline order, etc.). |
-| `-obf-watermark=<text>` | empty | Embed a decompiler-visible ASCII watermark in the module; empty disables it. |
+| `-obf-watermark=<text>` | empty | Embed a decompiler-visible ASCII watermark in the module; empty disables the module marker. Also supplies the default text for `obf: watermark` when the annotation omits `text=` / `msg=` / `value=`. |
 | `-obf-max-function-insts=<N>` | 0 (off) | Skip functions larger than N instructions. |
 | `-obf-max-function-blocks=<N>` | 0 (off) | Skip functions larger than N basic blocks. |
 | `-obf-max-loop-depth=<N>` | 0 (off) | Skip functions whose loop nesting depth exceeds N. |
@@ -491,6 +493,36 @@ clang app.cpp -O2 \
 ```
 
 O valor aceita até 4096 bytes ASCII imprimíveis, tabulações e quebras de linha. A mensagem é referenciada por uma função âncora preservada e por um construtor de módulo. Isso cria uma referência útil em ferramentas de análise, mas adiciona uma chamada e uma leitura de byte na inicialização. Não é uma assinatura digital. Para o modo pós-link, veja [Binary Watermarking](BINARY_WATERMARKING.md).
+
+### Per-function watermark
+
+O pass `watermark` grava um texto em claro **dentro da função anotada**. No IDA/Ghidra a string aparece no pseudocódigo e nas xrefs daquela função, mesmo com `-O2`/`-O3`, LTO e `strip`.
+
+```c
+__attribute__((annotate("obf: watermark(text=\"Protected by Yan\")")))
+int licensed(int key) { return key ^ 0x51; }
+
+__attribute__((annotate("obf: watermark")))
+int licensed_default(int key) { return key + 1; }
+```
+
+```bash
+clang app.c -O2 -fpass-plugin=Obfuscator.so \
+  -mllvm -enable-obfuscation \
+  -mllvm -obf-watermark="ARCHAIC | MeuProduto" \
+  -o app
+
+clang app.c -O2 -fpass-plugin=Obfuscator.so \
+  -mllvm -enable-obfuscation \
+  -mllvm -obf-default='watermark' \
+  -mllvm -obf-watermark="ARCHAIC | MeuProduto" \
+  -o app
+```
+
+`watermark(text=...)` aceita `msg=` e `value=` como aliases. Texto com espaços deve ir entre aspas (`text="Protected by Yan"`) ou sem espaços (`text=Protected_by_Yan`). Sem `text=` o pass usa `-obf-watermark`. Se os dois estiverem vazios, o pass avisa e ignora a função em vez de abortar.
+
+O pass corre no fim do pipeline da função (depois de `flattening`, `vm`, `icall`, `indbr`, `indgv`, `shield` e `adec`). A âncora é um store volatile do ponteiro da string num slot local, equivalente a `volatile const char *wm = "..."`. `strenc` e `indgv` ignoram os globais marcados com `obf.watermark`. Funções sem a anotação (e sem `-obf-default` contendo `watermark`) não recebem a âncora.
+
 ## Obfuscation reports
 
 The report system is designed for **debugging and troubleshooting**: it helps you understand
@@ -1192,6 +1224,45 @@ void init2(void) { puts("another secret"); }
 
 ---
 
+### watermark
+
+Plant a plaintext, decompiler-visible string **inside** the annotated function.
+Hex-Rays / Ghidra typically recover `v1 = "Protected by Yan";` at the top of
+the function, and the string shows up in xrefs. The pass runs last in the
+function pipeline so `flattening`, `vm`, `indgv` and `adec` cannot hide the
+direct reference. `strenc` never encrypts the watermark global and `indgv`
+never indirects it.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `text` / `msg` / `value` | `-obf-watermark` | Per-function plaintext. Quoted values may contain spaces. |
+
+If neither the annotation nor `-obf-watermark` supplies text, the pass warns
+and skips that function. Unannotated functions are left unchanged unless
+`-obf-default` includes `watermark`.
+
+```c
+__attribute__((annotate("obf: watermark(text=\"Protected by Yan\")")))
+int licensed(int key) { return key ^ 0x51; }
+
+__attribute__((annotate("obf: watermark, mba, flattening, strenc, indgv")))
+int licensed_combo(int key) { return key + 3; }
+```
+
+```bash
+# Inherit the module default text
+-mllvm -obf-watermark="ARCHAIC | MeuProduto"
+# annotation: obf: watermark
+
+# Apply to every eligible function
+-mllvm -obf-default='watermark' -mllvm -obf-watermark="ARCHAIC | MeuProduto"
+```
+
+The module-level `-obf-watermark` constructor path is unchanged and can be
+used together with per-function anchors.
+
+---
+
 ## Choosing an obfuscation strategy
 
 Start small and scale up: verify correctness at each step before adding more passes.
@@ -1589,6 +1660,45 @@ void init(void) { puts("confidential string"); }
 __attribute__((annotate("obf: strenc(minlen=4,cipher=aes)")))
 void init2(void) { puts("another secret"); }
 ```
+
+---
+
+### watermark
+
+Plant a plaintext, decompiler-visible string **inside** the annotated function.
+Hex-Rays / Ghidra typically recover `v1 = "Protected by Yan";` at the top of
+the function, and the string shows up in xrefs. The pass runs last in the
+function pipeline so `flattening`, `vm`, `indgv` and `adec` cannot hide the
+direct reference. `strenc` never encrypts the watermark global and `indgv`
+never indirects it.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `text` / `msg` / `value` | `-obf-watermark` | Per-function plaintext. Quoted values may contain spaces. |
+
+If neither the annotation nor `-obf-watermark` supplies text, the pass warns
+and skips that function. Unannotated functions are left unchanged unless
+`-obf-default` includes `watermark`.
+
+```c
+__attribute__((annotate("obf: watermark(text=\"Protected by Yan\")")))
+int licensed(int key) { return key ^ 0x51; }
+
+__attribute__((annotate("obf: watermark, mba, flattening, strenc, indgv")))
+int licensed_combo(int key) { return key + 3; }
+```
+
+```bash
+# Inherit the module default text
+-mllvm -obf-watermark="ARCHAIC | MeuProduto"
+# annotation: obf: watermark
+
+# Apply to every eligible function
+-mllvm -obf-default='watermark' -mllvm -obf-watermark="ARCHAIC | MeuProduto"
+```
+
+The module-level `-obf-watermark` constructor path is unchanged and can be
+used together with per-function anchors.
 
 ---
 

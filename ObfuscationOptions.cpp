@@ -28,7 +28,7 @@ cl::opt<bool> llvm::ObfSeedManifestMD(
 
 cl::opt<std::string> llvm::ObfWatermark(
 	"obf-watermark",
-	cl::desc("Embed an Obfusheader-style ASCII watermark in the module (max 4096 bytes)"),
+	cl::desc("Embed an Obfusheader-style ASCII watermark in the module, and default text for obf: watermark (max 4096 bytes)"),
 	cl::init(""));
 
 cl::opt<bool> llvm::ObfVerify(

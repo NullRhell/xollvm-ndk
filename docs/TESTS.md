@@ -4,6 +4,7 @@ The project ships a **runtime regression suite** to catch:
 
 - IR correctness regressions (miscompiles)
 - Binary watermark section retention in object and linked executable
+- Per-function `obf: watermark` plaintext anchors that survive `-O2`, `strenc` and `indgv`
 - Pass interaction issues
 - Performance pathologies (within the scope of the suite)
 - Report generation regressions

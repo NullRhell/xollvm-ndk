@@ -88,6 +88,7 @@
 #define OBF_FLATTEN     OBF("flattening")
 #define OBF_CONSTENC    OBF("constenc")
 #define OBF_FMERGE      OBF("fmerge")
+#define OBF_WATERMARK   OBF("watermark")
 
 /*===----------------------------------------------------------------------===*\
 |*  SPEC SYNTAX                                                               *|
@@ -430,6 +431,22 @@
  *                            + 28 static/live decoy handlers, nestedVM off
  *--------------------------------------------------------------------------*/
 
+/*----------------------------------------------------------------------------
+ * watermark               alias: wm, mark               Per-function mark
+ *   Plants a plaintext string in .rodata/.rodata.archwm and a volatile
+ *   pointer store at the top of the annotated function so IDA/Ghidra show
+ *   the text in pseudocode and xrefs. Survives -O2/-O3/LTO/strip.
+ *   strenc and indgv leave the watermark global untouched. Runs last.
+ *
+ *   text|msg|value   printable ASCII (max 4096). Quoted values may contain
+ *                    spaces: watermark(text="Protected by Yan").
+ *                    If omitted, -obf-watermark is used. If both are empty
+ *                    the pass warns and skips the function.
+ *
+ *   e.g.  OBF("watermark(text=\"Protected by Yan\")")
+ *   e.g.  OBF("watermark")   // inherits -obf-watermark
+ *--------------------------------------------------------------------------*/
+
 /*===----------------------------------------------------------------------===*\
 |*  GLOBAL KNOBS (driver command-line flags, not annotations)                *|
 |*                                                                            *|
@@ -443,6 +460,7 @@
 |*    -obf-max-function-insts  skip functions above N instructions            *|
 |*    -obf-ir-budget-multiplier  global IR-growth cap (default 50x)           *|
 |*    -obf-pipeline-ordering="mba,split,bcf"  force a partial pass order      *|
+|*    -obf-watermark="text"     module watermark + default for obf: watermark *|
 |*                                                                            *|
 \*===----------------------------------------------------------------------===*/
 

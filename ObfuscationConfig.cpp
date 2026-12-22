@@ -250,7 +250,8 @@ static std::string canonicalParamKey(StringRef Input) {
 		{"threadeddispatch", "threadedDispatch"}, {"keyeddispatch", "keyedDispatch"},
 		{"superops", "superOps"}, {"randisa", "randISA"},
 		{"enginepoolsize", "enginePoolSize"}, {"metamorphicengines", "metamorphicEngines"},
-		{"perfnengine", "perFnEngine"}
+		{"perfnengine", "perFnEngine"},
+		{"text", "text"}, {"msg", "msg"}, {"value", "value"}
 	};
 	auto It = Names.find(Lower);
 	return It == Names.end() ? Lower : It->second;
@@ -383,6 +384,27 @@ bool AnnotationParser::validatePassConfig(const PassConfig& config) {
 				       << "' for pass '" << config.passName << "'\n";
 				return false;
 			}
+		}
+	}
+
+	if (config.passName == "watermark") {
+		static const char* Allowed[] = {
+			"text", "msg", "value", "budget", "budgetmax", "budgetmultiplier"
+		};
+		unsigned TextKeys = 0;
+		for (const auto& KV : config.params) {
+			bool Known = std::any_of(std::begin(Allowed), std::end(Allowed),
+				[&](const char* Key) { return KV.first == Key; });
+			if (!Known) {
+				errs() << "Error: unknown parameter '" << KV.first
+				       << "' for pass 'watermark'\n";
+				return false;
+			}
+			++TextKeys;
+		}
+		if (TextKeys > 1) {
+			errs() << "Error: watermark accepts only one of text, msg, or value\n";
+			return false;
 		}
 	}
 	return true;

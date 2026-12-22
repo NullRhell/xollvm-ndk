@@ -96,8 +96,9 @@ Os passes podem ser combinados conforme a função, o escopo e as regras de comp
 | Strings e dados | `strenc`, `indgv`, `structaccess`, `aliasaccess` | Criptografia de strings elegíveis e indirecionamento de acessos a dados. |
 | Estrutura de funções | `fpart`, `foutline`, `fmerge`, `bbdup` | Particionamento, extração, combinação e duplicação de estruturas elegíveis. |
 | Proteção e virtualização | `vm`, `adec`, `shield`, `sdiff` | Virtualização de funções elegíveis e transformações voltadas à análise/decompilação. |
+| Marca por função | `watermark` | Planta um texto em claro no corpo da função anotada, visível no pseudocódigo e nas xrefs do IDA/Ghidra. |
 
-**Binary Watermarking** oferece duas etapas distintas: `-obf-watermark` pode inserir uma mensagem no código compilado; `utils/binary_watermark.py` grava ou verifica metadados pós-link na seção `.xollvm`.
+**Binary Watermarking** oferece três etapas distintas: `-obf-watermark` insere uma mensagem de módulo no código compilado; `obf: watermark` ancora um texto em claro dentro de cada função anotada; `utils/binary_watermark.py` grava ou verifica metadados pós-link na seção `.xollvm`.
 
 A presença de um pass nesta lista não significa que ele seja aplicado automaticamente. A seleção é feita por anotação, pragma ou opções globais, respeitando as condições de elegibilidade de cada transformação.
 

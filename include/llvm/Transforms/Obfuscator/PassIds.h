@@ -12,7 +12,8 @@ namespace llvm::obf {
 		static constexpr llvm::StringRef Ids[] = {
 			"flattening", "bcf", "split", "fpart", "substitution", "mba", "fw", "vcall",
 			"strenc", "aes_stub", "sdiff", "adec", "shield", "vm", "constenc",
-			 "fmerge", "indbr", "icall", "indgv", "shuffle", "structaccess", "aliasaccess", "bbdup", "foutline"
+			 "fmerge", "indbr", "icall", "indgv", "shuffle", "structaccess", "aliasaccess", "bbdup", "foutline",
+			 "watermark"
 		};
 		return Ids;
 	}
@@ -70,6 +71,8 @@ namespace llvm::obf {
 			return "icall";
 		if (S == "indgv" || S == "indirectgv" || S == "indirect-global" || S == "gvind")
 			return "indgv";
+		if (S == "watermark" || S == "wm" || S == "mark")
+			return "watermark";
 		// Unknown stays unknown (validator will reject)
 		return S;
 	}
