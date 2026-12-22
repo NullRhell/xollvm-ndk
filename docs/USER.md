@@ -123,7 +123,12 @@ In C++ you can also use the attribute syntax:
 | Expression / data-flow | `mba` | — |
 | Expression / data-flow | `substitution` | `sub` |
 | Expression / data-flow | `sdiff` | — |
+| Expression / data-flow | `shuffle` | `shuffleops`, `shuffle-ops` |
+| Data | `structaccess` | `struct-access`, `fieldaccess` |
+| Data | `aliasaccess` | `alias-access`, `alias` |
 | Function structure | `foutline` | `function-outline`, `functionoutline`, `outline` |
+| Function structure | `fpart` | `function-partitioning`, `functionpartitioning`, `partition` |
+| Function structure | `bbdup` | `bb-dup`, `blockdup` |
 | Call hardening | `vcall` | — |
 | Call indirection | `fw` | `functionwrapper`, `function-wrapper`, `funcwrap` |
 | CFG | `indbr` | `ibr`, `indirectbr`, `indirect-br` |
@@ -136,6 +141,8 @@ In C++ you can also use the attribute syntax:
 | Post-hardening | `adec` | `anti-decompiler`, `antidecompiler` |
 | Virtualisation | `vm` | `virtualize`, `virt` |
 | Module-only | `strenc` | — |
+| Module-only | `fmerge` | `funcmerge`, `merge` |
+| Module-only | `aes_stub` | `strenc_stub`, `strenc-stub` |
 
 Aliases are case-insensitive. Canonical IDs in reports and manifests are always the canonical form.
 
@@ -145,9 +152,8 @@ Aliases are case-insensitive. Canonical IDs in reports and manifests are always 
 > for the effective execution order.
 
 > [!NOTE]
-> An internal `aes_stub` module pass also exists. It is **not user-callable** via annotations —
-> it is auto-linked when `strenc` or `vm` (with `encBytecode=1`) is enabled, and embeds the shared
-> `__obf_aes_ctr_decrypt` runtime into the module. You do not need to mention it in `obf:` specs.
+> `aes_stub` is normally auto-linked when `strenc` or `vm` (with `encBytecode=1`) is enabled, and embeds the shared
+> `__obf_aes_ctr_decrypt` runtime into the module. The annotation token `aes_stub(...)` / `strenc_stub(...)` is accepted to configure extra passes on that stub.
 
 ### Parameter parsing rules
 
@@ -326,7 +332,14 @@ special-case IR; a recognized entry point does not override those pass-level saf
 | `-obf-max-loop-depth=<N>` | 0 (off) | Skip functions whose loop nesting depth exceeds N. |
 | `-obf-default=<spec>` | empty (off) | Apply `<spec>` to every eligible defined function. Same grammar as an `obf:` annotation, with or without the `obf:` prefix. Explicit `obf:` annotations merge on top (their params win). Empty preserves annotation-only behaviour. |
 | `-obf-exclude=<substrs>` | empty | Comma-separated substrings of the linkage name. Matching functions do not receive `-obf-default`. Explicit `obf:` annotations on them are still honored. |
+| `-obf-include=<names>` | empty | Comma-separated exact linkage names. When set, `-obf-default` applies only to those names. Explicit `obf:` annotations remain independent of this filter. |
+| `-obf-jni-entry=<spec>` | empty (off) | Apply `<spec>` to recognized Android JNI entry points (`JNI_OnLoad`, `JNI_OnUnload`, `Java_*`, `ANativeActivity_onCreate`). Merged under `-obf-default` and explicit annotations. Ignored when `-obf-all` is set. |
 | `-obf-all=<spec>` | empty (off) | Replace annotations entirely with `<spec>` (does not merge). Takes precedence over `-obf-default`. |
+| `-obf-debug` | off | Enable extra obfuscator debug logging in the function-context analysis. |
+| `-obf-no-skips` | off | Escalate pass skips (eligibility, budget, size caps) to a fatal error. Intended for tests. |
+| `-obf-vm-allow-antidebug-bypass` | off | Emit the `__OBF_DISABLE_ANTIDEBUG` environment-variable escape hatch in the VM anti-debug gate. CI/testing only. |
+| `-obf-metrics-function=<name>` | empty | With `-passes=obf-metrics`, emit metrics only for this exact function name. |
+| `-obf-metrics-include-decls` | off | With `-passes=obf-metrics`, also emit metrics for declarations. |
 
 ### Whole translation unit (`-obf-default`)
 
@@ -422,15 +435,12 @@ Both override modes still run conflict checks.
 
 | Option | Default | Meaning |
 |---|---:|---|
-| `-obf-seed-manifest=<path>` | "" | Write a JSON seed manifest (base/module/function/pass seeds) to stderr if set to `-`, else to the given path. |
+| `-obf-seed-manifest` | off | Boolean flag. Print the per-function/per-pass seed manifest to stderr. It does not take a file path. |
 | `-obf-seed-manifest-md` | off | Also emit per-pass seed manifest into LLVM IR metadata (`obf.seed.manifest.<passId>`). |
 
 ### Debug info
 
-| Option | Default | Meaning |
-|---|---:|---|
-| `-obf-strip-debug` | off | Strip debug metadata from obfuscated functions only. |
-| `-obf-debug-synthetic` | on | Assign synthetic line-0 debug locations to obfuscation-inserted instructions so source steppers do not jump erratically. |
+The flags `-obf-strip-debug` and `-obf-debug-synthetic` are not implemented on `Archaic`. Debug-info handling is left to individual passes (for example `fmerge(stripDbg=1)`).
 
 ### Shield auto-enable
 
@@ -450,7 +460,7 @@ python3 utils/binary_watermark.py embed build/libapp.so \\
 python3 utils/binary_watermark.py verify build/libapp.so
 ```
 
-A ferramenta usa `llvm-objcopy` (preferencial) ou `objcopy` compatível. Não existe uma flag `-obf-watermark` no Clang. O watermark é identificador forense leve, não assinatura digital nem prova inviolável de autoria. Consulte [Binary Watermarking](BINARY_WATERMARKING.md).
+A ferramenta usa `llvm-objcopy` (preferencial) ou `objcopy` compatível. Isto é independente da flag de compilação `-obf-watermark`, que insere uma mensagem visível no módulo. O watermark pós-link é um identificador forense leve, não assinatura digital nem prova inviolável de autoria. Consulte [Binary Watermarking](BINARY_WATERMARKING.md).
 
 ### Reports
 
@@ -517,7 +527,7 @@ This produces:
 ### Generate the HTML viewer
 
 ```bash
-python llvm/utils/obfuscator/obf_report_html.py \
+python utils/obf_report_html.py \
   --json obf_report/obf_report.json \
   --out  obf_report/obf_report.html \
   --renderer dot
@@ -837,6 +847,7 @@ DominatorTree/LoopInfo analyses, including a partial split followed by a skip.
 | `prob` | 100 | Candidate probability. |
 | `maxSites` | 0 | Maximum selected branches per function; 0 = unlimited. |
 | `loops` | `skip` | `skip` excludes branches in LoopInfo loops; `include` permits them. |
+| `level` | 0 | Shared preset: `1` → prob 40 / maxSites 16; `2` → 70 / 64; `3` → 100 / unlimited. Explicit `prob`/`maxSites` win. |
 | `scope` | `function` | `module` is unsupported. |
 
 Example: `indbr(prob=70,maxSites=16,loops=skip)`.
@@ -852,8 +863,8 @@ using two independent per-callsite layers:
    function target.
 
 Each layer has its own relative initializer, key and volatile load. Each
-callsite owns two private `i64` cells; no shared pointer table, runtime
-resolver, constructor or guard is emitted.
+callsite owns two private address cells and one private key cell (`i64`);
+no shared pointer table, runtime resolver, constructor or guard is emitted.
 
 The pass changes only the called operand on the original `CallBase`, retaining
 calling convention, attributes (`sret`, `byval`, `signext`, `zeroext`),
@@ -870,9 +881,11 @@ symbol table. Both relative relocations must be validated with the NDK r30
 | Key | Default | Meaning |
 |---|---:|---|
 | `prob` | 100 | Candidate probability. |
-| `maxSites` | 0 | Maximum transformed callsites per function; each site creates two cells. |
+| `maxSites` | 0 | Maximum transformed callsites per function; each site creates three scalar cells. |
 | `loops` | `skip` | `skip` excludes calls in LoopInfo loops; `include` permits them. |
 | `external` | `skip` | `include` does not override PIC/interposition restrictions. |
+| `local` | false | Include default-visible destinations only when LLVM marks the symbol `dso_local`. |
+| `level` | 0 | Shared preset: `1` → prob 40 / maxSites 16; `2` → 70 / 64; `3` → 100 / unlimited. Explicit `prob`/`maxSites` win. |
 | `mode`, `cache`, `scope` | legacy | Accepted by shared config parsing but do not select a backend. |
 
 Example: `icall(prob=70,maxSites=16,loops=skip)`.
@@ -900,6 +913,7 @@ cost of larger `.text` and fewer optimizations inside the resolver.
 |---|---:|---|
 | `prob` | 100 | Candidate global probability. |
 | `maxSites` | 0 | Maximum selected globals per function; 0 = unlimited. |
+| `level` | 0 | Shared preset: `1` → prob 40 / maxSites 16; `2` → 70 / 64; `3` → 100 / unlimited. Explicit `prob`/`maxSites` win. |
 | `scope` | `function` | `module` is unsupported. |
 
 Example: `indgv(prob=80,maxSites=24)`.
@@ -907,409 +921,6 @@ Example: `indgv(prob=80,maxSites=24)`.
 ### Combined use
 
 ```c
-__attribute__((annotate("obf: indbr, icall, indgv, strenc")))
-uint32_t protected(uint32_t x, uint32_t y);
-```
-__attribute__((annotate("obf: indbr, icall, indgv, strenc")))
-uint32_t protected(uint32_t x, uint32_t y);
-```
-
-Or, for a whole file, `-mllvm -obf-default="indbr,icall,indgv,strenc"`.
-
----
-
-### split
-
-Basic-block splitting — increases CFG complexity by splitting each block into multiple
-sub-blocks connected with unconditional branches.
-
-| Key | Default | Range | Meaning |
-|---|---:|---:|---|
-| `num` / `n` | 5 | 2–10 | Split factor. Higher values create more blocks. |
-
-Example:
-
-```c
-__attribute__((annotate("obf: split(num=6)")))
-```
-
-<p align="center">
-  <img src="img/cfg_split.svg" alt="obf_target CFG after basic-block split — 18 to 54 blocks" width="300">
-</p>
-
----
-
-### sdiff
-
-Semantic diffusion — volatile-slot masking that resists local value propagation and
-constant folding by the optimizer.
-
-| Key | Default | Range | Meaning |
-|---|---:|---:|---|
-| `prob` | 45 | 1–100 | Probability (%) to apply at a candidate site. |
-| `slots` | 3 | 1–8 | Number of volatile slots used. |
-| `maxSites` / `max` / `sites` | 80 | 1–2000 | Maximum transformed sites per function. |
-
-Example:
-
-```c
-__attribute__((annotate("obf: sdiff(prob=35,slots=2,maxSites=60)")))
-```
-
----
-
-### bcf
-
-Bogus control flow — inserts opaque predicates (always-true/always-false conditions) and
-injects fake edges into the CFG to confuse decompilers and CFG analysis tools.
-
-| Key | Default | Range | Meaning |
-|---|---:|---:|---|
-| `prob` | 30 | 0–100 | Site probability (%). |
-| `loop` | 1 | 1–10 | Number of application rounds. |
-| `maxBlocks` / `max` | 5000 | 0–100000 | Hard maximum block count (safety valve). |
-
-Example:
-
-```c
-__attribute__((annotate("obf: bcf(prob=40,loop=1,maxBlocks=4000)")))
-```
-
-<p align="center">
-  <img src="img/cfg_bcf.svg" alt="obf_target CFG after bogus control flow — 18 to 86 blocks, 135 opaque predicates" width="320">
-</p>
-
----
-
-### flattening
-
-CFG flattening — replaces the original control flow graph with a dispatcher/state machine.
-All original blocks become cases of a central switch; control flow is encoded as state
-variable updates.
-
-| Key | Default | Range | Meaning |
-|---|---:|---:|---|
-| `minBlocks` | 3 | 2–100000 | Minimum original blocks required to flatten. |
-| `maxBlocks` | 200 | 2–200000 | Maximum blocks considered (must be ≥ `minBlocks`). |
-| `allowIndirect` / `indirect` | 0 | 0/1 | Allow indirect dispatch forms (higher risk, more confusion). |
-| `hybrid` | 1 | 0/1 | Enable hybrid/structured flattening strategies. |
-| `opaqueState` | 1 | 0/1 | Store state updates as opaque expressions instead of constants. |
-| `fakeTransitions` / `fake` | 0 | 0/1 | Inject hard-false transitions + optional fake cases. |
-| `fakeCases` | 0 | 0–64 | Extra fake cases per dispatcher (requires `fakeTransitions=1`). |
-| `perDispatcherDomain` / `domain` | 1 | 0/1 | Per-dispatcher switch domain encoding. |
-| `obfuscateStatePtr` / `ptr` | 1 | 0/1 | Pointer games around state storage. |
-| `opaqueAliasStatePtr` / `alias` | 1 | 0/1 | Add hard-false alias pointers to confuse alias analysis. |
-
-> [!WARNING]
-> `flattening` **conflicts with `vm`** — both restructure the entire CFG.
-> Use one or the other, not both, on the same function.
-
-Example:
-
-```c
-__attribute__((annotate("obf: flattening(minBlocks=3,maxBlocks=160,fakeTransitions=1,fakeCases=2)")))
-```
-
-<p align="center">
-  <img src="img/cfg_pair_flattening.svg" alt="obf_target CFG before and after flattening — structured control flow replaced by one dispatcher" width="560">
-</p>
-
----
-
-### shield
-
-Anti-optimization shield — post-obfuscation hardening that inserts volatile barriers, opaque
-identity operations, dead-store protection patterns, and CFG guards to resist the LLVM
-optimizer from simplifying obfuscated code in a subsequent optimization pass.
-
-| Key | Default | Range | Meaning |
-|---|---:|---:|---|
-| `maxSites` | 200 | 0–10000 | Maximum insertion sites. |
-| `volatileBarriers` / `volatile` | 1 | 0/1 | Insert volatile load/store barriers. |
-| `opaqueIdentities` / `identity` | 1 | 0/1 | Insert opaque identity operations. |
-| `deadStoreProtect` / `dse` | 1 | 0/1 | Add dead-store protection patterns. |
-| `cfgGuards` / `cfg` | 1 | 0/1 | Add CFG guard patterns. |
-
-Example:
-
-```c
-__attribute__((annotate("obf: shield(maxSites=250,volatile=1,identity=1,dse=1,cfg=1)")))
-```
-
----
-
-### adec
-
-Anti-decompiler hardening — inserts patterns specifically designed to confuse decompilers and
-disassemblers: `indirectbr` trampolines, inline-asm junk bytes, fake stack frame entries, opaque
-predicate dead blocks, indirect calls via volatile slots, and pointer aliasing via
-`ptrtoint` chains.
-
-| Key | Default | Range | Meaning |
-|---|---:|---:|---|
-| `prob` | 50 | 1–100 | Site probability (%). |
-| `maxSites` | 40 | 1–500 | Maximum insertion sites. |
-| `strength` | 2 | 0–3 | Complexity level (0 = minimal, 3 = maximum). |
-| `enableIndirectBr` / `indirectbr` | 1 | 0/1 | `indirectbr` trampolines. |
-| `enableAsmAntiDisasm` / `asm` | 1 | 0/1 | Inline-asm junk bytes (target-dependent). |
-| `enableStackPollution` / `stack` | 1 | 0/1 | Fake stack frame entries and noise. |
-| `enableDeadCodeDecoys` / `decoy` | 1 | 0/1 | Opaque predicate + dead-code decoy blocks. |
-| `enableCallObfuscation` / `call` | 1 | 0/1 | Indirect call via volatile slots. |
-| `enableAliasConfusion` / `alias` | 1 | 0/1 | Pointer aliasing via `ptrtoint` chains. |
-
-Example:
-
-```c
-__attribute__((annotate("obf: adec(prob=70,strength=2,maxSites=25,asm=0)")))
-```
-
-<p align="center">
-  <img src="img/cfg_adec.svg" alt="obf_target CFG after anti-decompiler hardening — 18 to 48 blocks with indirectbr trampolines" width="300">
-</p>
-
----
-
-### vm
-
-Code virtualisation — the strongest available transformation. Compiles the entire function body
-into a **private bytecode stream** stored in a read-only global, then replaces the function body
-with a minimal interpreter (fetch–decode–execute loop). No original basic blocks or instruction
-patterns survive in the emitted IR.
-
-See **[VM.md](VM.md)** for the full reference (ISA, bytecode layout, hardening layers, the
-structural features below, interaction with other passes, debugging tips).
-
-The easiest way in is a **preset** bundle; explicit knobs override it:
-
-| `preset=` | Gives you |
-|---|---|
-| `light` | Structural virtualisation only. |
-| `medium` | Today's defaults (bit-identical to a bare `vm`). |
-| `high` | `medium` + structural hardening + threaded & IP-keyed dispatch. |
-| `max` | The strongest tier — everything below, plus a private, metamorphic engine per function, `handlerVariants=4`, and `handlerDecoys=2` (28 static + live decoy handlers on the plain engine; the inner nested engine layer from `nestedVM=1` skips decoys). |
-
-Common knobs (see VM.md for the full list):
-
-| Key | Default | Range | Meaning |
-|---|---:|---:|---|
-| `preset` | — | light/medium/high/max | Canned knob bundle (above). |
-| `minBlocks` | 1 | 1–∞ | Skip virtualisation if the function has fewer than N basic blocks. |
-| `maxBlocks` | 400 | 0–∞ | Skip virtualisation if the function has more than N blocks (0 = no limit). |
-| `obfRegIdx` | 1 | 0/1 | XOR every register-index byte in the bytecode with a compile-time salt. |
-| `encBytecode` | 1 | 0/1 | AES-128-CTR-encrypt the bytecode; a `.init_array` ctor decrypts it at load time. |
-| `lazyDecrypt` | 0 | 0/1 | Decrypt bytecode per-fetch so it stays ciphertext at rest (needs `encBytecode`). |
-| `constInStream` | 0 | 0/1 | Hide constants inside the encrypted bytecode instead of plaintext stores. |
-| `hardened` | 0 | 0/1 | MBA expressions + opaque predicates on handler blocks; enables anti-debug traps. |
-| `regEncrypt` | 0 | 0/1 | XOR-encrypt virtual register values at rest in the register file. |
-| `antiDebug` | 1 | 0/1 | Anti-debug timing traps in the interpreter (effective only when `hardened=1`). |
-| `bindAntiDebug` | 0 | 0/1 | Fold debugger detection into the AES key — wrong key → garbage under a debugger. |
-| `nestedVM` | 0 | 0/1 | Virtualise hot arithmetic handlers against a second interpreter (depth-2). |
-| `threadedDispatch` | 0 | 0/1 | Inline dispatch into every handler — no single central dispatch loop. |
-| `keyedDispatch` | 0 | 0/1 | Key each opcode byte by instruction pointer; defeats static byte→handler maps. |
-| `superOps` | 0 | 0/1 | Fuse `mul`+`add`, `shl`+`add`, `icmp`+`select`, and `and`+`icmp==0/!=0` chains into single super-operator opcodes. |
-| `randISA` | 0 | 0/1 | Per-build permutation of operand-field encodings; no cross-build signature. |
-| `enginePoolSize` | 1 | 1–∞ | Spread functions across N structurally-distinct engines. |
-| `perFnEngine` | 0 | 0/1 | Give this function its own dedicated engine. |
-| `metamorphicEngines` | 0 | 0/1 | Diversify each engine's handler bodies (needs a pool or `perFnEngine`). |
-| `adDispatchThreshold` | 5000 | — | RDTSC delta (cycles) for the dispatch-level timing gate. |
-| `adHandlerThreshold` | 5000 | — | RDTSC delta (cycles) for handler-level spot checks. |
-
-> The old `useAES` knob was removed — AES-128-CTR is now the only bytecode cipher.
-
-> [!WARNING]
-> `vm` **conflicts with `flattening`** — both completely restructure the CFG.
-> Combining them on the same function is not supported and will be rejected by the pipeline.
-
-> [!NOTE]
-> `vm` does not support functions containing EH pads, `invoke`, `callbr`, `indirectbr`, or
-> `naked` attributes. The pass will silently skip ineligible functions and record a skip reason
-> in the obfuscation report.
-
-Examples:
-
-```c
-// Minimal — virtualise with default layers (AES + register-index XOR)
-__attribute__((annotate("obf: vm")))
-int minimal(int x) { return x + 1; }
-
-// Standard — explicit defaults
-__attribute__((annotate("obf: vm(obfRegIdx=1,encBytecode=1)")))
-int standard(int x, int y) { return x * y; }
-
-// Strongest single tier — full stack + a private, metamorphic engine per function
-__attribute__((annotate("obf: vm(preset=max)")))
-int protected_fn(int key, int data) { return key ^ data; }
-
-// Hand-picked hardening: register encryption + anti-debug + tighter dispatch gate
-__attribute__((annotate("obf: vm(hardened=1,regEncrypt=1,antiDebug=1,adDispatchThreshold=3000)")))
-int licensed(int key, int data) { return key ^ data; }
-```
-
----
-
-### strenc
-
-String encryption — **module-only** pass. Finds string literal globals whose length meets the
-minimum threshold and encrypts them at compile time. In the common case each using function
-decrypts the string into a per-call stack buffer. Strings that need a stable address
-(referenced from static aggregates, or whose pointer escapes the function: returned, stored
-into a global, or retained by a callee) are instead decrypted in place by a priority-0 module
-constructor that runs before C++ dynamic initialisation.
-
-Three ciphers are available via the `cipher` key:
-
-- **`chacha`** *(default)* — ChaCha20 (tableless: 256-bit key + 96-bit nonce, no AES S-box
-  tables in the binary, and the key is stored masked). Takes precedence over `aes` when both
-  are requested.
-- **`aes`** — AES-128-CTR. Uses the shared `__obf_aes_ctr_decrypt` runtime (the same stub the
-  `vm` pass links when it encrypts bytecode).
-- **`xor`** — legacy XOR keystream. Weakest; kept as a lightweight fallback.
-
-By default, actual printf conversion directives (such as `%s`, `%02x`, and positional `%1$s`) are preserved so format strings remain valid at their call sites. A percent sign in ordinary text, such as `100% complete`, is not enough to classify a string as a format string and the text remains eligible for encryption. Use `encfmt=1` to opt into encrypting format directives too.
-
-Enabled when at least one annotated function includes `strenc(...)` anywhere in the module. Cipher selection and the format-string policy are resolved **module-wide**: if any annotated function opts into a cipher or `encfmt=1`, that setting applies to every eligible string in the module.
-
-| Key | Default | Range | Meaning |
-|---|---:|---:|---|
-| `minlen` / `minLength` / `min` | 4 | 1–100 | Minimum string length to encrypt. |
-| `cipher` | `chacha` | `aes`/`chacha`/`xor` | Cipher selection (see above). `chacha` is the default and wins over `aes`. |
-| `aes` | 1 | 0/1 | Shorthand toggle for the AES path. Explicit `aes=1` selects AES over the `chacha` default; `cipher=` still overrides. |
-| `keysplit` | 1 | 0/1 | AES path only — split the 176-byte AES round-key schedule across module segments so the full key never appears contiguously. |
-| `skipfmt` / `skipformat` | 1 | 0/1 | Preserve recognized printf format directives; ordinary percent text is still encrypted. |
-| `encfmt` / `encryptformat` | 0 | 0/1 | Encrypt printf format strings too. Module-wide when enabled. |
-
-Example:
-
-```c
-// Default ChaCha20, tableless (no AES tables in the binary)
-__attribute__((annotate("obf: strenc(minlen=6)")))
-void init(void) { puts("confidential string"); }
-
-// Opt into AES-128-CTR
-__attribute__((annotate("obf: strenc(minlen=4,cipher=aes)")))
-void init2(void) { puts("another secret"); }
-```
-
----
-
-## Choosing an obfuscation strategy
-
-Start small and scale up: verify correctness at each step before adding more passes.
-
-### Pipeline execution order
-
-The driver enforces the following partial order (earlier = runs first):
-
-<p align="center">
-  <img src="img/pipeline_order.svg" alt="Pipeline execution order with the flattening/vm conflict" width="820">
-</p>
-
-`vm` runs after all other function passes if combined with them. Because `vm` virtualises the
-entire function, pre-passes that transform the IR before it (mba, bcf, etc.) make the resulting
-bytecode harder to reverse since the virtual ISA now encodes pre-obfuscated logic.
-
-### Recommended bundles
-
-**Light — low risk, fast compile/run:**
-
-```c
-__attribute__((annotate("obf: mba(prob=40,maxSites=60), substitution(loop=1), sdiff(prob=25,maxSites=40), split(num=4)")))
-```
-
-**Medium — balanced:**
-
-```c
-__attribute__((annotate("obf: mba(prob=70,maxSites=120,maxDepth=3), substitution(loop=2), vcall(prob=25,indexStrength=2), split(num=6), bcf(prob=25,loop=1,maxBlocks=4000)")))
-```
-
-**Heavy — structural:**
-
-```c
-// Medium + CFG flattening + post-hardening
-__attribute__((annotate("obf: mba(prob=70), substitution(loop=2), split(num=6), bcf(prob=25), flattening(minBlocks=3,maxBlocks=160,fakeTransitions=1,fakeCases=2), shield(maxSites=300), adec(prob=60,strength=2,maxSites=50)")))
-```
-
-**Maximum — full virtualisation:**
-
-```c
-// Pre-obfuscate then virtualise the result
-__attribute__((annotate("obf: mba(prob=70), bcf(prob=30), vm(hardened=1,regEncrypt=1)")))
-```
-
-### Trade-offs and pitfalls
-
-- **CFG transforms explode IR size**: `bcf` + `flattening` is powerful but can significantly
-  impact compile time and binary size. Use the IR budget knobs to cap growth.
-- **`vm` is the heaviest option**: it replaces the entire function. Runtime overhead is real —
-  use it only for the most sensitive functions. See [VM.md](VM.md) for performance guidance.
-- **Budgets matter**: if the report shows many "skipped due to budget" entries, lower
-  probabilities or raise global budget knobs (`-obf-ir-budget-multiplier`, `-obf-ir-budget-max`).
-- **Start deterministic**: fix `-obf-seed` during development so issues are reproducible.
-- **Don't combine `vm` and `flattening`** on the same function — they conflict.
-
----
-
-## Troubleshooting
-
-**Invalid IR / miscompile:**
-- Use `-obf-verify` to catch invalid IR as close to the introducing transform as possible.
-- Use `-obf-report-dir` to identify which pass changed the CFG and how.
-- Bisect: start with a single pass, confirm it works, add passes one at a time.
-
-**Wrong config being applied:**
-- Use `-passes=obf-dump-config` to print the resolved per-function config.
-- Confirm annotation syntax — check parenthesis balance and key names.
-
-**Function unexpectedly skipped:**
-- Check `-obf-verbose` output for skip reasons.
-- Common caps: `-obf-max-function-insts`, `-obf-max-function-blocks`, `-obf-max-loop-depth`.
-- For `vm`: check eligibility (no EH, no `invoke`, no `callbr`, block count within range).
-- Check IR budget utilization in the report JSON.
-
-**Bloated binary / slow compile:**
-- Lower probabilities (`prob=20` instead of `prob=70`).
-- Reduce `maxDepth`, `loop`, `maxSites`.
-- Limit which functions are annotated.
-- Raise budget limit or reduce multiplier to allow earlier budget-based skips.
-
-**O2 optimization undoes obfuscation:**
-- Use `shield` to harden volatile barriers and opaque identities against the optimizer.
-- Confirm inserted volatile loads/stores are truly optimization-resistant.
-- Use `--o2-gate` in the test suite to verify survival.
-- For the strongest resistance, use `vm` — the interpreter loop is opaque to the optimizer.
-### indgv
-
-Rewrites eligible global-variable references through a private resolver
-created per function. The resolver dispatches through a `switch` whose
-32-bit case IDs are randomized and dispersed per function. It is not a
-pointer table and does not share state with `indbr` or `icall`.
-
-Direct instruction operands, nested `ConstantExpr` trees and constant
-aggregates (arrays, structs and fixed vectors) are materialized when supported.
-PHI values are resolved in the corresponding predecessor before its
-terminator, so the value dominates the incoming edge.
-
-TLS, non-zero address spaces, appending globals, special compiler sections,
-`icall`-owned cells, EH/funclet uses, inline assembly, aliases, global
-initializers and unsupported constant-expression opcodes remain direct.
-The resolver is private, `noinline`, `optnone` and `nounwind`: `optnone`
-protects the dispatch body from being folded into direct references, at the
-cost of larger `.text` and fewer optimizations inside the resolver.
-
-| Key | Default | Meaning |
-|---|---:|---|
-| `prob` | 100 | Candidate global probability. |
-| `maxSites` | 0 | Maximum selected globals per function; 0 = unlimited. |
-| `scope` | `function` | `module` is unsupported. |
-
-Example: `indgv(prob=80,maxSites=24)`.
-
-### Combined use
-
-```c
-__attribute__((annotate("obf: indbr, icall, indgv, strenc")))
-uint32_t protected(uint32_t x, uint32_t y);
-```
 __attribute__((annotate("obf: indbr, icall, indgv, strenc")))
 uint32_t protected(uint32_t x, uint32_t y);
 ```

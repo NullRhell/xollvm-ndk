@@ -7,7 +7,7 @@ on:
       - feature/phase-1-core-stabilization
   pull_request:
     branches:
-      - main
+      - Archaic
   workflow_dispatch:
 
 permissions:
@@ -183,6 +183,9 @@ jobs:
 
       - name: Verificar sintaxe Python
         run: python -m compileall -q utils
+
+      - name: Auditoria offline de flags, docs e workflows
+        run: python utils/test_repo_audit.py
 
       - name: Carregar catálogo de testes e gates
         run: python utils/obf_runtime_tests.py --list

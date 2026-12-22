@@ -1,17 +1,11 @@
 name: Test build — Windows LLVM 21 / Android NDK r30
 
+# Isolated Windows NDK r30 build of the current Archaic sources.
+# Manual dispatch only: this job compiles a full LLVM/NDK toolchain and must
+# not start automatically from documentation or harness-only changes.
 on:
-  push:
-    branches:
-      - 'test/indirect-passes-integration*'
+  workflow_dispatch:
 
 jobs:
   windows-ndk-r30:
     uses: ./.github/workflows/11-build-windows-ndk-r30.yml
-
-# Trigger corrected isolated build after pinning the AES stub compiler.
-
-# Retrigger with the absolute-path Clang selection fix.
-# Retrigger after correcting the PowerShell regex for Clang 21.
-
-# Rebuild after parser source fixes.

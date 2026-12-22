@@ -9,7 +9,7 @@ compartilham tabelas ou decodificadores.
 | Pass | Escopo | Transformação | Custo / observação |
 |---|---|---|---|
 | `fw` | Por função e callsite | Cria wrappers privados entre chamador e destino. | Cada camada é uma chamada real; aumenta tamanho e latência. |
-| `icall` | Por callsite | Converte chamadas diretas elegíveis com duas camadas relativas privadas: API Call Indirection + target encoding. | Dois loads voláteis e duas células por chamada; só destinos locais/hidden/protected em ponteiros integrais de 64 bits; ignora loops por padrão. |
+| `icall` | Por callsite | Converte chamadas diretas elegíveis com duas camadas relativas privadas: API Call Indirection + target encoding. | Loads voláteis e três células escalares por chamada (dois endereços e uma chave); só destinos locais/hidden/protected em ponteiros integrais de 64 bits; ignora loops por padrão. |
 | `vcall` | Seleção por função | Usa despacho virtual, variação de índice e entradas decoy. | Mais pesado que `icall`; testar com LTO e ABI C++. |
 | `indbr` | Por função | Converte branches elegíveis em `indirectbr` com máscara derivada da célula em stack slots locais. | Altera o CFG; ignora loops por padrão, invalida análises de CFG e requer ponteiros integrais de 64 bits. |
 | `indgv` | Por função | Redireciona referências elegíveis a globais por um resolver privado por função. | Uma chamada ao resolver por referência reescrita; TLS e usos especiais permanecem diretos. |
@@ -19,7 +19,7 @@ compartilham tabelas ou decodificadores.
 
 ## Arquitetura dos três passes indiretos
 
-- **`icall`:** cada callsite tem duas células escalares privadas. A camada
+- **`icall`:** cada callsite tem três células escalares privadas (dois endereços e uma chave). A camada
   externa (API Call Indirection) decodifica o endereço da célula interna; a
   camada interna decodifica o destino da chamada. Cada camada usa chave,
   relocation relativa e load volátil independentes. Não há

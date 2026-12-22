@@ -45,9 +45,11 @@ static bool parseLoopPolicy(const PassConfig &PC, bool &AllowLoops) {
   std::string Mode = It->second;
   for (char &Ch : Mode)
     Ch = static_cast<char>(std::tolower(static_cast<unsigned char>(Ch)));
-  if (Mode == "skip" || Mode == "exclude" || Mode == "0" || Mode == "false")
+  if (Mode == "skip" || Mode == "exclude" || Mode == "0" || Mode == "false" ||
+      Mode == "no" || Mode == "off")
     return true;
-  if (Mode == "include" || Mode == "allow" || Mode == "1" || Mode == "true") {
+  if (Mode == "include" || Mode == "allow" || Mode == "1" || Mode == "true" ||
+      Mode == "yes" || Mode == "on") {
     AllowLoops = true;
     return true;
   }
