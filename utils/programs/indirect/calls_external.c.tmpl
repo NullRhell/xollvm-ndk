@@ -1,0 +1,23 @@
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+static __attribute__((noinline)) uint32_t callee_a(uint32_t x) {{
+    return (x * 3u) + 1u;
+}}
+
+extern int atoi(const char*);
+
+__attribute__((noinline, annotate("{annotation}")))
+uint32_t obf_target(uint32_t x) {{
+    uint32_t r = callee_a(x);
+    r += (uint32_t)atoi("3");
+    printf("icall-ext %u\n", r);
+    return r;
+}}
+
+int main(int argc, char** argv) {{
+    uint32_t x = (argc > 1) ? (uint32_t)strtoul(argv[1], 0, 0) : 123u;
+    printf("R=%u\n", obf_target(x));
+    return 0;
+}}

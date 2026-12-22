@@ -1,4 +1,4 @@
-"""indbr / icall / indgv tests for the independent no-table backends."""
+"""indbr / icall / indgv tests for the independent indirect backends."""
 
 from __future__ import annotations
 
@@ -43,19 +43,45 @@ def register(reg: Registry, **_opts) -> None:
             src_override=branches(ann_br), gates=["seed_determinism"],
             category="pass")
 
-    # icall: two private scalar cells per callsite. Imports and varargs stay direct.
+    # icall: shared shuffled table by default. Imports and varargs stay direct.
+    # Default level is 2, so the table is runtime-masked.
     ann_call = ann_specs([pass_spec("icall", {
         "prob": 100, "loops": "skip"
     })])
     reg.add(name="rt_icall_scalar_cells", passes=["icall"],
             ann_override=ann_call, src_override=calls(ann_call),
-            gates=["icall_transformed"], category="pass")
+            gates=["icall_transformed", "icall_runtime_mask",
+                   "icall_no_plaintext_cells"], category="pass")
+
+    ann_call_l1 = ann_specs([pass_spec("icall", {
+        "prob": 100, "loops": "skip", "level": 1
+    })])
+    reg.add(name="rt_icall_level1", passes=["icall"],
+            ann_override=ann_call_l1, src_override=calls(ann_call_l1),
+            gates=["icall_transformed", "icall_no_plaintext_cells"],
+            category="pass")
+
+    ann_call_l2 = ann_specs([pass_spec("icall", {
+        "prob": 100, "loops": "skip", "level": 2
+    })])
+    reg.add(name="rt_icall_level2", passes=["icall"],
+            ann_override=ann_call_l2, src_override=calls(ann_call_l2),
+            gates=["icall_transformed", "icall_runtime_mask",
+                   "icall_no_plaintext_cells"], category="pass")
+
+    ann_call_l3 = ann_specs([pass_spec("icall", {
+        "prob": 100, "loops": "skip", "level": 3
+    })])
+    reg.add(name="rt_icall_level3", passes=["icall"],
+            ann_override=ann_call_l3, src_override=calls(ann_call_l3),
+            gates=["icall_level3_dispatch", "icall_no_plaintext_cells"],
+            category="pass")
 
     ann_call_multi = ann_specs([pass_spec("icall", {
-        "prob": 100, "maxSites": 16
+        "prob": 100, "maxSites": 16, "scope": "function"
     })])
     ann_call_secondary = ann_specs([pass_spec("icall", {
-        "prob": 100, "maxSites": 16
+        "prob": 100, "maxSites": 16, "scope": "function"
     })])
     reg.add(name="rt_icall_per_function_isolation", passes=["icall"],
             ann_override=ann_call_multi,
@@ -63,6 +89,10 @@ def register(reg: Registry, **_opts) -> None:
                 "indirect.calls_multi", annotation=ann_call_multi,
                 annotation_secondary=ann_call_secondary),
             gates=["icall_per_function_isolation"], category="pass")
+
+    reg.add(name="rt_icall_seed", passes=["icall"], ann_override=ann_call,
+            src_override=calls(ann_call), gates=["seed_determinism"],
+            category="pass")
 
     ann_call_loop = ann_specs([pass_spec("icall", {
         "prob": 100, "loops": "skip"
@@ -89,6 +119,16 @@ def register(reg: Registry, **_opts) -> None:
             ann_override=ann_call_external,
             src_override=calls(ann_call_external),
             gates=["icall_transformed"], category="pass")
+
+    ann_call_external_include = ann_specs([pass_spec("icall", {
+        "prob": 100, "external": "include"
+    })])
+    reg.add(name="rt_icall_external_include", passes=["icall"],
+            ann_override=ann_call_external_include,
+            src_override=programs.render(
+                "indirect.calls_external",
+                annotation=ann_call_external_include),
+            gates=["icall_external_include"], category="pass")
 
     # local=true permits default-visible targets only when LLVM marks them
     # dso_local, so the linker guarantees local binding.
