@@ -9,7 +9,7 @@ Esta release reúne os toolchains e plugins compilados a partir da branch `Archa
 `indbr`, `icall` e `indgv` são implementações próprias da linha `Archaic`. Nenhum dos três usa `EncryptedPtrTable`, pool compartilhado, resolver runtime comum ou `dlopen`/`dlsym`.
 
 - **`indbr`** — converte branches elegíveis em `indirectbr`, com células locais e máscara derivada em runtime. Loops são ignorados por padrão (`loops=include` é opt-in). `scope=module` é rejeitado.
-- **`icall`** — converte `call`/`invoke` diretos elegíveis com duas camadas por callsite: API Call Indirection e codificação relativa do destino. Cada site possui três células escalares privadas (`i64`): dois endereços e uma chave. Destinos importados ou preemptíveis permanecem diretos. Os parâmetros legados `mode`, `cache` e `scope` não selecionam backends.
+- **`icall`** — converte `call`/`invoke` diretos elegíveis através de uma tabela embaralhada com decoys e índice ofuscado. `level=1` usa encoding relativo estático; `level=2/3` preenchem a tabela no construtor `.init_array` e aplicam máscara de runtime. `external=include` resolve imports no construtor. Os parâmetros legados `mode` e `cache` não selecionam backends.
 - **`indgv`** — substitui referências elegíveis a globais por um resolver privado por função, com IDs de switch dispersos. TLS, aliases, EH e usos especiais permanecem diretos. `scope=module` é rejeitado.
 
 Essas transformações mudam a representação de branches, chamadas e acessos a dados. Elas não removem os símbolos de destino do binário e não constituem criptografia.

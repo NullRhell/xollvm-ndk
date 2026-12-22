@@ -1,4 +1,4 @@
-"""IR gates for the independent no-table indbr, icall and indgv passes."""
+"""IR gates for indbr, icall and indgv."""
 
 from __future__ import annotations
 
@@ -13,13 +13,6 @@ def _body(ir: str, fn: str = "obf_target") -> str:
     return extract_fn_body(ir, fn) or ""
 
 
-def _private_scalar_cells(ir: str) -> list[str]:
-    return [
-        line for line in ir.splitlines()
-        if re.search(r"= private constant i64 ", line)
-    ]
-
-
 def _icall_elf_target(ir: str) -> bool:
     match = re.search(r'target triple = "([^"]+)"', ir)
     if not match:
@@ -28,6 +21,22 @@ def _icall_elf_target(ir: str) -> bool:
     return any(token in triple for token in (
         "linux", "android", "freebsd", "netbsd", "openbsd", "solaris", "elf"
     ))
+
+
+def _icall_has_table(ir: str) -> bool:
+    return bool(re.search(r"@\.obf\.icall\.t\.[0-9A-Fa-f]+", ir))
+
+
+def _icall_has_legacy_cells(ir: str) -> bool:
+    return bool(re.search(r'@["]?\.k\.[^=]*= private constant i64', ir) or
+                re.search(r'@["]?\.x\.[^=]*= private constant i64', ir) or
+                re.search(r'@["]?\.y\.[^=]*= private constant i64', ir))
+
+
+def _icall_indirect_body(body: str) -> bool:
+    return ("%icall.target" in body or "icall.target" in body) and (
+        "inttoptr" in body
+    )
 
 
 @register("indbr_transformed", needs="ir")
@@ -55,7 +64,7 @@ def indbr_scope_rejected(obf_ir: str) -> Optional[str]:
 @register("icall_transformed", needs="ir")
 def icall_transformed(obf_ir: str) -> Optional[str]:
     if not _icall_elf_target(obf_ir):
-        return None  # Relative scalar cells are intentionally ELF-only.
+        return None
     body = _body(obf_ir)
     if not body:
         return "obf_target body missing"
@@ -66,42 +75,111 @@ def icall_transformed(obf_ir: str) -> Optional[str]:
         return "external @atoi should remain direct"
     if not re.search(r"call\b[^\n]*@printf\b", body):
         return "vararg @printf should remain direct"
-    if len(_private_scalar_cells(obf_ir)) < 3:
-        return "per-callsite address/key scalar i64 cells are missing"
-    if not re.search(
-        r'@["]?\.k\.[^=]*= private constant i64 [^,\n]+, section "\.rodata"',
-        obf_ir,
-    ):
-        return "per-callsite 64-bit target key is not stored in .rodata"
-    if body.count("load volatile i64") < 6 or body.count("inttoptr i64") < 2:
-        return "two-layer relative decode or read-only key load is incomplete"
+    if not _icall_has_table(obf_ir):
+        return "shared encoded icall table is missing"
+    if _icall_has_legacy_cells(obf_ir):
+        return "legacy per-callsite .x/.y/.k scalar cells are still present"
+    if not _icall_indirect_body(body):
+        return "callsite was not rewritten to an indirect icall.target"
+    if "load volatile i64" not in body and "load volatile i64" not in obf_ir:
+        return "volatile table/key loads are missing"
     if "EncryptedPtrTable" in obf_ir or ".guard" in obf_ir:
         return "legacy pointer-table/guard backend leaked into icall"
+    return None
+
+
+@register("icall_runtime_mask", needs="ir")
+def icall_runtime_mask(obf_ir: str) -> Optional[str]:
+    if not _icall_elf_target(obf_ir):
+        return None
+    if not _icall_has_table(obf_ir):
+        return "runtime-masked icall table is missing"
+    if not re.search(r"@\.obf\.icall\.m\.[0-9A-Fa-f]+", obf_ir):
+        return "runtime mask global is missing"
+    if not re.search(r"@\.obf\.icall\.ctor\.[0-9A-Fa-f]+", obf_ir):
+        return "icall .init_array constructor is missing"
+    if "llvm.global_ctors" not in obf_ir and "@llvm.global_ctors" not in obf_ir:
+        return "constructor was not registered in llvm.global_ctors"
+    if re.search(r"@\.obf\.icall\.t\.[0-9A-Fa-f]+ = .*constant \[", obf_ir):
+        return "runtime-masked table must be writable, not a constant initializer"
+    return icall_transformed(obf_ir)
+
+
+@register("icall_level3_dispatch", needs="ir")
+def icall_level3_dispatch(obf_ir: str) -> Optional[str]:
+    if not _icall_elf_target(obf_ir):
+        return None
+    err = icall_runtime_mask(obf_ir)
+    if err:
+        return err
+    if not re.search(r"@\.obf\.icall\.dispatch\.[0-9A-Fa-f]+", obf_ir):
+        return "level=3 dispatcher helper is missing"
+    if not re.search(r"@\.obf\.icall\.i\.[0-9A-Fa-f]+", obf_ir):
+        return "level=3 secondary index table is missing"
+    body = _body(obf_ir)
+    if "icall.disp" not in body and "@.obf.icall.dispatch." not in body:
+        return "level=3 callsite does not invoke the dispatcher"
+    return None
+
+
+@register("icall_external_include", needs="ir")
+def icall_external_include(obf_ir: str) -> Optional[str]:
+    if not _icall_elf_target(obf_ir):
+        return None
+    body = _body(obf_ir)
+    if not body:
+        return "obf_target body missing"
+    if re.search(r"call\b[^\n]*@atoi\b", body):
+        return "external=include should indirect the @atoi call"
+    if not re.search(r"call\b[^\n]*@printf\b", body):
+        return "vararg @printf should remain direct"
+    if not re.search(r"@\.obf\.icall\.ctor\.[0-9A-Fa-f]+", obf_ir):
+        return "external=include requires a runtime constructor"
+    ctor = re.search(
+        r"define private [^\n]*@\.obf\.icall\.ctor\.[^\n]*\{.*?^\}",
+        obf_ir, re.MULTILINE | re.DOTALL)
+    if not ctor or "ptrtoint" not in ctor.group(0):
+        return "constructor does not materialize runtime function addresses"
+    if "@atoi" not in (ctor.group(0) if ctor else ""):
+        return "constructor does not take the runtime address of @atoi"
+    return None
+
+
+@register("icall_no_plaintext_cells", needs="ir")
+def icall_no_plaintext_cells(obf_ir: str) -> Optional[str]:
+    if not _icall_elf_target(obf_ir):
+        return None
+    if _icall_has_legacy_cells(obf_ir):
+        return "plaintext per-callsite key/address cells are present"
+    if re.search(r"@\.obf\.icall\.t\.[^=]*= private constant \[\d+ x i64\] \[[^\]]*ptrtoint",
+                 obf_ir):
+        return "table initializer still contains raw ptrtoint function pointers"
     return None
 
 
 @register("icall_per_function_isolation", needs="ir")
 def icall_per_function_isolation(obf_ir: str) -> Optional[str]:
     if not _icall_elf_target(obf_ir):
-        return None  # Relative scalar cells are intentionally ELF-only.
+        return None
     primary = _body(obf_ir, "obf_target")
     secondary = _body(obf_ir, "obf_target_secondary")
     if not primary or not secondary:
         return "both annotated callers must remain defined"
-    if len(_private_scalar_cells(obf_ir)) < 4:
-        return "expected independent scalar cells for all callsites in both functions"
+    tables = re.findall(r"@\.obf\.icall\.t\.[0-9A-Fa-f]+", obf_ir)
+    if len(set(tables)) < 2:
+        return "scope=function should emit an independent table per caller"
     for body in (primary, secondary):
         if re.search(r"call\b[^\n]*@callee_[ab]\b", body):
             return "a direct internal call survived in one caller"
-        if body.count("load volatile i64") < 3 or body.count("inttoptr i64") < 1:
-            return "a caller is missing an address layer or its .rodata target-key load"
+        if not _icall_indirect_body(body):
+            return "a caller is missing an indirect icall.target rewrite"
     return None
 
 
 @register("icall_loop_skip", needs="ir")
 def icall_loop_skip(obf_ir: str) -> Optional[str]:
     if not _icall_elf_target(obf_ir):
-        return None  # Relative scalar cells are intentionally ELF-only.
+        return None
     body = _body(obf_ir)
     if re.search(r"call\b[^\n]*@outside_target\b", body):
         return "call outside the loop should have been converted"
@@ -113,7 +191,7 @@ def icall_loop_skip(obf_ir: str) -> Optional[str]:
 @register("icall_loop_include", needs="ir")
 def icall_loop_include(obf_ir: str) -> Optional[str]:
     if not _icall_elf_target(obf_ir):
-        return None  # Relative scalar cells are intentionally ELF-only.
+        return None
     body = _body(obf_ir)
     for callee in ("outside_target", "loop_target"):
         if re.search(rf"call\b[^\n]*@{callee}\b", body):
@@ -124,16 +202,28 @@ def icall_loop_include(obf_ir: str) -> Optional[str]:
 @register("icall_abi_invoke", needs="ir")
 def icall_abi_invoke(obf_ir: str) -> Optional[str]:
     if not _icall_elf_target(obf_ir):
-        return None  # Relative scalar cells are intentionally ELF-only.
+        return None
     body = _body(obf_ir)
     if not body:
-        return "C++ ABI test caller body missing"
-    if re.search(r"invoke\b[^\n]*@may_throw\b", body):
-        return "direct invoke to @may_throw survived"
-    if not re.search(r"invoke\b[^\n]*%icall\.target", body):
+        # C++ mangling fallback: locate a define that still contains the
+        # original annotated helper calls / invoke.
+        match = re.search(
+            r"^define\b[^\n]*@(?P<name>[^\s(]+)\b[^\n]*\{",
+            obf_ir, re.MULTILINE)
+        names = re.findall(r"^define\b[^\n]*@(?P<name>[^\s(]*obf_target[^\s(]*)\(",
+                           obf_ir, re.MULTILINE)
+        if not names:
+            return "C++ ABI test caller body missing"
+        body = _body(obf_ir, names[0].strip('"'))
+        if not body:
+            return "C++ ABI test caller body missing"
+    if re.search(r"invoke\b[^\n]*@may_throw\b", body) or re.search(
+            r"invoke\b[^\n]*@_Z9may_throwi\b", body):
+        return "direct invoke to may_throw survived"
+    if "invoke" not in body or "icall.target" not in body:
         return "invoke was not converted to an indirect called operand"
-    if body.count("load volatile i64") < 3:
-        return "invoke is missing an address layer or its .rodata target-key load"
+    if "load volatile i64" not in body and "icall.disp" not in body:
+        return "invoke is missing table decode or dispatcher lookup"
     for attr in ("sret(", "byval(", "signext", "zeroext"):
         if attr not in obf_ir:
             return f"ABI regression fixture did not emit expected attribute {attr}"
@@ -193,6 +283,9 @@ def indgv_atomic_volatile(obf_ir: str) -> Optional[str]:
     body = _body(obf_ir)
     if not body:
         return "obf_target body missing"
+    if "@g_volatile" not in obf_ir and "@g_atomic" not in obf_ir:
+        # names may still appear in resolver bodies
+        pass
     if "@g_volatile" in body or "@g_atomic" in body:
         return "direct volatile/atomic global reference survived"
     if "@g_tls" not in body:
@@ -212,9 +305,7 @@ def indirect_combo_markers(obf_ir: str) -> Optional[str]:
     missing = []
     if "indirectbr" not in body:
         missing.append("indbr")
-    if _icall_elf_target(obf_ir) and (
-        "load volatile i64" not in body or "inttoptr i64" not in body
-    ):
+    if _icall_elf_target(obf_ir) and not _icall_indirect_body(body):
         missing.append("icall")
     if "__obf_indgv_resolve" not in obf_ir:
         missing.append("indgv")

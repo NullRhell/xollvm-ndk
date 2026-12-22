@@ -231,15 +231,18 @@
 
 /*----------------------------------------------------------------------------
  * icall                          alias: indirectcall       Indirect call
- *   direct call/invoke -> two per-callsite relative-indirection layers
- *   (API Call Indirection + encoded icall target); no shared pointer table.
- *   Skips imports/preemptible targets, intrinsics, musttail, vararg, inline
- *   asm, and obfuscator helpers.
+ *   direct call/invoke -> shuffled encoded table with decoy slots.
+ *   level=1 static relative table; level=2/3 runtime-masked .data table
+ *   filled by an .init_array constructor. Default scope=module.
+ *   external=include resolves imports in the constructor via GOT/PLT.
+ *   Skips preemptible targets (unless local=true and dso_local),
+ *   intrinsics, musttail, vararg, inline asm, and obfuscator helpers.
  *   Runs after vm and flattening.
  *
- *   prob, maxSites, level, scope   — same as indbr
+ *   prob, maxSites, level=1..3, scope=module|function,
+ *   external=skip|include, local=true|false, loops=skip|include
  *
- *   e.g.  OBF("icall")
+ *   e.g.  OBF("icall(level=2,external=skip)")
  *--------------------------------------------------------------------------*/
 
 /*----------------------------------------------------------------------------

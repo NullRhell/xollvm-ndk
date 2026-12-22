@@ -25,7 +25,7 @@ static __attribute__((noinline)) int may_throw(int x) {{
     return x + 3;
 }}
 
-__attribute__((noinline, annotate("{annotation}")))
+extern "C" __attribute__((noinline, annotate("{annotation}")))
 uint64_t obf_target(uint64_t x) {{
     BigValue first = make_big(x);
     BigValue second{{}};

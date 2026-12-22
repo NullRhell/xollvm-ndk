@@ -248,16 +248,18 @@ opt -passes=obf-metrics -S test.ll -o /dev/null > metrics.jsonl
 
 ## Ocultação de chamadas (Call Hiding)
 
-`icall` converte chamadas diretas elegíveis em chamadas indiretas. Cada callsite
-tem uma célula escalar privada com endereço relativo e chave individual. Não há
-resolver runtime, tabela compartilhada, array de ponteiros, inicializador ou guard.
+`icall` converte chamadas diretas elegíveis em chamadas indiretas. Os destinos
+ficam numa tabela embaralhada com entradas decoy; o índice de cada callsite é
+calculado com aritmética ofuscada. O padrão é `level=2` e `scope=module`.
+`level=2`/`3` e `external=include` inicializam a tabela em runtime por um
+construtor `.init_array`, sem syscalls libc.
 
-A conversão exige ponteiros integrais de 64 bits e destinos com linkage local
-ou visibilidade ELF não-default. Imports, símbolos default-visible/preemptíveis,
-varargs, intrinsics, chamadas já indiretas, `musttail`, `callbr`, inline assembly
-e helpers gerados permanecem inalterados. `external=include` não contorna as
-restrições de PIC/interposição. Os parâmetros legados `mode`, `cache` e
-`scope` não selecionam backends alternativos.
+A conversão exige ponteiros integrais de 64 bits. Destinos definidos precisam
+de linkage local ou visibilidade ELF não-default, salvo `local=true` com
+`dso_local`. Imports entram só com `external=include`. Varargs, intrinsics,
+chamadas já indiretas, `musttail`, `callbr`, inline assembly e helpers gerados
+permanecem inalterados. Os parâmetros legados `mode` e `cache` não selecionam
+backends alternativos.
 
 `callhiding` é um alias de `icall`; `vcall` continua sendo um pass separado
 para chamadas virtuais C++ e despacho de vtables.
@@ -855,40 +857,42 @@ Example: `indbr(prob=70,maxSites=16,loops=skip)`.
 ### icall
 
 Converts eligible direct `call` and `invoke` instructions into indirect calls
-using two independent per-callsite layers:
+through a shuffled encoded table with decoy slots.
 
-1. **API Call Indirection:** an outer private scalar cell decodes the address
-   of the inner cell.
-2. **icall target encoding:** the inner private scalar cell decodes the actual
-   function target.
-
-Each layer has its own relative initializer, key and volatile load. Each
-callsite owns two private address cells and one private key cell (`i64`);
-no shared pointer table, runtime resolver, constructor or guard is emitted.
+- **`level=1`:** `.init_array` constructor fills the shuffled table with
+  per-slot XOR/affine/rotate encodings and no ASLR mask; each callsite still
+  uses an obfuscated index and a varied decode sequence.
+- **`level=2` (default):** writable table filled by an `.init_array`
+  constructor, runtime mask mixed from ASLR/stack and table addresses, split
+  keys, MBA index, and non-linear per-slot transforms.
+- **`level=3`:** adds a secondary index table and a private dispatcher helper
+  marked `obf-generated` so `icall` does not recurse into it.
 
 The pass changes only the called operand on the original `CallBase`, retaining
 calling convention, attributes (`sret`, `byval`, `signext`, `zeroext`),
 operand bundles, debug information and `invoke` normal/unwind edges.
 
-The target must have local linkage or non-default ELF visibility. Imports,
-default-visible/preemptible symbols, varargs, intrinsics, generated helpers,
-already-indirect calls, inline assembly, `musttail` and `callbr` are skipped.
-Only integral 64-bit address-space-0 function pointers are supported.
-This does not hide external imports such as `dlclose` from the ELF dynamic
-symbol table. Both relative relocations must be validated with the NDK r30
-`lld`; the keys are not cryptographic protection.
+Defined targets must have local linkage or non-default ELF visibility, unless
+`local=true` and the symbol is `dso_local`. Imports are converted only with
+`external=include`; the constructor then loads the runtime address through the
+normal GOT/PLT path. Varargs, intrinsics, generated helpers, already-indirect
+calls, inline assembly, `musttail` and `callbr` are skipped. Only integral
+64-bit address-space-0 function pointers are supported. This does not remove
+imported names from the ELF dynamic symbol table. Keys and masks are
+obfuscation, not cryptographic protection.
 
 | Key | Default | Meaning |
 |---|---:|---|
-| `prob` | 100 | Candidate probability. |
-| `maxSites` | 0 | Maximum transformed callsites per function; each site creates three scalar cells. |
+| `prob` | 100 | Candidate probability. `level=` still applies the shared prob/maxSites presets when those keys are omitted. |
+| `maxSites` | 0 | Maximum transformed callsites per function. |
+| `level` | 2 | Decode strength: `1` light, `2` balanced, `3` max. `0`/omitted means `2`. |
+| `scope` | `module` | `module` shares one table; `function` builds a table per caller. |
 | `loops` | `skip` | `skip` excludes calls in LoopInfo loops; `include` permits them. |
-| `external` | `skip` | `include` does not override PIC/interposition restrictions. |
-| `local` | false | Include default-visible destinations only when LLVM marks the symbol `dso_local`. |
-| `level` | 0 | Shared preset: `1` → prob 40 / maxSites 16; `2` → 70 / 64; `3` → 100 / unlimited. Explicit `prob`/`maxSites` win. |
-| `mode`, `cache`, `scope` | legacy | Accepted by shared config parsing but do not select a backend. |
+| `external` | `skip` | `include` converts imported/declaration callees via the runtime constructor. |
+| `local` | `false` | `true` allows default-visible targets only when they are `dso_local`. |
+| `mode`, `cache` | legacy | Accepted by shared config parsing but do not select a backend. |
 
-Example: `icall(prob=70,maxSites=16,loops=skip)`.
+Example: `icall(prob=70,maxSites=16,level=2,scope=module,external=skip,loops=skip)`.
 
 ### indgv
 

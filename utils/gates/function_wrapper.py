@@ -48,12 +48,12 @@ def fw_icall_composed(obf_ir: str) -> Optional[str]:
     body = extract_fn_body(obf_ir, "obf_target") or ""
     if not body:
         return "obf_target body missing"
-    if not re.search(r"call\b[^\n]*@__obf_icall_resolver_obf_target\b", body):
+    if re.search(r"call\b[^\n]*@\.fw\.obf_target\.", body):
         return "icall did not indirect the outer call to the fw wrapper"
-    if not re.search(r"ret ptr @\.fw\.obf_target\.", obf_ir):
-        return "resolver switch does not return a generated fw wrapper"
+    if "icall.target" not in body and "icall.disp" not in body:
+        return "composed caller is missing an icall indirect target"
     if re.search(r"call\b[^\n]*@fw_helper_[ab]\b", body):
         return "original caller still contains a direct helper call"
-    if "switch i32" not in obf_ir:
-        return "composed resolver switch is missing"
+    if not re.search(r"@\.obf\.icall\.t\.[0-9A-Fa-f]+", obf_ir):
+        return "composed icall table is missing"
     return None

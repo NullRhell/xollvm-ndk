@@ -9,7 +9,7 @@ compartilham tabelas ou decodificadores.
 | Pass | Escopo | Transformação | Custo / observação |
 |---|---|---|---|
 | `fw` | Por função e callsite | Cria wrappers privados entre chamador e destino. | Cada camada é uma chamada real; aumenta tamanho e latência. |
-| `icall` | Por callsite | Converte chamadas diretas elegíveis com duas camadas relativas privadas: API Call Indirection + target encoding. | Loads voláteis e três células escalares por chamada (dois endereços e uma chave); só destinos locais/hidden/protected em ponteiros integrais de 64 bits; ignora loops por padrão. |
+| `icall` | Tabela por módulo ou por função | Converte chamadas diretas elegíveis via tabela embaralhada, decoys e índice ofuscado. `level=2/3` remascara a tabela em runtime. | Loads voláteis e, nos níveis 2/3, um construtor `.init_array`; ignora loops por padrão. |
 | `vcall` | Seleção por função | Usa despacho virtual, variação de índice e entradas decoy. | Mais pesado que `icall`; testar com LTO e ABI C++. |
 | `indbr` | Por função | Converte branches elegíveis em `indirectbr` com máscara derivada da célula em stack slots locais. | Altera o CFG; ignora loops por padrão, invalida análises de CFG e requer ponteiros integrais de 64 bits. |
 | `indgv` | Por função | Redireciona referências elegíveis a globais por um resolver privado por função. | Uma chamada ao resolver por referência reescrita; TLS e usos especiais permanecem diretos. |
@@ -19,12 +19,10 @@ compartilham tabelas ou decodificadores.
 
 ## Arquitetura dos três passes indiretos
 
-- **`icall`:** cada callsite tem três células escalares privadas (dois endereços e uma chave). A camada
-  externa (API Call Indirection) decodifica o endereço da célula interna; a
-  camada interna decodifica o destino da chamada. Cada camada usa chave,
-  relocation relativa e load volátil independentes. Não há
-  `EncryptedPtrTable`, pool compartilhado, resolver runtime, construtor ou guard.
-  Imports/preemptible continuam diretos; isto não remove o símbolo do dynsym/PLT.
+- **`icall`:** tabela embaralhada com decoys e índice ofuscado. `level=1`
+  usa encoding relativo estático; `level=2/3` preenchem a tabela no
+  construtor e aplicam máscara de runtime. `external=include` resolve
+  imports no construtor. Isto não remove o símbolo importado do dynsym/PLT.
 - **`indbr`:** cada destino de branch é codificado por XOR em uma célula
   `alloca` da função, usando store/load volátil e máscara derivada do endereço
   da célula. EH/funclets, blocos inalcançáveis e destinos `unreachable` são
@@ -35,8 +33,8 @@ compartilham tabelas ou decodificadores.
   aliases, EH e opcodes não suportados permanecem diretos. Não compartilha estado.
 
 Os três passes não usam `EncryptedPtrTable`. `indbr` e `indgv` rejeitam
-`scope=module`; `icall` é sempre por callsite e os parâmetros legados
-`mode`, `cache` e `scope` não selecionam implementações alternativas.
+`scope=module`. `icall` aceita `scope=module` (padrão) e `scope=function`.
+Os parâmetros legados `mode` e `cache` não selecionam backends.
 
 ## Como escolher
 
@@ -55,8 +53,8 @@ Os três passes não usam `EncryptedPtrTable`. `indbr` e `indgv` rejeitam
    somente naquela função.
 3. `fw`, `fpart`, `icall`, `vcall`, `indbr` e `indgv` são passes de
    função; seleção, orçamento e estruturas locais são independentes por função.
-4. `scope=module` é rejeitado por `indbr` e `indgv`. `icall` ignora o
-   escopo legado e mantém células independentes por callsite. `loops=skip` é
+4. `scope=module` é rejeitado por `indbr` e `indgv`. `icall` usa
+   `scope=module` por padrão e aceita `scope=function`. `loops=skip` é
    o padrão para `indbr` e `icall`; `loops=include` permite os candidatos em loops.
 5. `strenc`, `aes_stub` e `fmerge` são passes de módulo.
 

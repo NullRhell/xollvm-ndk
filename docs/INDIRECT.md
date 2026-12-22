@@ -1,9 +1,8 @@
 # Passes indiretos — Archaic
 
 `indbr`, `icall` e `indgv` são implementações independentes. Nenhum deles
-inclui ou utiliza `EncryptedPtrTable`; não compartilham tabelas, pools de
-ponteiros, resolvers ou inicializadores globais. Os três também não usam
-`dlopen`/`dlsym`.
+inclui ou utiliza `EncryptedPtrTable`. `indbr` e `indgv` não compartilham
+tabelas com `icall`. Os três não usam `dlopen`/`dlsym`.
 
 ## indbr — branches indiretos
 
@@ -35,55 +34,47 @@ Exemplo: `indbr(prob=70,maxSites=16,loops=skip)`.
 ## icall — chamadas indiretas
 
 Converte `CallInst` e `InvokeInst` diretas elegíveis em chamadas indiretas.
-Agora aplica duas camadas independentes por callsite: **API Call Indirection**
-e **icall target encoding**. Cada callsite possui duas células de endereço e
-uma célula de chave, todas escalares privadas `i64`, sem arrays ou pools compartilhados.
+Os destinos reais e decoys entram numa tabela `i64` embaralhada. O callsite
+calcula o índice com MBA, constantes partidas e um zero opaco, lê a entrada
+com load `volatile` e decodifica o endereço. Não há células 1:1 `.x/.y/.k`
+por callsite.
 
-Camada externa — API Call Indirection:
+Níveis:
+- `level=1`: construtor preenche a tabela com encodings XOR/afim/rotação por
+  slot, sem máscara ASLR; o decode varia por callsite.
+- `level=2` (padrão quando `level` é omitido): tabela gravável em `.data`,
+  construtor `.init_array`, máscara derivada em runtime (stack/ASLR + endereço
+  da tabela + constantes de build) e transforms não lineares.
+- `level=3`: acrescenta tabela secundária de índices e um dispatcher privado
+  `obf-generated`, com MBA mais forte no token/índice.
 
-`outer_encoded = (ptrtoint(inner) - ptrtoint(outer)) + key_outer`
+`scope=module` (padrão) compartilha a tabela no módulo; `scope=function`
+emite uma tabela por caller. Decoys vêm de outras funções definidas ou de
+stubs dummy. Builds com `-obf-seed` / `-obf-deterministic` permanecem
+reproduzíveis porque layout, variantes e chaves saem do RNG do pass.
 
-No callsite, uma leitura `volatile` da célula externa recupera o endereço
-da célula interna.
-
-Camada interna — icall:
-
-`inner_encoded = (ptrtoint(target) - ptrtoint(inner)) + key_inner`
-
-A chave de 64 bits do destino é guardada em uma terceira célula privada
-constante, explicitamente colocada em `.rodata`. O callsite faz uma leitura
-`volatile` dessa chave e a subtrai do valor codificado antes de reconstruir o
-endereço do destino real. A chave e as três células são exclusivas do callsite.
-Todas recebem metadata `obf.icall.cell`, que o `indgv` respeita.
-
-A chave é pseudoaleatória e gerada pelo RNG de build/seed do pass para manter
-builds reproduzíveis. Ela não é uma chave criptográfica secreta: qualquer
-pessoa com o ELF pode recuperar a chave de `.rodata` e reconstruir o destino.
-A mudança remove a chave como imediato da sequência de decode, mas não impede
-análise estática ou dinâmica.
+`external=include` materializa o endereço runtime do import no construtor
+(GOT/PLT), nunca como relocação `PREL64` estática. `external=skip` continua
+o padrão. O construtor não chama libc, para builds freestanding/NDK.
 
 Elegibilidade e preservação:
-- Requer integral pointers de 64 bits, address space 0 e target ELF; funções `naked` são ignoradas.
-- Só transforma destinos com linkage local ou visibilidade ELF não-default.
-  Símbolos default-visible/preemptíveis e imports continuam diretos. Portanto,
-  esta camada dupla não esconde por si só imports como `dlclose` no dynsym/PLT.
+- Requer ponteiros integrais de 64 bits, address space 0 e target ELF; funções `naked` são ignoradas.
+- Destinos definidos: linkage local ou visibilidade ELF não-default.
+  `local=true` inclui default-visible só quando o símbolo é `dso_local`.
+- Imports só com `external=include`. Isso não remove o nome do dynsym/PLT.
 - Ignora varargs, intrinsics, helpers gerados, chamadas já indiretas,
   `musttail`, `callbr` e inline assembly.
 - Modifica somente o called operand do `CallBase`; o objeto original mantém
-  calling convention, atributos de retorno/parâmetro (`sret`, `byval`,
-  `signext`, `zeroext`), operand bundles, debug metadata e edges de
-  normal/unwind de `invoke`.
-- `external=include` não contorna as regras de PIC/interposição.
+  calling convention, atributos (`sret`, `byval`, `signext`, `zeroext`),
+  operand bundles, debug metadata e edges normal/unwind de `invoke`.
 - Por padrão, ignora callsites dentro de loops. `loops=include` permite
   incluí-los.
-- `maxSites=N` limita callsites por função; cada site agora cria três células escalares.
-- Os parâmetros legados `mode`, `cache` e `scope` não selecionam backends.
+- `maxSites=N` limita callsites por função.
+- Os parâmetros legados `mode` e `cache` não selecionam backends.
 
-A dupla indirection aumenta loads, relocations e pressão de registradores.
-A expressão autorreferencial e a referência entre células precisam ser
-validadas com o `lld` exato do NDK r30: IR verifier não comprova
-`R_AARCH64_PREL64`, ausência de `TEXTREL`, `-z defs`, LTO ou runtime Android.
-As chaves são recuperáveis por análise estática; não são criptografia.
+A tabela, o construtor e a ausência de `TEXTREL` precisam ser validados com o
+`lld` do NDK r30 (`-z defs`, PIC/PIE, LTO). Máscaras e chaves são ofuscação,
+não criptografia.
 
 ## indgv — referências indiretas a globais
 
@@ -130,7 +121,10 @@ Exemplo: `indgv(prob=80,maxSites=24)`.
 | `loops=skip` | Padrão de `indbr` e `icall`: ignora blocos dentro de loops. |
 | `loops=include` | Permite transformar candidatos dentro de loops. |
 | `local=true` (`icall`) | Inclui destinos default-visible somente quando LLVM marca o símbolo como `dso_local`; não força símbolos preemptíveis/importados. |
-| `scope=module` | Rejeitado por `indbr` e `indgv`; ignorado por `icall`, que é sempre por callsite. |
+| `scope=module` | Rejeitado por `indbr` e `indgv`. Em `icall`, compartilha a tabela no módulo (padrão). |
+| `scope=function` | Em `icall`, emite uma tabela independente por caller. |
+| `external=include` (`icall`) | Converte imports; o construtor grava o endereço runtime na tabela. |
+| `level=1..3` (`icall`) | Seleciona a força do decode, além dos presets de `prob`/`maxSites`. |
 
 ## Validação necessária
 
@@ -159,8 +153,10 @@ NDK_LLVM="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
 
 Repetir com `-O2`, LTO e ThinLTO, e verificar ausência de `TEXTREL`,
 relocações dinâmicas inesperadas e símbolos indefinidos. Para `icall`,
-inspecionar as relocações relativas das células de endereço (esperadas como
-`R_AARCH64_PREL64` ou equivalente suportado pelo lld da versão usada).
+confirmar ausência de `TEXTREL`, presença do construtor em `.init_array` nos
+níveis 2/3, e que a tabela não contém ponteiros de função em claro. No
+`level=1`, as entradas relativas devem aparecer como relocações suportadas
+pelo lld da versão usada, sem células 1:1 por callsite.
 
 ### Casos de regressão obrigatórios
 

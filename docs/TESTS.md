@@ -101,23 +101,25 @@ python utils/obf_runtime_tests.py \
 
 ## Indirect passes: regression matrix
 
-The dedicated cases in `utils/cases/indirect.py` cover the no-table
-implementations. Legacy gates for pointer tables, runtime initializers and
-atomic guards were removed because they described a backend that no longer
-exists.
+The dedicated cases in `utils/cases/indirect.py` cover the current
+`indbr` / `icall` / `indgv` implementations.
 
 - `rt_indbr_ir`: blockaddress + per-edge stack cells + volatile XOR decode.
 - `rt_indbr_loop_include`: explicit opt-in to branches inside loops.
 - `rt_indbr_module_scope_rejected`: confirms the unsupported scope does not
   silently transform.
-- `rt_icall_scalar_cells`: private scalar cells, indirect calls, direct imports
-  and varargs left intact.
+- `rt_icall_scalar_cells`: shared encoded table, indirect calls, direct imports
+  and varargs left intact; runtime mask/constructor on the default level.
+- `rt_icall_level1` / `rt_icall_level2` / `rt_icall_level3`: decode tiers,
+  including the level-3 dispatcher and secondary index table.
+- `rt_icall_external_include`: imported `atoi` is resolved in the constructor.
 - `rt_icall_loop_skip` / `rt_icall_loop_include`: default loop exclusion and
   explicit opt-in.
-- `rt_icall_per_function_isolation`: each caller gets independent callsite
-  cells.
+- `rt_icall_per_function_isolation`: `scope=function` emits independent tables.
+- `rt_icall_seed`: `-obf-seed` determinism.
 - `rt_icall_cpp_abi_eh`: C++ `invoke`/unwind, aggregate return/argument and
-  narrow signed/unsigned ABI attributes.
+  narrow signed/unsigned ABI attributes. The annotated caller is `extern "C"`
+  so the IR gate can find `@obf_target`.
 - `rt_indgv_ir`: private resolver and direct TLS preservation.
 - `rt_indgv_atomic_volatile`: atomic and volatile semantics survive pointer
   rewriting.

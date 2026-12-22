@@ -101,33 +101,34 @@ Os passes podem ser combinados conforme a função, o escopo e as regras de comp
 
 A presença de um pass nesta lista não significa que ele seja aplicado automaticamente. A seleção é feita por anotação, pragma ou opções globais, respeitando as condições de elegibilidade de cada transformação.
 
-## Passes indiretos sem tabela compartilhada
+## Passes indiretos
 
-`indbr`, `icall` e `indgv` agora têm implementações independentes. Nenhum dos
+`indbr`, `icall` e `indgv` têm implementações independentes. Nenhum dos
 três inclui ou utiliza `EncryptedPtrTable`.
 
 - `indbr`: converte branches elegíveis em `indirectbr`, usando células locais
   com máscara derivada em runtime; EH, blocos inalcançáveis e loops são
   ignorados por padrão (`loops=include` é opt-in).
-- `icall`: converte chamadas diretas elegíveis em chamadas indiretas com duas
-  camadas por callsite: API Call Indirection e codificação relativa do destino.
-  Cada site cria três células escalares privadas (duas de endereço e uma de
-  chave); loops são ignorados por padrão (`loops=include` é opt-in e `maxSites`
-  limita o custo).
+- `icall`: converte chamadas diretas elegíveis em chamadas indiretas através
+  de uma tabela embaralhada com entradas decoy e índice ofuscado.
+  `level=1` usa tabela relativa estática; `level=2` (padrão) e `level=3`
+  inicializam e remascaram a tabela em runtime via `.init_array`.
+  `scope=module` (padrão) compartilha a tabela; `scope=function` isola por
+  função. `external=include` resolve imports no construtor. Loops são
+  ignorados por padrão (`loops=include` é opt-in e `maxSites` limita o custo).
 - `indgv`: substitui referências elegíveis a globais por chamadas a um resolver
   privado por função, com IDs de switch dispersos; constantes agregadas e
   ConstantExpr suportadas são materializadas, enquanto aliases/EH ficam diretos.
 
-O `icall` atual exige ponteiros integrais de 64 bits e só transforma destinos
-com linkage local ou visibilidade ELF não-default. Imports, símbolos
-preemptíveis, varargs, intrinsics, chamadas já indiretas, `musttail` e
-`callbr` permanecem inalterados. Os parâmetros legados `mode`, `cache` e
-`scope` não selecionam backends alternativos nessa implementação.
+O `icall` exige ponteiros integrais de 64 bits. Destinos definidos precisam
+de linkage local ou visibilidade ELF não-default, salvo `local=true` com
+`dso_local`. Imports só entram com `external=include`. Varargs, intrinsics,
+chamadas já indiretas, `musttail` e `callbr` permanecem inalterados. Os
+parâmetros legados `mode` e `cache` não selecionam backends alternativos.
 
 Consulte [docs/INDIRECT.md](https://github.com/YanRhell/xollvm-ndk/blob/Archaic/docs/INDIRECT.md)
+e [docs/CALLS.md](https://github.com/YanRhell/xollvm-ndk/blob/Archaic/docs/CALLS.md)
 para os detalhes de elegibilidade, limitações, compatibilidade e custos.
-
-Para os detalhes internos, custos e limitações, consulte [docs/INDIRECT.md](https://github.com/YanRhell/xollvm-ndk/blob/Archaic/docs/INDIRECT.md) e [docs/CALLS.md](https://github.com/YanRhell/xollvm-ndk/blob/Archaic/docs/CALLS.md).
 
 ## Builds e releases
 
