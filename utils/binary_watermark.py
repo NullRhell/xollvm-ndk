@@ -66,12 +66,53 @@ def extract(binary: Path, objcopy: str) -> dict[str, Any]:
         return decode_payload(section_file.read_bytes())
 
 
+def _missing_section_error(detail: str) -> bool:
+    text = detail.lower()
+    return any(
+        marker in text
+        for marker in (
+            "not found",
+            "does not exist",
+            "can't dump section",
+            "cannot dump section",
+            "no section",
+        )
+    )
+
+
+def section_exists(binary: Path, objcopy: str) -> bool:
+    """Return True when `.xollvm` is already present.
+
+    llvm-objcopy --add-section succeeds even when the section already exists
+    and appends a duplicate. GNU objcopy --dump-section can also report a
+    missing section with exit code 0. Probe by whether the dump output file
+    is created, and keep genuine objcopy failures visible.
+    """
+    with tempfile.TemporaryDirectory(prefix="xollvm-watermark-") as tmp:
+        section_file = Path(tmp) / "watermark.bin"
+        try:
+            completed = subprocess.run(
+                [objcopy, f"--dump-section={SECTION}={section_file}", str(binary)],
+                check=False,
+                text=True,
+                capture_output=True,
+            )
+        except FileNotFoundError as exc:
+            raise RuntimeError(f"objcopy não encontrado: {objcopy}") from exc
+        if section_file.is_file():
+            return True
+        detail = (completed.stderr or completed.stdout or "").strip()
+        if completed.returncode == 0 or _missing_section_error(detail):
+            return False
+        suffix = f": {detail}" if detail else ""
+        raise RuntimeError(f"objcopy falhou (código {completed.returncode}){suffix}")
+
+
 def embed(binary: Path, objcopy: str, metadata: dict[str, Any]) -> None:
     if not binary.is_file():
         raise FileNotFoundError(binary)
-    # Let objcopy reject an existing section. Do not infer "section missing"
-    # from a generic non-zero exit code: permission, format and I/O failures
-    # must remain visible to the caller.
+    if section_exists(binary, objcopy):
+        raise ValueError(f"o binário já contém a seção {SECTION}")
     with tempfile.TemporaryDirectory(prefix="xollvm-watermark-") as tmp:
         payload_file = Path(tmp) / "watermark.bin"
         payload_file.write_bytes(encode_payload(metadata))

@@ -62,22 +62,76 @@ if(TARGET clang AND NOT LLVM_OBFUSCATOR_LINK_INTO_TOOLS)
   set(_AES_CLANG_DEP clang)
 else()
   # The embedded bitcode must be produced by the same LLVM major version as
-  # the plugin. Prefer the matching compiler from this LLVM installation.
-  find_program(_AES_CLANG_EXE
+  # the plugin. Host toolchains often ship an older unversioned clang
+  # (Ubuntu 18, Apple Clang, MSVC's bundled LLVM). Prefer a caller-provided
+  # compiler, then versioned installs, and skip mismatched candidates.
+  set(_AES_CLANG_HINTS "")
+  if(LLVM_TOOLS_BINARY_DIR)
+    list(APPEND _AES_CLANG_HINTS "${LLVM_TOOLS_BINARY_DIR}")
+  endif()
+  list(APPEND _AES_CLANG_HINTS
+    "/usr/lib/llvm-${LLVM_VERSION_MAJOR}/bin"
+    "/usr/lib/llvm/${LLVM_VERSION_MAJOR}/bin")
+  if(WIN32)
+    list(APPEND _AES_CLANG_HINTS "C:/Program Files/LLVM/bin")
+  endif()
+
+  set(_AES_CLANG_CANDIDATES "")
+  if(_AES_CLANG_EXE)
+    list(APPEND _AES_CLANG_CANDIDATES "${_AES_CLANG_EXE}")
+  endif()
+
+  unset(_AES_CLANG_HINT_MATCH CACHE)
+  find_program(_AES_CLANG_HINT_MATCH
     NAMES clang-${LLVM_VERSION_MAJOR} clang
-    HINTS ${LLVM_TOOLS_BINARY_DIR})
-  if(NOT _AES_CLANG_EXE)
+    HINTS ${_AES_CLANG_HINTS}
+    NO_DEFAULT_PATH)
+  if(_AES_CLANG_HINT_MATCH)
+    list(APPEND _AES_CLANG_CANDIDATES "${_AES_CLANG_HINT_MATCH}")
+  endif()
+
+  unset(_AES_CLANG_VERSIONED CACHE)
+  find_program(_AES_CLANG_VERSIONED
+    NAMES clang-${LLVM_VERSION_MAJOR}
+    HINTS ${_AES_CLANG_HINTS})
+  if(_AES_CLANG_VERSIONED)
+    list(APPEND _AES_CLANG_CANDIDATES "${_AES_CLANG_VERSIONED}")
+  endif()
+
+  unset(_AES_CLANG_UNVERSIONED CACHE)
+  find_program(_AES_CLANG_UNVERSIONED
+    NAMES clang
+    HINTS ${_AES_CLANG_HINTS})
+  if(_AES_CLANG_UNVERSIONED)
+    list(APPEND _AES_CLANG_CANDIDATES "${_AES_CLANG_UNVERSIONED}")
+  endif()
+
+  set(_AES_CLANG_MATCH "")
+  set(_AES_CLANG_VERSION_TEXT "")
+  foreach(_AES_CLANG_CANDIDATE IN LISTS _AES_CLANG_CANDIDATES)
+    execute_process(
+      COMMAND "${_AES_CLANG_CANDIDATE}" --version
+      OUTPUT_VARIABLE _AES_CLANG_CANDIDATE_VERSION
+      ERROR_VARIABLE _AES_CLANG_CANDIDATE_VERSION
+      RESULT_VARIABLE _AES_CLANG_CANDIDATE_RC)
+    if(_AES_CLANG_CANDIDATE_RC EQUAL 0 AND
+       _AES_CLANG_CANDIDATE_VERSION MATCHES "clang version ${LLVM_VERSION_MAJOR}\\.")
+      set(_AES_CLANG_MATCH "${_AES_CLANG_CANDIDATE}")
+      set(_AES_CLANG_VERSION_TEXT "${_AES_CLANG_CANDIDATE_VERSION}")
+      break()
+    endif()
+    if(_AES_CLANG_CANDIDATE_VERSION)
+      set(_AES_CLANG_VERSION_TEXT "${_AES_CLANG_CANDIDATE_VERSION}")
+    endif()
+  endforeach()
+
+  if(NOT _AES_CLANG_MATCH)
+    if(_AES_CLANG_VERSION_TEXT)
+      message(FATAL_ERROR "aes stub: compiler must match LLVM ${LLVM_VERSION_MAJOR}; found: ${_AES_CLANG_VERSION_TEXT}")
+    endif()
     message(FATAL_ERROR "aes stub: clang ${LLVM_VERSION_MAJOR} not found; set LLVM_TOOLS_BINARY_DIR or PATH")
   endif()
-  execute_process(
-    COMMAND "${_AES_CLANG_EXE}" --version
-    OUTPUT_VARIABLE _AES_CLANG_VERSION_TEXT
-    ERROR_VARIABLE _AES_CLANG_VERSION_TEXT
-    RESULT_VARIABLE _AES_CLANG_VERSION_RC)
-  if(NOT _AES_CLANG_VERSION_RC EQUAL 0 OR
-     NOT _AES_CLANG_VERSION_TEXT MATCHES "clang version ${LLVM_VERSION_MAJOR}\\.")
-    message(FATAL_ERROR "aes stub: compiler must match LLVM ${LLVM_VERSION_MAJOR}; found: ${_AES_CLANG_VERSION_TEXT}")
-  endif()
+  set(_AES_CLANG_EXE "${_AES_CLANG_MATCH}")
   set(_AES_CLANG_DEP "")
 endif()
 

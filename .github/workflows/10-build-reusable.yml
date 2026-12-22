@@ -74,10 +74,19 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          # `clang` here is the EXTERNAL clang used to compile the AES stub to
-          # bitcode -- the in-tree clang can't be used under LINK_INTO_TOOLS
-          # (it would form a dependency cycle).
-          sudo apt-get install -y ninja-build ccache python3 zstd clang
+          # Distro `clang` on Ubuntu 24.04 is 18.x. The AES stub bitcode must be
+          # produced by clang matching llvm_major; the in-tree clang can't be
+          # used under LINK_INTO_TOOLS (it would form a dependency cycle).
+          wget -qO llvm.sh https://apt.llvm.org/llvm.sh
+          chmod +x llvm.sh
+          sudo ./llvm.sh ${{ inputs.llvm_major }}
+          sudo apt-get install -y ninja-build ccache python3 zstd \
+            clang-${{ inputs.llvm_major }}
+          AES_CLANG="$(command -v clang-${{ inputs.llvm_major }})"
+          "$AES_CLANG" --version
+          "$AES_CLANG" --version | grep -q "clang version ${{ inputs.llvm_major }}\." || {
+            echo "ERROR: AES stub compiler is not clang ${{ inputs.llvm_major }}"; exit 1; }
+          echo "AES_STUB_CLANG=$AES_CLANG" >> "$GITHUB_ENV"
 
       # ---------- macOS ARM64 prep ----------
       - name: Install deps (macOS ARM64)
@@ -85,6 +94,22 @@ jobs:
         run: |
           brew install ninja ccache zstd
           echo "CCACHE_DIR=$HOME/.ccache" >> "$GITHUB_ENV"
+          # Apple Clang does not match the LLVM major used for the AES stub.
+          # Resolve llvm@<major> the same way as the macOS plugin job.
+          MAJ='${{ inputs.llvm_major }}'
+          if brew info "llvm@${MAJ}" >/dev/null 2>&1; then
+            FORMULA="llvm@${MAJ}"
+          else
+            FORMULA="llvm"
+          fi
+          echo "Using brew formula: $FORMULA"
+          brew install "$FORMULA"
+          PREFIX=$(brew --prefix "$FORMULA")
+          "$PREFIX/bin/clang" --version
+          "$PREFIX/bin/clang" --version | grep -q "clang version ${MAJ}\." || {
+            echo "ERROR: brew formula '$FORMULA' is not LLVM ${MAJ}"; exit 1; }
+          echo "AES_STUB_CLANG=$PREFIX/bin/clang" >> "$GITHUB_ENV"
+          echo "$PREFIX/bin" >> "$GITHUB_PATH"
 
       - name: Cache ccache (macOS ARM64)
         if: runner.os == 'macOS'
@@ -108,10 +133,27 @@ jobs:
 
       - name: Install Ninja + external clang (Windows)
         if: runner.os == 'Windows'
+        shell: pwsh
         run: |
           choco install ninja -y
-          choco install llvm -y   # external clang.exe for the AES stub
-        shell: pwsh
+          # MSVC puts clang 19 on PATH. Pin LLVM to the requested major so the
+          # AES stub bitcode matches, same as 11-build-windows-ndk-r30.yml.
+          $maj = '${{ inputs.llvm_major }}'
+          if ($maj -eq '21') {
+            choco install llvm --version=21.1.8 --allow-downgrade -y
+          } else {
+            choco install llvm -y
+          }
+          $clang = "C:\Program Files\LLVM\bin\clang.exe"
+          if (-not (Test-Path $clang)) {
+            throw "LLVM installation did not provide '$clang'"
+          }
+          $version = (& $clang --version 2>&1 | Out-String)
+          Write-Host $version
+          if ($version -notmatch "clang version $maj\.") {
+            throw "AES stub compiler must be Clang $maj.x; selected '$clang': $version"
+          }
+          "AES_STUB_CLANG=$clang" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
       # ---------- Cache ----------
       # Cache keys are namespaced per LLVM major so 22 and 23 builds never share
@@ -166,6 +208,7 @@ jobs:
             -DLLVM_EXTERNAL_PROJECTS=Obfuscator ^
             -DLLVM_EXTERNAL_OBFUSCATOR_SOURCE_DIR=%GITHUB_WORKSPACE%\xollvm ^
             -DLLVM_OBFUSCATOR_LINK_INTO_TOOLS=ON ^
+            -D_AES_CLANG_EXE="%AES_STUB_CLANG%" ^
             -DCMAKE_INSTALL_PREFIX=%GITHUB_WORKSPACE%\install ^
             ..\llvm-src\llvm
 
@@ -197,6 +240,7 @@ jobs:
             -DLLVM_EXTERNAL_PROJECTS=Obfuscator \
             -DLLVM_EXTERNAL_OBFUSCATOR_SOURCE_DIR=$GITHUB_WORKSPACE/xollvm \
             -DLLVM_OBFUSCATOR_LINK_INTO_TOOLS=ON \
+            -D_AES_CLANG_EXE="$AES_STUB_CLANG" \
             -DCMAKE_INSTALL_PREFIX=$GITHUB_WORKSPACE/install \
             ../llvm-src/llvm
 
@@ -230,6 +274,7 @@ jobs:
             -DLLVM_EXTERNAL_PROJECTS=Obfuscator \
             -DLLVM_EXTERNAL_OBFUSCATOR_SOURCE_DIR=$GITHUB_WORKSPACE/xollvm \
             -DLLVM_OBFUSCATOR_LINK_INTO_TOOLS=ON \
+            -D_AES_CLANG_EXE="$AES_STUB_CLANG" \
             -DCMAKE_INSTALL_PREFIX=$GITHUB_WORKSPACE/install \
             ../llvm-src/llvm
 
