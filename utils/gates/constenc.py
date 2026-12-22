@@ -37,7 +37,8 @@ def constenc_materialized(obf_ir: str) -> Optional[str]:
     """Positive check that constenc actually ran: opaqueI32Const names its
     materialized values "obf.oc*", and the pass anchors a volatile slot named
     "obf.constenc.salt.i32". Either marker proves the pass fired."""
-    if "obf.oc" in obf_ir or "obf.constenc.salt" in obf_ir:
+    if ("constenc.mat" in obf_ir or "constenc.aff" in obf_ir or
+            "obf.constenc.salt" in obf_ir):
         return None
-    return ("no constenc materialization markers (obf.oc / obf.constenc.salt) "
-            "found in obfuscated IR — pass may not have run")
+    return ("no constenc materialization markers (constenc.mat / "
+            "obf.constenc.salt) found in obfuscated IR — pass may not have run")

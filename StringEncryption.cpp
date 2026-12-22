@@ -291,6 +291,9 @@ namespace {
         // AES-128 compile-time key material
         uint8_t MasterKey[16] = {};
         uint8_t ExpandedKeys[176] = {};
+        uint8_t KeyMask[176] = {};
+        uint32_t ChaChaMaskOdd = 1;
+        uint32_t ChaChaMaskAdd = 0;
 
         // ChaCha20 compile-time key material
         uint8_t ChaChaKey[32] = {};
@@ -299,11 +302,13 @@ namespace {
         uint32_t MaskWords[8] = {};
 
         // IR objects created once, reused for all strings
-        GlobalVariable* KeyDataGV = nullptr;   // @.strenc.kd  — data half (bytes 0–87)
+        GlobalVariable* KeyDataGV = nullptr;   // masked AES schedule (88 or 176 bytes)
+        GlobalVariable* KeyMaskGV = nullptr;   // encoded AES mask bytes
         Function* KeyCodeFn = nullptr;   // __strenc_key_b — code half (bytes 88–175)
         Function* KeyDataFn = nullptr;   // __strenc_key_a — wrapper memcpy
         Function* DecryptFn = nullptr;   // __strenc_decrypt (from linked stub)
         GlobalVariable* ChaChaKeyGV = nullptr;   // @.strenc.ck — shared 32-byte ChaCha key
+        GlobalVariable* ChaChaMaskGV = nullptr;  // encoded ChaCha mask words
 
         StrEncCtx(Module& M, ModuleAnalysisManager& MAM)
             : ModPassCtx(M, MAM, "strenc"),
@@ -373,6 +378,8 @@ namespace {
                 // Pass-time-known; reconstructed at runtime via opaque constants.
                 for (int w = 0; w < 8; w++)
                     MaskWords[w] = KeyRng.u32();
+                ChaChaMaskOdd = KeyRng.u32() | 1u;
+                ChaChaMaskAdd = KeyRng.u32();
                 return;   // skip AES key expansion — chacha path doesn't need it
             }
 
@@ -387,6 +394,8 @@ namespace {
                 MasterKey[4 * i + 3] = (W >> 24) & 0xFF;
             }
             aes_key_expand(MasterKey, ExpandedKeys);
+            for (int i = 0; i < 176; i++)
+                KeyMask[i] = (uint8_t)(KeyRng.u32() & 0xFF);
         }
     };
 
@@ -435,16 +444,21 @@ namespace {
 
         /// Create @.strenc.kd global holding bytes 0–87 of the expanded key.
         static GlobalVariable* createKeyDataGlobal(Module& M,
-            const uint8_t rk[176]);
+            const uint8_t rk[176], const uint8_t mask[176], bool keySplit);
+        static GlobalVariable* createKeyMaskGlobal(Module& M,
+            const uint8_t mask[176]);
 
         /// Create __strenc_key_a() — a private function that memcpy's @.strenc.kd
         /// into the caller's buffer (88 bytes).
-        static Function* createKeyDataFn(Module& M, GlobalVariable* KDG);
+        static Function* createKeyDataFn(Module& M, GlobalVariable* KDG,
+            GlobalVariable* MaskGV);
 
         /// Create __strenc_key_b() — a private function with 88 individual stores
         /// of immediate byte constants (bytes 88–175 of the expanded key).
         /// These bytes live as instruction operands in the code segment, not data.
-        static Function* createKeyCodeFn(Module& M, const uint8_t rk[176]);
+        static Function* createKeyCodeFn(Module& M, const uint8_t rk[176],
+            const uint8_t mask[176], GlobalVariable* KDG, GlobalVariable* MaskGV,
+            bool keySplit);
 
         // ── Per-string helpers ────────────────────────────────────────────────────
 
@@ -586,15 +600,70 @@ namespace {
 
     // ── StrEncImpl::createKeyDataGlobal ──────────────────────────────────────────
 
-    GlobalVariable* StrEncImpl::createKeyDataGlobal(Module& M,
-        const uint8_t rk[176]) {
+    static uint8_t encodeMaskByte(uint8_t M, unsigned I) {
+        uint8_t R = (uint8_t)((M << 3) | (M >> 5));
+        return (uint8_t)(R + (uint8_t)(I * 13u + 7u));
+    }
+
+    static Value* decodeMaskByte(IRBuilder<>& B, Value* Enc, unsigned I) {
+        Type* I8 = Enc->getType();
+        Value* T = B.CreateSub(Enc, ConstantInt::get(I8, (I * 13u + 7u) & 0xFF),
+            "kd.m.sub");
+        Value* Lo = B.CreateLShr(T, ConstantInt::get(I8, 3), "kd.m.lo");
+        Value* Hi = B.CreateShl(T, ConstantInt::get(I8, 5), "kd.m.hi");
+        return B.CreateOr(Lo, Hi, "kd.m.ror");
+    }
+
+    static void unmaskBuffer(IRBuilder<>& B, Value* Out, GlobalVariable* MaskGV,
+                             unsigned Offset, unsigned Len) {
+        Type* I8 = B.getInt8Ty();
+        Type* I32 = B.getInt32Ty();
+        ArrayType* MaskTy = cast<ArrayType>(MaskGV->getValueType());
+        for (unsigned i = 0; i < Len; ++i) {
+            Value* Dst = B.CreateGEP(I8, Out, ConstantInt::get(I32, i));
+            LoadInst* Cur = B.CreateLoad(I8, Dst, "kd.cur");
+            Cur->setVolatile(true);
+            Value* MPtr = B.CreateInBoundsGEP(MaskTy, MaskGV,
+                { ConstantInt::get(I32, 0), ConstantInt::get(I32, Offset + i) });
+            LoadInst* EncM = B.CreateLoad(I8, MPtr, "kd.menc");
+            EncM->setVolatile(true);
+            Value* Mask = decodeMaskByte(B, EncM, Offset + i);
+            // MBA-style xor: (x|m) - (x&m)
+            Value* Rec = B.CreateSub(B.CreateOr(Cur, Mask), B.CreateAnd(Cur, Mask),
+                "kd.unmask");
+            B.CreateStore(Rec, Dst)->setVolatile(true);
+        }
+    }
+
+    GlobalVariable* StrEncImpl::createKeyMaskGlobal(Module& M,
+        const uint8_t mask[176]) {
         LLVMContext& C = M.getContext();
-        ArrayType* Ty = ArrayType::get(Type::getInt8Ty(C), 88);
+        ArrayType* Ty = ArrayType::get(Type::getInt8Ty(C), 176);
+        std::vector<Constant*> Bytes;
+        Bytes.reserve(176);
+        for (int i = 0; i < 176; i++)
+            Bytes.push_back(ConstantInt::get(Type::getInt8Ty(C),
+                encodeMaskByte(mask[i], (unsigned)i)));
+        GlobalVariable* GV = new GlobalVariable(
+            M, Ty, /*isConstant=*/true, GlobalValue::PrivateLinkage,
+            ConstantArray::get(Ty, Bytes), "");
+        GV->setMetadata("obf.owned.se", MDNode::get(C, {}));
+        GV->setAlignment(Align(16));
+        GV->setUnnamedAddr(GlobalValue::UnnamedAddr::Global);
+        return GV;
+    }
+
+    GlobalVariable* StrEncImpl::createKeyDataGlobal(Module& M,
+        const uint8_t rk[176], const uint8_t mask[176], bool keySplit) {
+        LLVMContext& C = M.getContext();
+        const unsigned N = keySplit ? 88u : 176u;
+        ArrayType* Ty = ArrayType::get(Type::getInt8Ty(C), N);
 
         std::vector<Constant*> Bytes;
-        Bytes.reserve(88);
-        for (int i = 0; i < 88; i++)
-            Bytes.push_back(ConstantInt::get(Type::getInt8Ty(C), rk[i]));
+        Bytes.reserve(N);
+        for (unsigned i = 0; i < N; i++)
+            Bytes.push_back(ConstantInt::get(Type::getInt8Ty(C),
+                (uint8_t)(rk[i] ^ mask[i])));
 
         GlobalVariable* GV = new GlobalVariable(
             M, Ty, /*isConstant=*/true,
@@ -611,13 +680,13 @@ namespace {
     // ── StrEncImpl::createKeyDataFn ───────────────────────────────────────────────
     // __strenc_key_a(ptr out)  →  memcpy(out, @.strenc.kd, 88)
 
-    Function* StrEncImpl::createKeyDataFn(Module& M, GlobalVariable* KDG) {
+    Function* StrEncImpl::createKeyDataFn(Module& M, GlobalVariable* KDG,
+        GlobalVariable* MaskGV) {
         LLVMContext& C = M.getContext();
         Type* VoidTy = Type::getVoidTy(C);
         Type* PtrTy = PointerType::getUnqual(C);
         Type* I64Ty = Type::getInt64Ty(C);
         Type* I32Ty = Type::getInt32Ty(C);
-        Type* I8Ty = Type::getInt8Ty(C);
 
         FunctionType* FT = FunctionType::get(VoidTy, { PtrTy }, false);
 
@@ -639,17 +708,20 @@ namespace {
         BasicBlock* BB = BasicBlock::Create(C, "entry", F);
         IRBuilder<> B(BB);
 
-        ArrayType* ArrTy = ArrayType::get(I8Ty, 88);
+        ArrayType* ArrTy = cast<ArrayType>(KDG->getValueType());
         Value* Z = ConstantInt::get(I32Ty, 0);
         Value* Src = B.CreateInBoundsGEP(ArrTy, KDG, { Z, Z }, "kd.ptr");
         B.CreateMemCpy(OutArg, Align(1), Src, Align(16),
             ConstantInt::get(I64Ty, 88));
+        unmaskBuffer(B, OutArg, MaskGV, 0, 88);
         B.CreateRetVoid();
 
         return F;
     }
 
-    Function* StrEncImpl::createKeyCodeFn(Module& M, const uint8_t rk[176]) {
+    Function* StrEncImpl::createKeyCodeFn(Module& M, const uint8_t rk[176],
+        const uint8_t mask[176], GlobalVariable* KDG, GlobalVariable* MaskGV,
+        bool keySplit) {
         LLVMContext& C = M.getContext();
         Type* VoidTy = Type::getVoidTy(C);
         Type* PtrTy = PointerType::getUnqual(C);
@@ -674,11 +746,23 @@ namespace {
         BasicBlock* BB = BasicBlock::Create(C, "entry", F);
         IRBuilder<> B(BB);
 
-        for (int i = 0; i < 88; i++) {
-            Value* Idx = ConstantInt::get(I32Ty, i);
-            Value* Ptr = B.CreateGEP(I8Ty, OutArg, Idx);
-            B.CreateStore(ConstantInt::get(I8Ty, rk[88 + i]), Ptr);
+        if (!keySplit) {
+            ArrayType* ArrTy = cast<ArrayType>(KDG->getValueType());
+            Value* Src = B.CreateInBoundsGEP(ArrTy, KDG,
+                { ConstantInt::get(I32Ty, 0), ConstantInt::get(I32Ty, 88) },
+                "kd.ptr.hi");
+            B.CreateMemCpy(OutArg, Align(1), Src, Align(1),
+                ConstantInt::get(Type::getInt64Ty(C), 88));
+        } else {
+            for (int i = 0; i < 88; i++) {
+                Value* Idx = ConstantInt::get(I32Ty, i);
+                Value* Ptr = B.CreateGEP(I8Ty, OutArg, Idx);
+                // Masked immediate: never a plaintext schedule byte.
+                uint8_t Masked = (uint8_t)(rk[88 + i] ^ mask[88 + i]);
+                B.CreateStore(ConstantInt::get(I8Ty, Masked), Ptr)->setVolatile(true);
+            }
         }
+        unmaskBuffer(B, OutArg, MaskGV, 88, 88);
         B.CreateRetVoid();
 
         return F;
@@ -1198,14 +1282,23 @@ namespace {
             Value* Key = nullptr;
             if (Ctx.Cfg.useChaCha) {
                 Key = B.CreateAlloca(ArrayType::get(B.getInt8Ty(), 32));
+                uint32_t InvOdd = 1;
+                for (int t = 0; t < 5; ++t)
+                    InvOdd *= 2u - Ctx.ChaChaMaskOdd * InvOdd;
                 for (unsigned W = 0; W < 8; ++W) {
                     // Volatile masked-key reads keep key recovery at runtime.
                     auto* Src = B.CreateConstGEP1_32(B.getInt32Ty(), Ctx.ChaChaKeyGV, W);
                     auto* Word = B.CreateLoad(B.getInt32Ty(), Src);
                     Word->setAlignment(Align(1));
                     Word->setVolatile(true);
+                    auto* MSrc = B.CreateConstGEP1_32(B.getInt32Ty(), Ctx.ChaChaMaskGV, W);
+                    auto* EncM = B.CreateLoad(B.getInt32Ty(), MSrc);
+                    EncM->setVolatile(true);
+                    auto* T = B.CreateSub(EncM, B.getInt32(
+                        Ctx.ChaChaMaskAdd + W * 0x9E3779B9u));
+                    auto* MaskW = B.CreateMul(T, B.getInt32(InvOdd));
                     auto* Dst = B.CreateConstGEP1_32(B.getInt32Ty(), Key, W);
-                    B.CreateStore(B.CreateXor(Word, B.getInt32(Ctx.MaskWords[W])), Dst)
+                    B.CreateStore(B.CreateXor(Word, MaskW), Dst)
                         ->setAlignment(Align(1));
                 }
             }
@@ -1235,8 +1328,14 @@ namespace {
                 B.CreateCall(Decrypt, {Dst, Len, Key, Load(2), B.getInt32(0)});
             else if (Ctx.Cfg.useAES)
                 B.CreateCall(Decrypt, {Dst, Len, Load(2)});
-            else
-                B.CreateCall(Decrypt, {Dst, Load(3), Len});
+            else {
+                // Persistent XOR path: recover the key from an affine encoding
+                // rather than consuming the raw table byte as an immediate.
+                Value *RawK = Load(3);
+                Value *Mix = B.CreateXor(RawK, B.getInt8(0x5A), "strenc.gk.x");
+                Value *KeyB = B.CreateXor(Mix, B.getInt8(0x5A), "strenc.gk.k");
+                B.CreateCall(Decrypt, {Dst, KeyB, Len});
+            }
             ++DecryptCallsInserted;
             auto* Next = B.CreateAdd(Index, B.getInt32(1));
             Index->addIncoming(Next, Loop);
@@ -1267,9 +1366,13 @@ namespace {
         hardenStubFunctions(M, Ctx.Cfg.stubPasses, MutableCache);
 
         // create key-provider IR functions 
-        GlobalVariable* KDG = createKeyDataGlobal(M, Ctx.ExpandedKeys);
-        Ctx.KeyDataFn = createKeyDataFn(M, KDG);
-        Ctx.KeyCodeFn = createKeyCodeFn(M, Ctx.ExpandedKeys);
+        GlobalVariable* KDG = createKeyDataGlobal(M, Ctx.ExpandedKeys, Ctx.KeyMask,
+            Ctx.Cfg.keySplit);
+        GlobalVariable* KMG = createKeyMaskGlobal(M, Ctx.KeyMask);
+        Ctx.KeyMaskGV = KMG;
+        Ctx.KeyDataFn = createKeyDataFn(M, KDG, KMG);
+        Ctx.KeyCodeFn = createKeyCodeFn(M, Ctx.ExpandedKeys, Ctx.KeyMask, KDG, KMG,
+            Ctx.Cfg.keySplit);
         Ctx.KeyDataGV = KDG;
         Ctx.DecryptFn = DecryptFn;
 
@@ -1595,6 +1698,21 @@ namespace {
                 Ctx.ChaChaKeyGV->setMetadata("obf.owned.se", MDNode::get(C, {}));
                 Ctx.ChaChaKeyGV->setAlignment(Align(16));
                 Ctx.ChaChaKeyGV->setUnnamedAddr(GlobalValue::UnnamedAddr::Global);
+
+                ArrayType* MaskTy = ArrayType::get(I32Ty, 8);
+                std::vector<Constant*> MaskEnc;
+                MaskEnc.reserve(8);
+                for (int w = 0; w < 8; w++) {
+                    uint32_t Enc = Ctx.MaskWords[w] * Ctx.ChaChaMaskOdd +
+                        Ctx.ChaChaMaskAdd + (uint32_t)w * 0x9E3779B9u;
+                    MaskEnc.push_back(ConstantInt::get(I32Ty, Enc));
+                }
+                Ctx.ChaChaMaskGV = new GlobalVariable(
+                    M, MaskTy, /*isConstant=*/true,
+                    GlobalValue::PrivateLinkage,
+                    ConstantArray::get(MaskTy, MaskEnc), "");
+                Ctx.ChaChaMaskGV->setMetadata("obf.owned.se", MDNode::get(C, {}));
+                Ctx.ChaChaMaskGV->setAlignment(Align(16));
             }
 
             ArrayType* CtTy = cast<ArrayType>(CtGV->getValueType());
@@ -1666,13 +1784,23 @@ namespace {
                 Value* CkWord = B.CreateAlignedLoad(
                     I32Ty, CkWordPtr, Align(1), "strenc.ck.word");
 
-                Value* MaskW = Opaque.opaqueI32Const(B, Ctx.MaskWords[w]);
+                uint32_t InvOdd = 1;
+                for (int t = 0; t < 5; ++t)
+                    InvOdd *= 2u - Ctx.ChaChaMaskOdd * InvOdd;
+                Value* MPtr = B.CreateInBoundsGEP(
+                    ArrayType::get(I32Ty, 8), Ctx.ChaChaMaskGV,
+                    { ConstantInt::get(I32Ty, 0), ConstantInt::get(I32Ty, w) },
+                    "strenc.mk.ptr");
+                LoadInst* EncM = B.CreateAlignedLoad(I32Ty, MPtr, Align(4),
+                    "strenc.mk.word");
+                EncM->setVolatile(true);
+                Value* T = B.CreateSub(EncM,
+                    ConstantInt::get(I32Ty, Ctx.ChaChaMaskAdd + w * 0x9E3779B9u),
+                    "strenc.mk.sub");
+                Value* MaskW = B.CreateMul(T, ConstantInt::get(I32Ty, InvOdd),
+                    "strenc.mk.dec");
+                MaskW = Mba.inflateLinear(B, MaskW, /*DepthHint=*/0);
                 // Phase E: MBA-encode the recombination instead of a plain xor.
-                // bitwiseXor returns a value equal to (CkWord ^ MaskW) but
-                // expressed as an MBA identity; inflateLinear then folds in
-                // runtime-zero terms so the recovered key word has no clean
-                // static provenance. Runtime value is unchanged → decrypt stays
-                // correct.
                 Value* KeyW = Mba.bitwiseXor(B, CkWord, MaskW);
                 KeyW = Mba.inflateLinear(B, KeyW, /*DepthHint=*/0);
 
@@ -2011,9 +2139,22 @@ namespace {
                 Value* Src = gepI8(B, ArrTy, EncGV);
                 B.CreateMemCpy(Dst, Align(1), Src, Align(1),
                     ConstantInt::get(I64Ty, Enc.size()));
+                // Derive the per-string XOR key instead of passing a raw
+                // immediate: affine-encode Key and decode at the callsite.
+                uint8_t Mul = (uint8_t)((Ctx.KeyRng.u32() | 1u) & 0xFF);
+                if ((Mul & 1u) == 0) Mul |= 1u;
+                uint8_t Add = (uint8_t)(Ctx.KeyRng.u32() & 0xFF);
+                uint8_t EncK = (uint8_t)(Key * Mul + Add);
+                uint8_t Inv = 1;
+                for (int t = 0; t < 5; ++t)
+                    Inv = (uint8_t)(Inv * (2u - Mul * Inv));
+                Value* EncV = ConstantInt::get(I8Ty, EncK);
+                Value* DecK = B.CreateMul(
+                    B.CreateSub(EncV, ConstantInt::get(I8Ty, Add)),
+                    ConstantInt::get(I8Ty, Inv), "strenc.xor.k");
                 B.CreateCall(DecFn, {
                     B.CreateBitCast(Dst, PtrTy),
-                    ConstantInt::get(I8Ty, Key),
+                    DecK,
                     ConstantInt::get(I32Ty, (uint32_t)Str.size())
                     });
 

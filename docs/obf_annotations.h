@@ -155,7 +155,7 @@
  *   minAbs                (2)    skip constants with |C| < minAbs
  *   encInt    [0/1]       (1)    encrypt integer constants
  *   encFP     [0/1]       (1)    encrypt floating-point constants
- *   wrapMBA|wrapMba [0/1] (0)    wrap materialized constants with MBA
+ *   wrapMBA|wrapMba [0/1] (1)    wrap materialized constants with MBA
  *
  *   e.g.  OBF("constenc(prob=80, encFP=0)")
  *--------------------------------------------------------------------------*/
@@ -244,12 +244,11 @@
 
 /*----------------------------------------------------------------------------
  * indgv                          alias: indirectgv         Indirect global
- *   direct global uses -> calls to an independent private resolver
- *   per function (switch over dispersed IDs; no shared pointer table/pool).
- *   Skips TLS, llvm.*, strenc-owned globals, icall cells, special sections,
- *   aliases/module initializers, and unsupported address spaces/IR.
- *   Runs before vm. The switch still contains recoverable global addresses;
- *   this is indirection/obfuscation, not cryptographic pointer encryption.
+ *   direct global uses -> shuffled pointer table with decoy slots,
+ *   MBA-obfuscated index and per-site non-linear decoding.
+ *   level=1 light, level=2 runtime-masked (.init_array), level=3 multi-stage.
+ *   scope=function or scope=module. Skips TLS, llvm.*, strenc-owned globals,
+ *   icall cells, special sections, aliases/module initializers, EH/asm.
  *
  *   prob, maxSites, level, scope   — same as indbr
  *
@@ -268,9 +267,8 @@
  *   varyIndex|varyIndexPerCallsite [0/1] vary the dispatch index per site
  *   indexStrength                       index-obfuscation strength
  *   merge|mergeVTables  [0/1]           merge vtables across functions
- *   encTable|encryptTable [0/1]         encrypt vtable entries, filled at runtime
- *                                       by a ctor (non-merged only)
- *   mergeVTables + encryptTable        unsupported together; the pass is skipped
+ *   encTable|encryptTable [0/1] (1)     encrypt vtable entries, filled at runtime
+ *   mergeVTables=1                      preserves encryptTable (encrypted tables)
  *   mergeVTables=1                      table is module-scoped; keep opaqueNames,
  *                                       decoys, decoyMin and decoyMax consistent
  *                                       across callers sharing that module table

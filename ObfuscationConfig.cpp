@@ -14,6 +14,7 @@
 #include <initializer_list>
 #include <iterator>
 #include <limits>
+#include <vector>
 
 using namespace llvm;
 
@@ -382,6 +383,94 @@ bool AnnotationParser::validatePassConfig(const PassConfig& config) {
 				errs() << "Error: unknown parameter '" << KV.first
 				       << "' for pass '" << config.passName << "'\n";
 				return false;
+			}
+		}
+		if ((config.passName == "indbr" || config.passName == "indgv") &&
+		    (config.params.count("mode") || config.params.count("cache"))) {
+			errs() << "Warning: '" << config.passName
+			       << "' ignores deprecated parameter mode/cache\n";
+		}
+	} else {
+		static const std::unordered_map<std::string, std::vector<std::string>> Known = {
+			{"mba", {"strategy", "preset", "prob", "depth", "maxdepth", "maxsites",
+			         "budget", "budgetmax", "budgetmultiplier", "lineartermsmin",
+			         "lineartermsmax", "termsmin", "termsmax", "enablenonlinear",
+			         "nonlinearweight", "nonlinearprob", "enablelayered",
+			         "layeredwindow", "layeredbudget", "enableinputzero", "inputzero",
+			         "inputzeroweight", "inputzeroreplace", "inputzerocount",
+			         "enablesle", "sle", "sleweight", "slecount", "slereplace"}},
+			{"bcf", {"prob", "loop", "maxblocks", "budget", "budgetmax", "budgetmultiplier"}},
+			{"flattening", {"minblocks", "maxblocks", "min", "max", "allowindirect",
+			                "indirect", "hybrid", "opaquestate", "opaque",
+			                "faketransitions", "fake", "fakecases", "fakecase",
+			                "perdispatcherdomain", "domain", "obfuscatestateptr",
+			                "stateptr", "ptr", "opaquealiasstateptr", "aliasptr",
+			                "alias", "budget", "budgetmax", "budgetmultiplier"}},
+			{"split", {"num", "budget", "budgetmax", "budgetmultiplier"}},
+			{"substitution", {"loop", "maxsites", "budget", "budgetmax", "budgetmultiplier"}},
+			{"constenc", {"prob", "maxsites", "minabs", "encint", "encfp", "wrapmba",
+			              "budget", "budgetmax", "budgetmultiplier"}},
+			{"sdiff", {"prob", "slots", "maxsites", "budget", "budgetmax", "budgetmultiplier"}},
+			{"strenc", {"minlen", "minlength", "min", "aes", "keysplit", "cipher",
+			            "skipfmt", "skipformat", "encfmt", "encryptformat",
+			            "budget", "budgetmax", "budgetmultiplier"}},
+			{"vcall", {"prob", "maxsites", "opaquevtablenames", "opaquenames",
+			           "adddecoyentries", "decoys", "decoymin", "decoymax",
+			           "varyindexpercallsite", "varyindex", "indexstrength",
+			           "mergevtables", "merge", "encrypttable", "enctable",
+			           "budget", "budgetmax", "budgetmultiplier"}},
+			{"fw", {"prob", "maxsites", "depth", "times", "external",
+			        "budget", "budgetmax", "budgetmultiplier"}},
+			{"vm", {"preset", "minblocks", "maxblocks", "obfregidx", "encdispatch",
+			        "encbytecode", "constinstream", "strongbytecode", "blindtargets",
+			        "lazydecrypt", "hardened", "regencrypt", "rollingregkey",
+			        "antidebug", "addispatchthreshold", "adhandlerthreshold",
+			        "addispatchinterval", "adhandlerprob", "bindantidebug",
+			        "handlervariants", "handlerdecoys", "nestedvm", "nestedvmopcodes",
+			        "nestedvmhardened", "threaddispatch", "threadeddispatch",
+			        "keyeddispatch", "superops", "randisa", "enginepoolsize",
+			        "metamorphicengines", "perfnengine", "useaes",
+			        "budget", "budgetmax", "budgetmultiplier"}},
+			{"adec", {"prob", "maxsites", "strength", "indirectbr", "ibr",
+			          "asmantidisasm", "asm", "stackpollution", "deadcodedecoys",
+			          "decoy", "callobfuscation", "aliasconfusion", "alias",
+			          "fakeloop", "loop", "rdtscstretch", "rdtsc", "constlaunder",
+			          "clndr", "asmprob", "ibrprob", "decoyprob", "callprob",
+			          "aliasprob", "fakeloopprob", "rdtscprob", "constlaunderprob",
+			          "decoystrength", "stackstrength", "gadgets", "asminline",
+			          "techniques", "categories", "budget", "budgetmax",
+			          "budgetmultiplier"}},
+			{"shield", {"maxsites", "volatile", "identity", "dse", "cfg",
+			            "budget", "budgetmax", "budgetmultiplier"}},
+			{"fmerge", {"group", "chunk", "c", "opaquesel", "opaque", "dispatch",
+			            "mininsts", "min", "maxinsts", "max", "stripdbg",
+			            "thunkaddrtaken", "thunk", "dissimilar", "dissim",
+			            "laundersel", "launder", "budget", "budgetmax",
+			            "budgetmultiplier"}},
+			{"fpart", {"minblocks", "maxblocks", "mininsts", "maxinsts",
+			           "budget", "budgetmax", "budgetmultiplier"}},
+			{"foutline", {"prob", "maxsites", "mininsts", "maxinsts",
+			              "budget", "budgetmax", "budgetmultiplier"}},
+			{"shuffle", {"prob", "maxsites", "budget", "budgetmax", "budgetmultiplier"}},
+			{"structaccess", {"prob", "maxsites", "budget", "budgetmax", "budgetmultiplier"}},
+			{"aliasaccess", {"prob", "maxsites", "budget", "budgetmax", "budgetmultiplier"}},
+			{"bbdup", {"prob", "maxsites", "budget", "budgetmax", "budgetmultiplier"}},
+		};
+		auto It = Known.find(config.passName);
+		if (It != Known.end()) {
+			for (const auto &KV : config.params) {
+				std::string Key = KV.first;
+				for (char &C : Key)
+					C = static_cast<char>(std::tolower(static_cast<unsigned char>(C)));
+				bool Found = false;
+				for (const auto &Allowed : It->second)
+					if (Allowed == Key) {
+						Found = true;
+						break;
+					}
+				if (!Found)
+					errs() << "Warning: unknown parameter '" << KV.first
+					       << "' for pass '" << config.passName << "'\n";
 			}
 		}
 	}
@@ -999,13 +1088,15 @@ FunctionWrapperConfig::fromPassConfig(const PassConfig &pc) {
 
     if (P.count("external")) {
       std::string External = toLowerCopy(P.at("external"));
-      if (External == "include" || External == "1" || External == "true")
+      if (External == "include" || External == "1" || External == "true" ||
+          External == "yes" || External == "on")
         cfg.includeExternal = true;
-      else if (External == "skip" || External == "0" || External == "false")
+      else if (External == "skip" || External == "0" || External == "false" ||
+               External == "no" || External == "off")
         cfg.includeExternal = false;
       else
         throw std::invalid_argument(
-            "external must be include or skip");
+            "external must be include/skip (or yes/on/no/off/1/0/true/false)");
     }
   } catch (const std::exception &E) {
     errs() << "[fw] invalid parameter: " << E.what()
@@ -1981,11 +2072,6 @@ bool VirtualCallConfig::validate() const {
 	if (indexStrength > 3) return false;
 	if (decoyMax < decoyMin) return false;
 	if (decoyMax > 64) return false;
-	if (mergeVTables && encryptTable) {
-		errs() << "VirtualCall: encryptTable is not supported with mergeVTables; "
-		          "disable one of these options\n";
-		return false;
-	}
 
 	return true;
 }

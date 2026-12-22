@@ -122,7 +122,9 @@ static Function *createForwarder(Function &Owner, CallBase &Call, Value *Target,
   for (Argument &Arg : Wrapper->args())
     Args.push_back(&Arg);
 
-  CallInst *Forward = B.CreateCall(FT, Target, Args, "fw.forward");
+  // Void calls cannot carry an SSA name; LLVM 21's verifier rejects that.
+  CallInst *Forward = B.CreateCall(
+      FT, Target, Args, FT->getReturnType()->isVoidTy() ? "" : "fw.forward");
   Forward->setCallingConv(Call.getCallingConv());
   Forward->setAttributes(Call.getAttributes());
   if (NoReturn)

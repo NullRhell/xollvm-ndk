@@ -101,7 +101,7 @@ Os passes podem ser combinados conforme a função, o escopo e as regras de comp
 
 A presença de um pass nesta lista não significa que ele seja aplicado automaticamente. A seleção é feita por anotação, pragma ou opções globais, respeitando as condições de elegibilidade de cada transformação.
 
-## Passes indiretos sem tabela compartilhada
+## Passes indiretos
 
 `indbr`, `icall` e `indgv` agora têm implementações independentes. Nenhum dos
 três inclui ou utiliza `EncryptedPtrTable`.
@@ -113,8 +113,8 @@ três inclui ou utiliza `EncryptedPtrTable`.
   camadas por callsite: API Call Indirection e codificação relativa do destino.
   Cada site possui duas células escalares privadas; loops são ignorados por
   padrão (`loops=include` é opt-in e `maxSites` limita o custo).
-- `indgv`: substitui referências elegíveis a globais por chamadas a um resolver
-  privado por função, com IDs de switch dispersos; constantes agregadas e
+- `indgv`: substitui referências elegíveis a globais por lookup em tabela
+  embaralhada com decoys e decode não-linear por site; constantes agregadas e
   ConstantExpr suportadas são materializadas, enquanto aliases/EH ficam diretos.
 
 O `icall` atual exige ponteiros integrais de 64 bits e só transforma destinos

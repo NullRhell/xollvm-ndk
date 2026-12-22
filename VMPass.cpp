@@ -87,7 +87,17 @@ VMPassConfig VMPassConfig::fromPassConfig(const PassConfig& PC) {
 	auto PresetIt = Params.find("preset");
 	if (PresetIt != Params.end()) {
 		std::string P = StringRef(PresetIt->second).lower();
-		if (P == "medium") {
+		if (P == "light") {
+			// Structural virtualisation only: keep the documented light bundle.
+			Cfg.obfRegIdx = true;
+			Cfg.encBytecode = true;
+			Cfg.handlerVariants = 1;
+			Cfg.encDispatch = false;
+			Cfg.strongBytecode = false;
+			Cfg.blindTargets = false;
+			Cfg.hardened = false;
+			Cfg.antiDebug = false;
+		} else if (P == "medium") {
 			Cfg.obfRegIdx = true;
 			Cfg.encBytecode = true;
 			Cfg.handlerVariants = 3;

@@ -509,6 +509,20 @@ namespace {
 			K = 0x9e3779b97f4a7c15ull;
 		KeyOut = K;
 
+		// Split the table key into two runtime shares so the callsite never
+		// XORs the loaded entry with a bare immediate K.
+		uint64_t Odd = (KLocal.u64() | 1ull);
+		uint64_t ShareB = KLocal.u64();
+		uint64_t ShareA = (K ^ ShareB) * [&]() {
+			uint64_t Inv = 1;
+			for (int I = 0; I < 6; ++I)
+				Inv *= 2 - Odd * Inv;
+			return Inv;
+		}();
+		std::string KeyAName = Name + ".ka";
+		std::string KeyBName = Name + ".kb";
+		std::string OddName = Name + ".ko";
+
 		if (GlobalVariable* Existing = M.getGlobalVariable(Name, /*AllowInternal=*/true))
 			return Existing;
 
@@ -525,6 +539,19 @@ namespace {
 
 		VTable->setUnnamedAddr(GlobalValue::UnnamedAddr::Global);
 		VTable->setAlignment(Align(8));
+
+		auto MakeShare = [&](StringRef ShareName, uint64_t Imm) {
+			if (M.getGlobalVariable(ShareName, true))
+				return;
+			auto *GV = new GlobalVariable(
+				M, I64, /*isConstant=*/false, GlobalValue::PrivateLinkage,
+				ConstantInt::get(I64, 0), ShareName);
+			GV->setAlignment(Align(8));
+			(void)Imm;
+		};
+		MakeShare(KeyAName, ShareA);
+		MakeShare(KeyBName, ShareB);
+		MakeShare(OddName, Odd);
 
 		// Entry functions per slot -- mirrors the plaintext vtable layout.
 		SmallVector<Function*, kTableSize> Entries;
@@ -581,6 +608,12 @@ namespace {
 				// the volatile load at the callsite.
 				B.CreateStore(Enc, Gep)->setVolatile(true);
 			}
+			if (GlobalVariable *KA = M.getGlobalVariable(KeyAName, true))
+				B.CreateStore(ConstantInt::get(I64, ShareA), KA)->setVolatile(true);
+			if (GlobalVariable *KB = M.getGlobalVariable(KeyBName, true))
+				B.CreateStore(ConstantInt::get(I64, ShareB), KB)->setVolatile(true);
+			if (GlobalVariable *KO = M.getGlobalVariable(OddName, true))
+				B.CreateStore(ConstantInt::get(I64, Odd), KO)->setVolatile(true);
 			B.CreateRetVoid();
 
 			appendToGlobalCtors(M, CtorFn, /*Priority=*/0, nullptr);
@@ -890,10 +923,10 @@ namespace {
 		Module& M = *CI->getModule();
 		LLVMContext& C = M.getContext();
 
-		const bool Merged = Ctx.Cfg.mergeVTables;
-		// Encryption only supported in non-merged mode; when merged is also on,
-		// fall through to the existing plaintext behavior below.
-		const bool UseEnc = Ctx.Cfg.encryptTable && !Merged;
+		const bool Merged = Ctx.Cfg.mergeVTables && !Ctx.Cfg.encryptTable;
+		// encryptTable stays on even when mergeVTables is requested: encryption
+		// is preserved by using the per-callee encrypted tables.
+		const bool UseEnc = Ctx.Cfg.encryptTable;
 
 		IRBuilder<> B(CI);
 		B.SetCurrentDebugLocation(CI->getDebugLoc());
@@ -922,7 +955,21 @@ namespace {
 			auto* Raw = B.CreateLoad(I64, SlotPtr, "vcall.enc");
 			Raw->setVolatile(true);
 
-			Value* Dec = B.CreateXor(Raw, ConstantInt::get(I64, Key), "vcall.dec");
+			std::string EncName = EncGV->getName().str();
+			GlobalVariable *KA = M.getGlobalVariable(EncName + ".ka", true);
+			GlobalVariable *KB = M.getGlobalVariable(EncName + ".kb", true);
+			GlobalVariable *KO = M.getGlobalVariable(EncName + ".ko", true);
+			Value *KeyV = ConstantInt::get(I64, Key);
+			if (KA && KB && KO) {
+				auto *LA = B.CreateLoad(I64, KA, "vcall.ka");
+				auto *LB = B.CreateLoad(I64, KB, "vcall.kb");
+				auto *LO = B.CreateLoad(I64, KO, "vcall.ko");
+				LA->setVolatile(true);
+				LB->setVolatile(true);
+				LO->setVolatile(true);
+				KeyV = B.CreateXor(B.CreateMul(LA, LO, "vcall.kmul"), LB, "vcall.krec");
+			}
+			Value* Dec = B.CreateXor(Raw, KeyV, "vcall.dec");
 			CalleePtr = B.CreateIntToPtr(Dec, PointerType::get(C, 0), "vcall.fn.dec");
 		}
 		else {

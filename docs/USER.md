@@ -585,7 +585,7 @@ and `double`. Trivial small-magnitude constants (below `minAbs`) are left alone.
 | `minAbs` | 2 | ≥ 0 | Skip constants whose magnitude is below this (e.g. `0`/`1`/`-1`). |
 | `encInt` | 1 | 0/1 | Encode integer constants. |
 | `encFP` | 1 | 0/1 | Encode `float`/`double` constants. |
-| `wrapMBA` | 0 | 0/1 | Route materialized constants through MBA (linear inflation). |
+| `wrapMBA` | 1 | 0/1 | Route materialized constants through MBA (linear inflation). Pass `wrapMBA=0` to disable. |
 
 Example:
 
@@ -741,7 +741,7 @@ entries and per-callsite index-expression variation.
 | `varyIndexPerCallsite` | 1 | 0/1 | Vary the index expression per call site. |
 | `indexStrength` | 2 | 0–3 | Index obfuscation strength level. |
 | `mergeVTables` | 0 | 0/1 | Opt-in vtable merging across compatible callees (experimental). |
-| `encryptTable` / `encTable` | 0 | 0/1 | Encrypt vtable entries, filled at runtime by a ctor (non-merged only). |
+| `encryptTable` / `encTable` | 1 | 0/1 | Encrypt vtable entries, filled at runtime by a ctor. Default on; `encryptTable=0` restores plaintext tables. `mergeVTables=1` keeps encryption instead of silently disabling it. |
 
 Example:
 
@@ -800,7 +800,7 @@ runtime handling and are not safe to forward generically.
 | `prob` | 30 | 0–100 | Probability (%) for each eligible call site. |
 | `maxSites` | 0 | 0–100000 | Maximum wrappers' call sites per function (0 = no cap). |
 | `depth` / `times` | 1 | 1–4 | Number of forwarding layers per selected call site. |
-| `external` | `skip` | `skip` / `include` | Whether calls to external declarations are wrapped. |
+| `external` | `skip` | `skip`/`include`/`yes`/`on`/`no`/`off`/`1`/`0`/`true`/`false` | Whether calls to external declarations are wrapped. |
 
 `external=include` adds a wrapper around an imported call; it does **not** hide
 the imported symbol or remove the dependency from the ELF dynamic symbol table.
@@ -837,7 +837,9 @@ DominatorTree/LoopInfo analyses, including a partial split followed by a skip.
 | `prob` | 100 | Candidate probability. |
 | `maxSites` | 0 | Maximum selected branches per function; 0 = unlimited. |
 | `loops` | `skip` | `skip` excludes branches in LoopInfo loops; `include` permits them. |
+| `level` | 1 | `1` light per-site decode, `2` runtime mask, `3` multi-stage decode. |
 | `scope` | `function` | `module` is unsupported. |
+| `mode` / `cache` | — | Deprecated no-ops; a warning is emitted. |
 
 Example: `indbr(prob=70,maxSites=16,loops=skip)`.
 
@@ -879,10 +881,11 @@ Example: `icall(prob=70,maxSites=16,loops=skip)`.
 
 ### indgv
 
-Rewrites eligible global-variable references through a private resolver
-created per function. The resolver dispatches through a `switch` whose
-32-bit case IDs are randomized and dispersed per function. It is not a
-pointer table and does not share state with `indbr` or `icall`.
+Rewrites eligible global-variable references through a shuffled pointer
+table with decoy entries, an MBA-obfuscated index and per-site non-linear
+decoding. `level=1` is a light compile-time pointer table; `level=2`
+(default) runtime-masks an `i64` table from `.init_array`; `level=3` uses
+multi-stage decoding. `scope=module` shares one table across the module.
 
 Direct instruction operands, nested `ConstantExpr` trees and constant
 aggregates (arrays, structs and fixed vectors) are materialized when supported.
@@ -892,15 +895,15 @@ terminator, so the value dominates the incoming edge.
 TLS, non-zero address spaces, appending globals, special compiler sections,
 `icall`-owned cells, EH/funclet uses, inline assembly, aliases, global
 initializers and unsupported constant-expression opcodes remain direct.
-The resolver is private, `noinline`, `optnone` and `nounwind`: `optnone`
-protects the dispatch body from being folded into direct references, at the
-cost of larger `.text` and fewer optimizations inside the resolver.
+Table and mask loads are volatile so later optimizations cannot fold the
+original global address back into the function.
 
 | Key | Default | Meaning |
 |---|---:|---|
 | `prob` | 100 | Candidate global probability. |
 | `maxSites` | 0 | Maximum selected globals per function; 0 = unlimited. |
-| `scope` | `function` | `module` is unsupported. |
+| `scope` | `function` | `function` uses a per-function table; `module` shares one table. |
+| `level` | 2 | `1` light pointer table, `2` runtime-masked, `3` multi-stage decode. |
 
 Example: `indgv(prob=80,maxSites=24)`.
 
@@ -992,7 +995,7 @@ variable updates.
 | `minBlocks` | 3 | 2–100000 | Minimum original blocks required to flatten. |
 | `maxBlocks` | 200 | 2–200000 | Maximum blocks considered (must be ≥ `minBlocks`). |
 | `allowIndirect` / `indirect` | 0 | 0/1 | Allow indirect dispatch forms (higher risk, more confusion). |
-| `hybrid` | 1 | 0/1 | Enable hybrid/structured flattening strategies. |
+| `hybrid` | 1 | 0/1 | Parsed, but currently unsupported: the pass emits a warning and ignores the flag. |
 | `opaqueState` | 1 | 0/1 | Store state updates as opaque expressions instead of constants. |
 | `fakeTransitions` / `fake` | 0 | 0/1 | Inject hard-false transitions + optional fake cases. |
 | `fakeCases` | 0 | 0–64 | Extra fake cases per dispatcher (requires `fakeTransitions=1`). |
@@ -1174,7 +1177,7 @@ Enabled when at least one annotated function includes `strenc(...)` anywhere in 
 | `minlen` / `minLength` / `min` | 4 | 1–100 | Minimum string length to encrypt. |
 | `cipher` | `chacha` | `aes`/`chacha`/`xor` | Cipher selection (see above). `chacha` is the default and wins over `aes`. |
 | `aes` | 1 | 0/1 | Shorthand toggle for the AES path. Explicit `aes=1` selects AES over the `chacha` default; `cipher=` still overrides. |
-| `keysplit` | 1 | 0/1 | AES path only — split the 176-byte AES round-key schedule across module segments so the full key never appears contiguously. |
+| `keysplit` | 1 | 0/1 | AES path only — `1` splits the masked 176-byte schedule across data and code; `0` keeps the masked schedule in data only. Both halves are unmasked at runtime. |
 | `skipfmt` / `skipformat` | 1 | 0/1 | Preserve recognized printf format directives; ordinary percent text is still encrypted. |
 | `encfmt` / `encryptformat` | 0 | 0/1 | Encrypt printf format strings too. Module-wide when enabled. |
 
@@ -1279,10 +1282,11 @@ __attribute__((annotate("obf: mba(prob=70), bcf(prob=30), vm(hardened=1,regEncry
 - For the strongest resistance, use `vm` — the interpreter loop is opaque to the optimizer.
 ### indgv
 
-Rewrites eligible global-variable references through a private resolver
-created per function. The resolver dispatches through a `switch` whose
-32-bit case IDs are randomized and dispersed per function. It is not a
-pointer table and does not share state with `indbr` or `icall`.
+Rewrites eligible global-variable references through a shuffled pointer
+table with decoy entries, an MBA-obfuscated index and per-site non-linear
+decoding. `level=1` is a light compile-time pointer table; `level=2`
+(default) runtime-masks an `i64` table from `.init_array`; `level=3` uses
+multi-stage decoding. `scope=module` shares one table across the module.
 
 Direct instruction operands, nested `ConstantExpr` trees and constant
 aggregates (arrays, structs and fixed vectors) are materialized when supported.
@@ -1292,15 +1296,15 @@ terminator, so the value dominates the incoming edge.
 TLS, non-zero address spaces, appending globals, special compiler sections,
 `icall`-owned cells, EH/funclet uses, inline assembly, aliases, global
 initializers and unsupported constant-expression opcodes remain direct.
-The resolver is private, `noinline`, `optnone` and `nounwind`: `optnone`
-protects the dispatch body from being folded into direct references, at the
-cost of larger `.text` and fewer optimizations inside the resolver.
+Table and mask loads are volatile so later optimizations cannot fold the
+original global address back into the function.
 
 | Key | Default | Meaning |
 |---|---:|---|
 | `prob` | 100 | Candidate global probability. |
 | `maxSites` | 0 | Maximum selected globals per function; 0 = unlimited. |
-| `scope` | `function` | `module` is unsupported. |
+| `scope` | `function` | `function` uses a per-function table; `module` shares one table. |
+| `level` | 2 | `1` light pointer table, `2` runtime-masked, `3` multi-stage decode. |
 
 Example: `indgv(prob=80,maxSites=24)`.
 
@@ -1392,7 +1396,7 @@ variable updates.
 | `minBlocks` | 3 | 2–100000 | Minimum original blocks required to flatten. |
 | `maxBlocks` | 200 | 2–200000 | Maximum blocks considered (must be ≥ `minBlocks`). |
 | `allowIndirect` / `indirect` | 0 | 0/1 | Allow indirect dispatch forms (higher risk, more confusion). |
-| `hybrid` | 1 | 0/1 | Enable hybrid/structured flattening strategies. |
+| `hybrid` | 1 | 0/1 | Parsed, but currently unsupported: the pass emits a warning and ignores the flag. |
 | `opaqueState` | 1 | 0/1 | Store state updates as opaque expressions instead of constants. |
 | `fakeTransitions` / `fake` | 0 | 0/1 | Inject hard-false transitions + optional fake cases. |
 | `fakeCases` | 0 | 0–64 | Extra fake cases per dispatcher (requires `fakeTransitions=1`). |
@@ -1574,7 +1578,7 @@ Enabled when at least one annotated function includes `strenc(...)` anywhere in 
 | `minlen` / `minLength` / `min` | 4 | 1–100 | Minimum string length to encrypt. |
 | `cipher` | `chacha` | `aes`/`chacha`/`xor` | Cipher selection (see above). `chacha` is the default and wins over `aes`. |
 | `aes` | 1 | 0/1 | Shorthand toggle for the AES path. Explicit `aes=1` selects AES over the `chacha` default; `cipher=` still overrides. |
-| `keysplit` | 1 | 0/1 | AES path only — split the 176-byte AES round-key schedule across module segments so the full key never appears contiguously. |
+| `keysplit` | 1 | 0/1 | AES path only — `1` splits the masked 176-byte schedule across data and code; `0` keeps the masked schedule in data only. Both halves are unmasked at runtime. |
 | `skipfmt` / `skipformat` | 1 | 0/1 | Preserve recognized printf format directives; ordinary percent text is still encrypted. |
 | `encfmt` / `encryptformat` | 0 | 0/1 | Encrypt printf format strings too. Module-wide when enabled. |
 

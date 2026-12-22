@@ -6,6 +6,7 @@
 #include "llvm/IR/IRBuilder.h"
 #include "llvm/IR/Module.h"
 #include "llvm/IR/Verifier.h"
+#include "llvm/Support/raw_ostream.h"
 #include "llvm/Transforms/Utils/Local.h"
 #include "llvm/Transforms/Utils/LowerSwitch.h"
 
@@ -1563,6 +1564,12 @@ PreservedAnalyses FlatteningPass::run(Function& F, FunctionAnalysisManager& AM) 
 
 	if (!Ctx.Cfg.enable)
 		return PreservedAnalyses::all();
+
+	if (auto PC = Ctx.OC.getPassConfig("flattening")) {
+		if (PC->params.count("hybrid") || PC->params.count("Hybrid"))
+			errs() << "[flattening] warning: hybrid= is currently unsupported "
+			          "and ignored; structured flattening is not implemented\n";
+	}
 
 	std::string Str;
 	raw_string_ostream RejectReason(Str);
