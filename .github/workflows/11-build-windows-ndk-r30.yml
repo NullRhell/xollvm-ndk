@@ -47,11 +47,21 @@ jobs:
       - name: Setup sccache (Windows)
         uses: mozilla-actions/sccache-action@v0.0.6
 
-      - name: Install Ninja + external clang (Windows)
+      - name: Install Ninja + LLVM 21 external clang (Windows)
+        shell: pwsh
         run: |
           choco install ninja -y
-          choco install llvm -y   # external clang.exe for the AES stub
-        shell: pwsh
+          # The AES stub is embedded as LLVM bitcode. Its producer must match
+          # the LLVM major used by this build; an unpinned Chocolatey install
+          # previously supplied clang 19.1.5 and made CMake fail.
+          choco install llvm --version=21.1.8 --allow-downgrade -y
+          $clang = (Get-Command clang.exe -ErrorAction Stop).Source
+          $version = (& $clang --version 2>&1 | Out-String)
+          Write-Host $version
+          if ($version -notmatch 'clang version 21\\.') {
+            throw "AES stub compiler must be Clang 21.x; selected '$clang': $version"
+          }
+          "AES_STUB_CLANG=$clang" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
       - name: Restore sccache (Windows)
         uses: actions/cache/restore@v4
@@ -90,6 +100,7 @@ jobs:
             -DLLVM_EXTERNAL_PROJECTS=Obfuscator ^
             -DLLVM_EXTERNAL_OBFUSCATOR_SOURCE_DIR=%GITHUB_WORKSPACE%\xollvm ^
             -DLLVM_OBFUSCATOR_LINK_INTO_TOOLS=ON ^
+            -D_AES_CLANG_EXE="%AES_STUB_CLANG%" ^
             -DLLVM_DEFAULT_TARGET_TRIPLE=x86_64-w64-windows-gnu ^
             -DCMAKE_INSTALL_PREFIX=%GITHUB_WORKSPACE%\install ^
             ..\llvm-src\llvm

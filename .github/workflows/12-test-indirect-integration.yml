@@ -3,7 +3,7 @@ name: Test build — Windows LLVM 21 / Android NDK r30
 on:
   push:
     branches:
-      - test/indirect-passes-integration
+      - 'test/indirect-passes-integration*'
 
 jobs:
   windows-ndk-r30:
