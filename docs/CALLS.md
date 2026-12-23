@@ -11,7 +11,7 @@ compartilham tabelas ou decodificadores.
 | `fw` | Por função e callsite | Cria wrappers privados entre chamador e destino. | Cada camada é uma chamada real; aumenta tamanho e latência. |
 | `icall` | Tabela por módulo ou por função | Converte chamadas diretas elegíveis via tabela embaralhada, decoys e índice ofuscado. `level=2/3` remascara a tabela em runtime. | Loads voláteis e, nos níveis 2/3, um construtor `.init_array`; ignora loops por padrão. |
 | `vcall` | Seleção por função | Usa despacho virtual, variação de índice e entradas decoy. | Mais pesado que `icall`; testar com LTO e ABI C++. |
-| `indbr` | Por função | Converte branches elegíveis em `indirectbr` com máscara derivada da célula em stack slots locais. | Altera o CFG; ignora loops por padrão, invalida análises de CFG e requer ponteiros integrais de 64 bits. |
+| `indbr` | Por função | Converte branches elegíveis em `indirectbr`. Em ELF de 64 bits o destino sai de uma tabela embaralhada de offsets relativos intra-função ancorados em `@F`. | Altera o CFG; ignora loops por padrão, invalida análises de CFG e requer ponteiros integrais de 64 bits. |
 | `indgv` | Por função ou módulo | Redireciona referências elegíveis a globais por tabela embaralhada, decoys e decode por site. | Load volátil + decode não-linear; TLS e usos especiais permanecem diretos. |
 | `adec(callTrampoline)` | Por função, dentro do orçamento ADec | Converte `CallInst` elegíveis em chamadas via slot volátil local. | Técnica interna do ADec; não cobre `invoke`. |
 | `fpart` | Por função | Extrai uma região de loop para função auxiliar. | Muda fronteiras de função e ABI local; rejeita regiões não suportadas. |
@@ -23,10 +23,12 @@ compartilham tabelas ou decodificadores.
   usa encoding relativo estático; `level=2/3` preenchem a tabela no
   construtor e aplicam máscara de runtime. `external=include` resolve
   imports no construtor. Isto não remove o símbolo importado do dynsym/PLT.
-- **`indbr`:** cada destino de branch é codificado por XOR em uma célula
-  `alloca` da função, usando store/load volátil e máscara derivada do endereço
-  da célula. EH/funclets, blocos inalcançáveis e destinos `unreachable` são
-  ignorados; arestas críticas são divididas quando possível.
+- **`indbr`:** em ELF de 64 bits, cada destino é recuperado por load volátil
+  de uma tabela embaralhada de offsets relativos `(blockaddress - @F) + salt`,
+  com decoys e, em `level>=2`, máscara runtime via `.init_array`. O corpo da
+  função não materializa `blockaddress`. EH/funclets, blocos inalcançáveis e
+  destinos `unreachable` são ignorados; arestas críticas são divididas quando
+  possível. Alvos não-ELF conservam o decode em célula `alloca`.
 - **`indgv`:** usa tabela embaralhada com decoys, índice MBA e decode
   não-linear por site. `level>=2` inicializa/remascara a tabela em
   `.init_array`. `scope=module` compartilha a tabela. ConstantExpr aninhadas

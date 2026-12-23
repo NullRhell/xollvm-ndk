@@ -1034,9 +1034,9 @@ processed by other function passes.
 ### indbr
 
 Converts eligible conditional and unconditional branches into `indirectbr`.
-Each destination gets an `alloca i64` cell. The mask is derived at runtime
-from the cell address and a per-edge salt; volatile store/load operations
-preserve the encoded value across ordinary optimization.
+On 64-bit ELF the function recovers each destination from a shuffled table of
+PIC-safe intra-function offsets anchored on `@F`; the body never materializes
+`blockaddress`. Non-ELF targets keep a volatile stack-cell decode.
 
 The pass rejects EH/funclet sources and destinations, explicit EH terminators,
 unreachable blocks/destinations and blocks absent from the DominatorTree.

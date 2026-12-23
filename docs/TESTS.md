@@ -26,6 +26,8 @@ All scripts live under `utils/`:
 - `obf_report_html.py` — standalone HTML report generator (invoked by the
   runner when `--obf-report` is enabled; can also be run directly on a JSON
   report).
+- `test_indbr_pic.py` — host runtime plus AArch64 Android relocation checks
+  for the `indbr` PIC relative-offset table.
 
 The runner is now a Python package — see [Layout](#layout) below.
 
@@ -105,10 +107,15 @@ python utils/obf_runtime_tests.py \
 The dedicated cases in `utils/cases/indirect.py` cover the current
 `indbr` / `icall` / `indgv` implementations.
 
-- `rt_indbr_ir`: blockaddress + per-edge stack cells + volatile XOR decode.
+- `rt_indbr_ir`: PIC relative offset table, volatile loads, no `blockaddress`
+  inside `obf_target`.
 - `rt_indbr_loop_include`: explicit opt-in to branches inside loops.
 - `rt_indbr_module_scope_rejected`: confirms the unsupported scope does not
   silently transform.
+- `rt_indbr_pic_relative`: `level=3,scope=function` relative-table decode.
+- `utils/test_indbr_pic.py`: host x86_64 runtime at `-O0`/`-O2` and AArch64
+  Android `llvm-objdump`/`llvm-readobj` checks that the function body has
+  `br`, references only the table/anchor, and emits no per-block relocations.
 - `rt_icall_scalar_cells`: shared encoded table, indirect calls, direct imports
   and varargs left intact; runtime mask/constructor on the default level.
 - `rt_icall_level1` / `rt_icall_level2` / `rt_icall_level3`: decode tiers,

@@ -1,8 +1,11 @@
 #include "llvm/Transforms/Obfuscator/IndirectBranch.h"
 #include "llvm/Transforms/Obfuscator/TargetCompat.h"
 
+#include "llvm/ADT/ArrayRef.h"
+#include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/Statistic.h"
+#include "llvm/ADT/StringExtras.h"
 #include "llvm/Analysis/CFG.h"
 #include "llvm/Analysis/LoopInfo.h"
 #include "llvm/IR/Attributes.h"
@@ -11,6 +14,7 @@
 #include "llvm/IR/Dominators.h"
 #include "llvm/IR/IRBuilder.h"
 #include "llvm/IR/Instructions.h"
+#include "llvm/IR/Module.h"
 #include "llvm/Support/Alignment.h"
 #include "llvm/Support/raw_ostream.h"
 #include "llvm/Transforms/Obfuscator/EHUtils.h"
@@ -21,8 +25,8 @@
 #include "llvm/Transforms/Obfuscator/Utils.h"
 #include "llvm/Transforms/Utils/BasicBlockUtils.h"
 #include "llvm/Transforms/Utils/ModuleUtils.h"
-#include "llvm/IR/Module.h"
 
+#include <algorithm>
 #include <cctype>
 #include <cstdint>
 #include <string>
@@ -34,6 +38,9 @@ using namespace llvm;
 STATISTIC(IndBrConverted, "Number of direct branches converted to indirectbr");
 
 namespace {
+
+constexpr unsigned kMinTableSlots = 8;
+constexpr unsigned kMaxDecoys = 12;
 
 static bool blockIsEH(const BasicBlock *BB) {
   return BB && (BB->isEHPad() || llvm::obf::isInEHRegion(BB));
@@ -152,10 +159,295 @@ static Value *rotr64(IRBuilder<> &B, Value *X, unsigned R) {
   return rotl64(B, X, (64u - (R & 63u)) & 63u);
 }
 
-/// Store each block address in a private stack cell. Decoding varies per site
-/// (xor / rotate / affine / odd-multiplier) and, at higher levels, mixes a
-/// runtime mask. All encodings stay PIC/PIE-safe: blockaddress is taken in
-/// the same function and never stored as an absolute text relocation.
+static Value *volatileLoadI64(IRBuilder<> &B, Value *Ptr, const Twine &Name) {
+  LoadInst *L = B.CreateLoad(B.getInt64Ty(), Ptr, Name);
+  L->setVolatile(true);
+  L->setAlignment(Align(8));
+  return L;
+}
+
+static void volatileStoreI64(IRBuilder<> &B, Value *Val, Value *Ptr) {
+  StoreInst *S = B.CreateStore(Val, Ptr);
+  S->setVolatile(true);
+  S->setAlignment(Align(8));
+}
+
+static void markIndBrGlobal(GlobalVariable *G) {
+  G->setAlignment(Align(8));
+  G->setUnnamedAddr(GlobalValue::UnnamedAddr::None);
+  G->setDSOLocal(true);
+  G->setMetadata("obf.indbr.cell", MDNode::get(G->getContext(), {}));
+}
+
+/// Intra-function label differences are compile-/assemble-time constants on
+/// ELF: both @F and blockaddress(@F, %BB) live in the same function section
+/// under -ffunction-sections, so the table never needs a text relocation.
+static bool supportsRelativeBlockTable(const llvm::obf::TargetInfo &TI) {
+  return TI.IsELF && TI.SupportsBlockAddress && TI.SupportsIndirectBr &&
+         TI.PointerSizeBits == 64;
+}
+
+static Constant *relativeBlockOffset(Function &F, BasicBlock *Dest,
+                                     IntegerType *I64) {
+  Constant *DestInt =
+      ConstantExpr::getPtrToInt(BlockAddress::get(&F, Dest), I64);
+  Constant *AnchorInt = ConstantExpr::getPtrToInt(&F, I64);
+  return ConstantExpr::getSub(DestInt, AnchorInt);
+}
+
+struct SlotInfo {
+  BasicBlock *Dest = nullptr;
+  unsigned Slot = 0;
+  uint64_t Salt = 0;
+  uint64_t Key = 0;
+  unsigned Rot = 1;
+};
+
+struct RelTable {
+  std::string Id;
+  unsigned Level = 1;
+  bool RuntimeMask = false;
+  GlobalVariable *Table = nullptr;
+  GlobalVariable *MaskGV = nullptr;
+  ArrayType *TableTy = nullptr;
+  SmallVector<SlotInfo, 32> Slots;
+  DenseMap<BasicBlock *, unsigned> SlotOf;
+};
+
+static Value *mbaAdd(IRBuilder<> &B, Value *A, Value *C, const Twine &Name) {
+  Value *X = B.CreateXor(A, C);
+  Value *Y = B.CreateShl(B.CreateAnd(A, C), ConstantInt::get(B.getInt64Ty(), 1));
+  return B.CreateAdd(X, Y, Name);
+}
+
+static Value *splitConst(IRBuilder<> &B, uint64_t K, llvm::obf::Rng &R,
+                         const Twine &Name) {
+  IntegerType *I64 = B.getInt64Ty();
+  uint64_t A = R.u64();
+  if (R.range(2) == 0)
+    return mbaAdd(B, ConstantInt::get(I64, A), ConstantInt::get(I64, K - A),
+                  Name);
+  return B.CreateXor(ConstantInt::get(I64, A), ConstantInt::get(I64, K ^ A),
+                     Name);
+}
+
+static AllocaInst *getOpaqueSlot(Function &F, llvm::obf::Rng &R) {
+  for (Instruction &I : F.getEntryBlock()) {
+    if (auto *A = dyn_cast<AllocaInst>(&I))
+      if (A->getName() == "indbr.opaque.slot")
+        return A;
+  }
+  IRBuilder<> Entry(&*F.getEntryBlock().getFirstInsertionPt());
+  AllocaInst *Slot =
+      Entry.CreateAlloca(Entry.getInt64Ty(), nullptr, "indbr.opaque.slot");
+  Slot->setAlignment(Align(8));
+  Entry.CreateStore(ConstantInt::get(Entry.getInt64Ty(), R.u64() | 1ull), Slot)
+      ->setVolatile(true);
+  return Slot;
+}
+
+static Value *opaqueZero64(IRBuilder<> &B, Function &F, llvm::obf::Rng &R) {
+  IntegerType *I64 = B.getInt64Ty();
+  Value *X = volatileLoadI64(B, getOpaqueSlot(F, R), "indbr.op.x");
+  Value *Prod = B.CreateMul(X, B.CreateAdd(X, ConstantInt::get(I64, 1)));
+  return B.CreateAnd(Prod, ConstantInt::get(I64, 1), "indbr.op.z");
+}
+
+static Value *obfuscateIndex(IRBuilder<> &B, Function &F, unsigned Slot,
+                             unsigned Level, llvm::obf::Rng &R) {
+  IntegerType *I64 = B.getInt64Ty();
+  Value *Zero = opaqueZero64(B, F, R);
+  unsigned Kind = R.range(Level >= 2 ? 3u : 2u);
+  Value *Idx = nullptr;
+  if (Kind == 0) {
+    uint64_t A = (R.u64() & 0xffffull) + 1;
+    Idx = B.CreateSub(splitConst(B, static_cast<uint64_t>(Slot) + A, R,
+                                 "indbr.idx.c"),
+                      splitConst(B, A, R, "indbr.idx.a"), "indbr.idx");
+  } else if (Kind == 1) {
+    uint64_t Mask = R.u64();
+    Idx = B.CreateXor(splitConst(B, static_cast<uint64_t>(Slot) ^ Mask, R,
+                                 "indbr.idx.e"),
+                      splitConst(B, Mask, R, "indbr.idx.k"), "indbr.idx");
+  } else {
+    uint64_t Odd = (R.u64() | 1ull) & 0xffffull;
+    if (!Odd)
+      Odd = 1;
+    Idx = B.CreateMul(splitConst(B, static_cast<uint64_t>(Slot) * Odd, R,
+                                 "indbr.idx.e"),
+                      ConstantInt::get(I64, modInverseOdd64(Odd)), "indbr.idx");
+  }
+  return B.CreateAdd(Idx, Zero, "indbr.idx.z");
+}
+
+static RelTable buildRelativeTable(Function &F, ArrayRef<BranchSite> Sites,
+                                   unsigned Level, llvm::obf::Rng &Rng) {
+  RelTable RT;
+  RT.Level = Level;
+  RT.RuntimeMask = Level >= 2;
+  Module &M = *F.getParent();
+  LLVMContext &C = F.getContext();
+  IntegerType *I64 = Type::getInt64Ty(C);
+
+  RT.Id = utohexstr(Rng.fork("indbr.table.id").u64());
+
+  SmallVector<BasicBlock *, 32> Dests;
+  DenseMap<BasicBlock *, unsigned> Seen;
+  for (const BranchSite &S : Sites) {
+    if (S.Succ0 && Seen.insert({S.Succ0, Dests.size()}).second)
+      Dests.push_back(S.Succ0);
+    if (S.Succ1 && Seen.insert({S.Succ1, Dests.size()}).second)
+      Dests.push_back(S.Succ1);
+  }
+
+  llvm::obf::Rng Layout = Rng.fork("indbr.layout");
+  unsigned WantDecoys = 3 + Layout.range(4);
+  if (Level >= 2)
+    WantDecoys += 1;
+  if (Level >= 3)
+    WantDecoys += 2;
+  WantDecoys = std::min(WantDecoys, kMaxDecoys);
+
+  unsigned Total = static_cast<unsigned>(Dests.size()) + WantDecoys;
+  if (Total < kMinTableSlots)
+    Total = kMinTableSlots;
+  WantDecoys = Total - static_cast<unsigned>(Dests.size());
+
+  SmallVector<int, 32> Order;
+  Order.reserve(Total);
+  for (unsigned I = 0, E = Dests.size(); I != E; ++I)
+    Order.push_back(static_cast<int>(I));
+  for (unsigned I = 0; I < WantDecoys; ++I)
+    Order.push_back(-1);
+  Layout.shuffle(MutableArrayRef<int>(Order.data(), Order.size()));
+
+  RT.Slots.resize(Total);
+  SmallVector<Constant *, 32> TabInit;
+  TabInit.reserve(Total);
+  for (unsigned I = 0; I < Total; ++I) {
+    SlotInfo S;
+    S.Slot = I;
+    S.Salt = Layout.u64() | 1ull;
+    S.Key = Layout.u64();
+    S.Rot = 1u + static_cast<unsigned>(Layout.range(63));
+    int Src = Order[I];
+    if (Src >= 0) {
+      S.Dest = Dests[static_cast<unsigned>(Src)];
+      RT.SlotOf[S.Dest] = I;
+      // Placeholder; filled after the BlockAddress constants are known.
+      TabInit.push_back(ConstantInt::get(I64, 0));
+    } else {
+      // Decoys are large random integers, never other functions' addresses,
+      // so the table stays free of cross-section relocations.
+      TabInit.push_back(ConstantInt::get(I64, Layout.u64()));
+    }
+    RT.Slots[I] = S;
+  }
+
+  RT.TableTy = ArrayType::get(I64, Total);
+  RT.Table = new GlobalVariable(M, RT.TableTy, /*isConstant=*/false,
+                                GlobalValue::PrivateLinkage,
+                                Constant::getNullValue(RT.TableTy),
+                                ".obf.indbr.t." + RT.Id);
+  markIndBrGlobal(RT.Table);
+
+  for (unsigned I = 0; I < Total; ++I) {
+    SlotInfo &S = RT.Slots[I];
+    if (!S.Dest)
+      continue;
+    // ELF can fold (BB - F) + salt in a static initializer. XOR/rotate of
+    // that relocatable difference is not expressible, so those steps run
+    // in the constructor after the assembler has written a plain integer.
+    Constant *Rel = relativeBlockOffset(F, S.Dest, I64);
+    TabInit[I] = ConstantExpr::getAdd(Rel, ConstantInt::get(I64, S.Salt));
+  }
+  RT.Table->setInitializer(ConstantArray::get(RT.TableTy, TabInit));
+
+  if (RT.RuntimeMask) {
+    RT.MaskGV = new GlobalVariable(
+        M, I64, /*isConstant=*/false, GlobalValue::PrivateLinkage,
+        ConstantInt::get(I64, 0), ".obf.indbr.m." + RT.Id);
+    markIndBrGlobal(RT.MaskGV);
+  }
+
+  FunctionType *CtorTy = FunctionType::get(Type::getVoidTy(C), false);
+  Function *Ctor = Function::Create(CtorTy, GlobalValue::PrivateLinkage,
+                                    ".obf.indbr.ctor." + RT.Id, M);
+  Ctor->addFnAttr(Attribute::NoUnwind);
+  Ctor->setDSOLocal(true);
+  llvm::obf::markObfGenerated(*Ctor);
+  BasicBlock *EB = BasicBlock::Create(C, "entry", Ctor);
+  IRBuilder<> CB(EB);
+
+  Value *Mask = ConstantInt::get(I64, 0);
+  if (RT.RuntimeMask) {
+    AllocaInst *Stk = CB.CreateAlloca(CB.getInt8Ty(), nullptr, "indbr.stk");
+    Value *Aslr = CB.CreatePtrToInt(Stk, I64, "indbr.aslr");
+    Value *TabAddr = CB.CreatePtrToInt(RT.Table, I64, "indbr.tab");
+    llvm::obf::Rng MR = Rng.fork("indbr.mask");
+    uint64_t C1 = MR.u64() | 1ull;
+    uint64_t C2 = MR.u64() | 1ull;
+    Mask = CB.CreateXor(Aslr, ConstantInt::get(I64, C1));
+    Mask = CB.CreateMul(Mask, ConstantInt::get(I64, C2));
+    Mask = CB.CreateAdd(Mask, TabAddr);
+    Mask = CB.CreateXor(Mask, rotl64(CB, Mask, 13));
+    Mask = CB.CreateXor(Mask, ConstantInt::get(I64, MR.u64()));
+    volatileStoreI64(CB, Mask, RT.MaskGV);
+  }
+
+  for (unsigned I = 0; I < Total; ++I) {
+    const SlotInfo &S = RT.Slots[I];
+    Value *SlotPtr = CB.CreateConstInBoundsGEP2_64(RT.TableTy, RT.Table, 0, I);
+    Value *Word = volatileLoadI64(CB, SlotPtr, "indbr.ctor.ld");
+    if (S.Dest) {
+      Word = CB.CreateXor(Word, ConstantInt::get(I64, S.Key));
+      if (Level >= 3)
+        Word = rotl64(CB, Word, S.Rot);
+    }
+    if (RT.RuntimeMask)
+      Word = CB.CreateXor(Word, Mask);
+    volatileStoreI64(CB, Word, SlotPtr);
+  }
+  CB.CreateRetVoid();
+  appendToGlobalCtors(M, Ctor, 0, nullptr);
+
+  return RT;
+}
+
+static Value *decodeRelativeTarget(IRBuilder<> &B, Function &F, RelTable &RT,
+                                   BasicBlock *Dest, llvm::obf::Rng &SiteRng,
+                                   StringRef Tag) {
+  auto It = RT.SlotOf.find(Dest);
+  if (It == RT.SlotOf.end())
+    return nullptr;
+  const SlotInfo &S = RT.Slots[It->second];
+  IntegerType *I64 = B.getInt64Ty();
+
+  Value *Idx = obfuscateIndex(B, F, S.Slot, RT.Level, SiteRng);
+  Value *SlotPtr = B.CreateInBoundsGEP(RT.TableTy, RT.Table,
+                                       {ConstantInt::get(I64, 0), Idx},
+                                       (Tag + ".slot").str());
+  Value *Enc = volatileLoadI64(B, SlotPtr, (Tag + ".enc").str());
+  if (RT.RuntimeMask && RT.MaskGV)
+    Enc = B.CreateXor(Enc, volatileLoadI64(B, RT.MaskGV, (Tag + ".mask").str()),
+                      (Tag + ".unmask").str());
+  if (RT.Level >= 3)
+    Enc = rotr64(B, Enc, S.Rot);
+  Enc = B.CreateXor(Enc, splitConst(B, S.Key, SiteRng, (Tag + ".key").str()),
+                    (Tag + ".unkey").str());
+  Value *Off = B.CreateSub(Enc, splitConst(B, S.Salt, SiteRng,
+                                           (Tag + ".salt").str()),
+                           (Tag + ".off").str());
+  // Runtime anchor is the function itself: (BB - F) + F. Taking the
+  // address of @F is the only PC-relative text reference the body needs.
+  Value *Anchor = B.CreatePtrToInt(&F, I64, (Tag + ".anchor").str());
+  Value *Addr = B.CreateAdd(Anchor, Off, (Tag + ".addr").str());
+  return B.CreateIntToPtr(Addr, PointerType::getUnqual(F.getContext()),
+                          (Tag + ".ptr").str());
+}
+
+/// Fallback for non-ELF targets that cannot fold intra-function label
+/// differences: keep the previous per-site volatile stack-cell decode.
 static Value *decodeBlockAddress(IRBuilder<> &B, Function &F,
                                  BasicBlock *Dest, uint64_t Salt,
                                  unsigned Level, unsigned Kind,
@@ -244,6 +536,34 @@ static Value *decodeBlockAddress(IRBuilder<> &B, Function &F,
                           (Tag + ".address").str());
 }
 
+static GlobalVariable *getOrCreateFallbackMask(Function &F,
+                                               llvm::obf::FuncPassCtx &Ctx,
+                                               unsigned Level) {
+  if (Level < 2)
+    return nullptr;
+  Module &M = *F.getParent();
+  GlobalVariable *RuntimeMask = M.getGlobalVariable(".obf.indbr.rtmask", true);
+  if (RuntimeMask)
+    return RuntimeMask;
+  Type *I64 = Type::getInt64Ty(F.getContext());
+  RuntimeMask = new GlobalVariable(
+      M, I64, /*isConstant=*/false, GlobalValue::PrivateLinkage,
+      ConstantInt::get(I64, 0), ".obf.indbr.rtmask");
+  RuntimeMask->setAlignment(Align(8));
+  Function *Ctor = Function::Create(
+      FunctionType::get(Type::getVoidTy(F.getContext()), false),
+      GlobalValue::PrivateLinkage, ".obf.indbr.rtmask.init", M);
+  Ctor->addFnAttr(Attribute::NoUnwind);
+  llvm::obf::markObfGenerated(*Ctor);
+  BasicBlock *EB = BasicBlock::Create(F.getContext(), "entry", Ctor);
+  IRBuilder<> CB(EB);
+  uint64_t Imm = Ctx.R.fork("indbr.rtmask").u64() | 1ull;
+  CB.CreateStore(ConstantInt::get(I64, Imm), RuntimeMask)->setVolatile(true);
+  CB.CreateRetVoid();
+  appendToGlobalCtors(M, Ctor, 0, nullptr);
+  return RuntimeMask;
+}
+
 } // namespace
 
 PreservedAnalyses IndirectBranchPass::run(Function &F,
@@ -272,29 +592,6 @@ PreservedAnalyses IndirectBranchPass::run(Function &F,
     errs() << "[indbr] warning: 'mode'/'cache' are deprecated no-ops\n";
 
   const unsigned Level = Cfg.level ? Cfg.level : 1u;
-  GlobalVariable *RuntimeMask = nullptr;
-  if (Level >= 2) {
-    Module &M = *F.getParent();
-    RuntimeMask = M.getGlobalVariable(".obf.indbr.rtmask", true);
-    if (!RuntimeMask) {
-      Type *I64 = Type::getInt64Ty(F.getContext());
-      RuntimeMask = new GlobalVariable(
-          M, I64, /*isConstant=*/false, GlobalValue::PrivateLinkage,
-          ConstantInt::get(I64, 0), ".obf.indbr.rtmask");
-      RuntimeMask->setAlignment(Align(8));
-      Function *Ctor = Function::Create(
-          FunctionType::get(Type::getVoidTy(F.getContext()), false),
-          GlobalValue::PrivateLinkage, ".obf.indbr.rtmask.init", M);
-      Ctor->addFnAttr(Attribute::NoUnwind);
-      llvm::obf::markObfGenerated(*Ctor);
-      BasicBlock *EB = BasicBlock::Create(F.getContext(), "entry", Ctor);
-      IRBuilder<> CB(EB);
-      uint64_t Imm = Ctx.R.fork("indbr.rtmask").u64() | 1ull;
-      CB.CreateStore(ConstantInt::get(I64, Imm), RuntimeMask)->setVolatile(true);
-      CB.CreateRetVoid();
-      appendToGlobalCtors(M, Ctor, 0, nullptr);
-    }
-  }
 
   const DataLayout &DL = F.getParent()->getDataLayout();
   const llvm::obf::TargetInfo TI = llvm::obf::TargetInfo::fromModule(*F.getParent());
@@ -385,24 +682,49 @@ PreservedAnalyses IndirectBranchPass::run(Function &F,
     return SplitAny ? PreservedAnalyses::none() : PreservedAnalyses::all();
   }
 
+  const bool UseRelTable = supportsRelativeBlockTable(TI);
+  RelTable RT;
+  GlobalVariable *RuntimeMask = nullptr;
+  if (UseRelTable)
+    RT = buildRelativeTable(F, Sites, Level, Ctx.R);
+  else
+    RuntimeMask = getOrCreateFallbackMask(F, Ctx, Level);
+
   unsigned Converted = 0;
   for (const BranchSite &S : Sites) {
     IRBuilder<> B(S.Term);
     std::string SiteTag = "indbr.site." + std::to_string(Converted);
 
-    uint64_t Salt0 = Ctx.R.fork(SiteTag + ".target0").u64();
-    Value *Addr = decodeBlockAddress(B, F, S.Succ0, Salt0, Level,
-                                     static_cast<unsigned>(Salt0), RuntimeMask,
-                                     "indbr");
+    Value *Addr = nullptr;
+    if (UseRelTable) {
+      llvm::obf::Rng SiteRng = Ctx.R.fork(SiteTag + ".target0");
+      Addr = decodeRelativeTarget(B, F, RT, S.Succ0, SiteRng, "indbr");
+    } else {
+      uint64_t Salt0 = Ctx.R.fork(SiteTag + ".target0").u64();
+      Addr = decodeBlockAddress(B, F, S.Succ0, Salt0, Level,
+                                static_cast<unsigned>(Salt0), RuntimeMask,
+                                "indbr");
+    }
+    if (!Addr)
+      continue;
 
     SmallVector<BasicBlock *, 2> Dests;
     Dests.push_back(S.Succ0);
     if (S.Succ1) {
-      uint64_t Salt1 = Ctx.R.fork(SiteTag + ".target1").u64();
-      Value *FalseAddr =
-          decodeBlockAddress(B, F, S.Succ1, Salt1, Level,
-                             static_cast<unsigned>(Salt1), RuntimeMask,
-                             "indbr.false");
+      Value *FalseAddr = nullptr;
+      if (UseRelTable) {
+        llvm::obf::Rng SiteRng = Ctx.R.fork(SiteTag + ".target1");
+        FalseAddr =
+            decodeRelativeTarget(B, F, RT, S.Succ1, SiteRng, "indbr.false");
+      } else {
+        uint64_t Salt1 = Ctx.R.fork(SiteTag + ".target1").u64();
+        FalseAddr =
+            decodeBlockAddress(B, F, S.Succ1, Salt1, Level,
+                               static_cast<unsigned>(Salt1), RuntimeMask,
+                               "indbr.false");
+      }
+      if (!FalseAddr)
+        continue;
       Addr = B.CreateSelect(S.Cond, Addr, FalseAddr, "indbr.sel");
       if (S.Succ1 != S.Succ0)
         Dests.push_back(S.Succ1);
@@ -420,8 +742,11 @@ PreservedAnalyses IndirectBranchPass::run(Function &F,
 
   if (ObfVerbose)
     errs() << "[indbr] " << F.getName() << ": indirectbr " << Converted
-           << " branch(es), encoding=per-site stack-cell decode, level="
-           << Level << "\n";
+           << " branch(es), encoding="
+           << (UseRelTable ? "pic-relative shuffled table"
+                           : "per-site stack-cell decode")
+           << ", level=" << Level << "\n";
 
-  return PreservedAnalyses::none();
+  return Converted || SplitAny ? PreservedAnalyses::none()
+                               : PreservedAnalyses::all();
 }

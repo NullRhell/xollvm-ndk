@@ -110,9 +110,10 @@ A presença de um pass nesta lista não significa que ele seja aplicado automati
 `indbr`, `icall` e `indgv` têm implementações independentes. Nenhum dos
 três inclui ou utiliza `EncryptedPtrTable`.
 
-- `indbr`: converte branches elegíveis em `indirectbr`, usando células locais
-  com máscara derivada em runtime; EH, blocos inalcançáveis e loops são
-  ignorados por padrão (`loops=include` é opt-in).
+- `indbr`: converte branches elegíveis em `indirectbr`. Em ELF de 64 bits o
+  destino é recuperado de uma tabela embaralhada de offsets relativos
+  intra-função, sem `blockaddress` no corpo da função; EH, blocos
+  inalcançáveis e loops são ignorados por padrão (`loops=include` é opt-in).
 - `icall`: converte chamadas diretas elegíveis em chamadas indiretas através
   de uma tabela embaralhada com entradas decoy e índice ofuscado.
   `level=1` usa tabela relativa estática; `level=2` (padrão) e `level=3`

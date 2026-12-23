@@ -5,8 +5,10 @@
 
 namespace llvm {
 
-	/// indbr — replace eligible direct branches with indirectbr using
-	/// independently XOR-encoded block addresses in volatile stack cells.
+	/// indbr — replace eligible direct branches with indirectbr. On ELF the
+	/// destinations are recovered from a shuffled table of PIC-safe
+	/// intra-function relative offsets; other targets keep a volatile
+	/// stack-cell decode.
 	class IndirectBranchPass : public ObfPassInfoMixin<IndirectBranchPass> {
 	public:
 		PreservedAnalyses run(Function& F, FunctionAnalysisManager& AM);

@@ -8,16 +8,28 @@ tabelas com `icall`. Os três não usam `dlopen`/`dlsym`.
 
 Transforma branches condicionais/incondicionais elegíveis em `indirectbr`.
 
-1. Cada destino recebe uma célula `alloca i64` própria na entry block.
-2. O endereço do destino é obtido por `blockaddress` e convertido para i64.
-3. Um mask é derivado em runtime do endereço da célula XOR um salt por aresta.
-4. A codificação do destino varia por site (`level`): XOR, rotate, afim ou
-   multiplicador ímpar. `level>=2` mistura também uma máscara runtime.
-5. O valor codificado é armazenado com `store volatile`.
-6. O pass executa `load volatile`, decodifica e produz o endereço para `indirectbr`.
+Em alvos ELF de 64 bits o destino não é materializado com `blockaddress` no
+corpo da função. Cada função recebe uma tabela embaralhada `.obf.indbr.t.*`
+com offsets relativos intra-função:
 
-O salt literal não é a chave XOR final, mas isso é somente uma barreira modesta
-à leitura estática: o IR contém a derivação completa e não constitui criptografia.
+1. A âncora é o próprio `@F`. Cada entrada real guarda
+   `(ptrtoint blockaddress(@F, %BB) - ptrtoint @F) + salt`, uma diferença
+   intra-seção que o assembler resolve sem relocação de bloco.
+2. Slots decoy recebem inteiros aleatórios de 64 bits; a ordem dos slots é
+   embaralhada.
+3. Um construtor `.init_array` aplica XOR por slot e, em `level>=2`, uma
+   máscara runtime. `level=3` acrescenta rotate e índice MBA.
+4. O corpo de `@F` faz `load volatile` da tabela, decodifica o offset, soma
+   `ptrtoint @F` e salta com `indirectbr`. Os loads voláteis impedem que
+   `-O2` reconstrua um `blockaddress` direto.
+5. A lista de sucessores do `indirectbr` continua a citar os blocos, como o
+   IR exige; isso não emite `ADRP+ADD` para esses rótulos no código da função.
+
+Alvos não-ELF mantêm o fallback de célula `alloca i64` com decode volátil
+por site, porque a diferença de rótulos intra-função não é portável fora de
+ELF.
+
+O salt e a máscara são ofuscação, não criptografia.
 
 Elegibilidade e segurança:
 - Requer ponteiros integrais de 64 bits no address space 0.

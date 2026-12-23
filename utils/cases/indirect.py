@@ -205,6 +205,13 @@ def register(reg: Registry, **_opts) -> None:
             ann_override=ann_br_l3, src_override=branches(ann_br_l3),
             gates=["indbr_transformed"], category="pass")
 
+    ann_br_pic = ann_specs([pass_spec("indbr", {
+        "prob": 100, "loops": "skip", "level": 3, "scope": "function"
+    })])
+    reg.add(name="rt_indbr_pic_relative", passes=["indbr"],
+            ann_override=ann_br_pic, src_override=branches(ann_br_pic),
+            gates=["indbr_transformed"], category="pass")
+
     ann_combo = ann_specs([
         pass_spec("mba", {"prob": 100, "depth": 2, "maxSites": 80}),
         pass_spec("bcf", {"prob": 50, "loop": 1}),

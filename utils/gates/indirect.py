@@ -44,14 +44,25 @@ def indbr_transformed(obf_ir: str) -> Optional[str]:
     body = _body(obf_ir)
     if "indirectbr" not in body:
         return "obf_target has no indirectbr"
+    if "blockaddress" in body:
+        return "indbr materialized blockaddress inside obf_target"
+    if "__obf_indbr_" in obf_ir:
+        return "indbr unexpectedly emitted a legacy global table"
+    elf = _icall_elf_target(obf_ir)
+    if elf:
+        if not re.search(r"@\.obf\.indbr\.t\.[0-9A-Fa-f]+", obf_ir):
+            return "indbr PIC relative table is missing"
+        if "load volatile i64" not in body:
+            return "indbr relative-table decode is missing a volatile load"
+        if "ptrtoint" not in body or "@obf_target" not in body:
+            return "indbr decode does not anchor on the enclosing function"
+        if "blockaddress(@obf_target" not in obf_ir:
+            return "indbr table initializer is missing intra-function blockaddress offsets"
+        return None
     for marker in ("blockaddress", "alloca i64", "store volatile i64",
                    "load volatile i64", "xor i64"):
         if marker not in body:
             return f"indbr stack-cell decode is missing {marker}"
-    if "__obf_indbr_" in obf_ir:
-        return "indbr unexpectedly emitted a legacy global table"
-    if ".obf.indbr." in obf_ir and ".obf.indbr.rtmask" not in obf_ir:
-        return "indbr unexpectedly emitted a global table or runtime initializer"
     return None
 
 
