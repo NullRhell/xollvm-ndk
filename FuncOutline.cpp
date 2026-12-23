@@ -112,9 +112,18 @@ static bool blockHasUnsafeIR(const BasicBlock &BB) {
           return true;
     }
 
-    for (const Value *Op : I.operands())
+    for (const Value *Op : I.operands()) {
       if (isa<BlockAddress>(Op))
         return true;
+      // hideConstantInt / strenc slots live in the parent entry. Outlining a
+      // block that still loads those slots lets CodeExtractor sink or split
+      // the shares, and a later structaccess can overwrite the pair.
+      if (auto *AI = dyn_cast<AllocaInst>(Op->stripPointerCasts()))
+        if (llvm::obf::hasObfInstTag(*AI))
+          return true;
+    }
+    if (llvm::obf::hasObfInstTag(I))
+      return true;
   }
   return false;
 }

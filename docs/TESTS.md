@@ -38,6 +38,9 @@ All scripts live under `utils/`:
   `-O0`/`-O2`/`-Os`, plus AArch64 static checks that the `.init_array` seed,
   `K_B` and `fix[edge]` are not raw immediates and that constructors never
   read `.text` (XOM-safe).
+- `test_discard_value_names.py` — Release Clang `discard-value-names` coverage
+  for the full v0.6 `-obf-default` combo plus a `vm(...)` function, at `-O0`
+  and `-O2` on x86_64 and `aarch64-none-linux-android24`.
 
 The runner is now a Python package — see [Layout](#layout) below.
 

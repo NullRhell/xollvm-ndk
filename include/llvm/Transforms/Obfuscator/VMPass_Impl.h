@@ -2,6 +2,7 @@
 
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/SmallPtrSet.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/IR/BasicBlock.h"
 #include "llvm/IR/Function.h"
@@ -495,6 +496,8 @@ namespace llvm {
 		// index (0..NumVariants-1). Populated by the emission loop; consumed by
 		// diversifyHandlerVariants(). Covers head AND sub-blocks.
 		DenseMap<const BasicBlock*, uint8_t> VariantOf;
+		// CALL sub-blocks (vm.cl.*) — identity cannot rely on discarded names.
+		SmallPtrSet<const BasicBlock*, 32> CallSubBlocks;
 
 		// vm.regs/vm.regs64/vm.pregs are allocated with sizes rounded up to the next power of two.
 		// This ensures the bitmask in deobf() never produces an out-of-bounds index.

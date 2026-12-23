@@ -16,6 +16,7 @@
 #include "llvm/Support/raw_ostream.h"
 #include "llvm/Transforms/Obfuscator/IRBudget.h"
 #include "llvm/Transforms/Obfuscator/ObfuscationOptions.h"
+#include "llvm/Transforms/Obfuscator/Utils.h"
 
 #include <algorithm>
 #include <cctype>
@@ -74,11 +75,20 @@ namespace llvm::obf {
 	}
 
 	static bool isObfMarkedInst(const Instruction& I) {
+		if (llvm::obf::hasObfInstTag(I))
+			return true;
 		if (I.hasName() && I.getName().starts_with("obf."))
 			return true;
 		if (I.getMetadata("obf.shield"))
 			return true;
 		return false;
+	}
+
+	static bool isObfMbaInst(const Instruction& I) {
+		if (llvm::obf::hasObfInstTagPrefix(I, "obf.mba") ||
+		    llvm::obf::hasObfInstTagPrefix(I, "mba"))
+			return true;
+		return I.hasName() && I.getName().starts_with("obf.mba.");
 	}
 
 	DifficultyComponents computeDifficultyComponents(const Function& F) {
@@ -97,7 +107,7 @@ namespace llvm::obf {
 					++C.ConditionalBranches;
 
 			for (const Instruction& I : BB) {
-				if (isa<ICmpInst>(I) && I.hasName() && I.getName().starts_with("obf."))
+				if (isa<ICmpInst>(I) && isObfMarkedInst(I))
 					++C.OpaquePredicates;
 
 				if (isa<IndirectBrInst>(I))
@@ -110,7 +120,7 @@ namespace llvm::obf {
 						++C.IndirectCalls;
 				}
 
-				if (I.hasName() && I.getName().starts_with("obf.mba."))
+				if (isObfMbaInst(I))
 					++C.MbaNodes;
 			}
 		}
@@ -133,7 +143,7 @@ namespace llvm::obf {
 		auto Depth = [&](auto&& Self, const Instruction* I) -> unsigned {
 			if (!I)
 				return 0;
-			if (!(I->hasName() && I->getName().starts_with("obf.mba.")))
+			if (!isObfMbaInst(*I))
 				return 0;
 
 			auto It = Memo.find(I);
@@ -159,7 +169,7 @@ namespace llvm::obf {
 
 		for (const BasicBlock& BB : F) {
 			for (const Instruction& I : BB) {
-				if (!(I.hasName() && I.getName().starts_with("obf.mba.")))
+				if (!isObfMbaInst(I))
 					continue;
 				unsigned D = Depth(Depth, &I);
 				MaxDepth = std::max(MaxDepth, D);

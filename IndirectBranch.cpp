@@ -266,14 +266,13 @@ static Value *splitConst(IRBuilder<> &B, uint64_t K, llvm::obf::Rng &R,
 }
 
 static AllocaInst *getOpaqueSlot(Function &F, llvm::obf::Rng &R) {
-  for (Instruction &I : F.getEntryBlock()) {
-    if (auto *A = dyn_cast<AllocaInst>(&I))
-      if (A->getName() == "indbr.opaque.slot")
-        return A;
-  }
+  if (AllocaInst *Existing =
+          llvm::obf::findTaggedAlloca(F, "indbr.opaque.slot"))
+    return Existing;
   IRBuilder<> Entry(&*F.getEntryBlock().getFirstInsertionPt());
   AllocaInst *Slot =
       Entry.CreateAlloca(Entry.getInt64Ty(), nullptr, "indbr.opaque.slot");
+  llvm::obf::tagObfInst(*Slot, "indbr.opaque.slot");
   Slot->setAlignment(Align(8));
   Entry.CreateStore(ConstantInt::get(Entry.getInt64Ty(), R.u64() | 1ull), Slot)
       ->setVolatile(true);
@@ -566,6 +565,7 @@ static Value *decodeBlockAddress(IRBuilder<> &B, Function &F,
   IRBuilder<> EntryB(IP);
   AllocaInst *Cell = EntryB.CreateAlloca(I64, nullptr,
                                          (Tag + ".cell").str());
+  llvm::obf::tagObfInst(*Cell, (Tag + ".cell").str());
   Cell->setAlignment(Align(8));
 
   Value *CellAddress = B.CreatePtrToInt(Cell, I64, (Tag + ".cell.addr").str());
@@ -685,6 +685,7 @@ struct ChainState {
 static AllocaInst *createI64Slot(Function &F, StringRef Name) {
   IRBuilder<> Entry(llvm::obf::getAllocaIP(F));
   AllocaInst *Slot = Entry.CreateAlloca(Entry.getInt64Ty(), nullptr, Name);
+  llvm::obf::tagObfInst(*Slot, Name);
   Slot->setAlignment(Align(8));
   return Slot;
 }

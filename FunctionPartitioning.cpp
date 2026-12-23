@@ -110,7 +110,7 @@ FunctionPartitioningPass::run(Function &F, FunctionAnalysisManager &AM) {
       return A->getLoopDepth() > B->getLoopDepth();
     if (A->getNumBlocks() != B->getNumBlocks())
       return A->getNumBlocks() < B->getNumBlocks();
-    return A->getHeader()->getName() < B->getHeader()->getName();
+    return A->getHeader() < B->getHeader();
   });
 
   for (Loop *L : Candidates) {

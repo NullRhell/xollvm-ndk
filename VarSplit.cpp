@@ -58,8 +58,9 @@ static bool collectLocalIntSlot(AllocaInst &AI, LocalIntSlot &Slot) {
   auto *Count = dyn_cast<ConstantInt>(AI.getArraySize());
   if (!Count || !Count->isOne())
     return false;
-  if (AI.getName().starts_with("fla.") || AI.getName().starts_with("strenc.") ||
-      AI.getName().starts_with("obf.") || AI.getName().starts_with(".obf."))
+  if (llvm::obf::hasObfInstTag(AI) || AI.getName().starts_with("fla.") ||
+      AI.getName().starts_with("strenc.") || AI.getName().starts_with("obf.") ||
+      AI.getName().starts_with(".obf."))
     return false;
 
   for (User *U : AI.users()) {
@@ -144,6 +145,8 @@ PreservedAnalyses VarSplitPass::run(Function &F, FunctionAnalysisManager &AM) {
         EntryB.CreateAlloca(Ty, nullptr, Slot.Allocation->getName() + ".vs.a");
     AllocaInst *ShareB =
         EntryB.CreateAlloca(Ty, nullptr, Slot.Allocation->getName() + ".vs.b");
+    llvm::obf::tagObfInst(*ShareA, "obf.vs.a");
+    llvm::obf::tagObfInst(*ShareB, "obf.vs.b");
     ShareA->setAlignment(Slot.Allocation->getAlign());
     ShareB->setAlignment(Slot.Allocation->getAlign());
 

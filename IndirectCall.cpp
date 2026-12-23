@@ -339,14 +339,13 @@ static Value *splitConst(IRBuilder<> &B, uint64_t K, llvm::obf::Rng &R,
 }
 
 static AllocaInst *getOpaqueSlot(Function &F, llvm::obf::Rng &R) {
-  for (Instruction &I : F.getEntryBlock()) {
-    if (auto *A = dyn_cast<AllocaInst>(&I))
-      if (A->getName() == "icall.opaque.slot")
-        return A;
-  }
+  if (AllocaInst *Existing =
+          llvm::obf::findTaggedAlloca(F, "icall.opaque.slot"))
+    return Existing;
   IRBuilder<> Entry(&*F.getEntryBlock().getFirstInsertionPt());
   AllocaInst *Slot =
       Entry.CreateAlloca(Entry.getInt64Ty(), nullptr, "icall.opaque.slot");
+  llvm::obf::tagObfInst(*Slot, "icall.opaque.slot");
   Slot->setAlignment(Align(8));
   Entry.CreateStore(ConstantInt::get(Entry.getInt64Ty(), R.u64() | 1ull), Slot)
       ->setVolatile(true);

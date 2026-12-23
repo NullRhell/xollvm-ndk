@@ -9,6 +9,7 @@
 #include "llvm/IR/BasicBlock.h"
 #include "llvm/IR/Function.h"
 #include "llvm/IR/IRBuilder.h"
+#include "llvm/IR/Metadata.h"
 #include "llvm/IR/PassManager.h"
 #include "llvm/IR/Value.h"
 #include "llvm/IR/Instructions.h"
@@ -78,6 +79,93 @@ namespace llvm::obf {
 	}
 	inline bool hasTerminatorCompat(const llvm::BasicBlock* BB) {
 		return BB && hasTerminatorCompat(*BB);
+	}
+
+	// ----------------------------------------------------------------------
+	// discard-value-names identity
+	//
+	// Release Clang sets LLVMContext::shouldDiscardValueNames(), so
+	// Instruction / BasicBlock / AllocaInst / Argument names become "".
+	// GlobalValue names (Function, GlobalVariable) are preserved. Never
+	// look up a non-global value by getName(). Tag obfuscator artifacts
+	// with metadata, which survives discarded names, and reuse the
+	// returned pointer.
+	constexpr const char* ObfInstTagMD = "obf.tag";
+	constexpr const char* ObfBBTagMD = "obf.bb";
+
+	inline void tagObfInst(llvm::Instruction& I, llvm::StringRef Tag) {
+		llvm::LLVMContext& C = I.getContext();
+		I.setMetadata(ObfInstTagMD,
+			llvm::MDNode::get(C, llvm::MDString::get(C, Tag)));
+	}
+
+	inline llvm::StringRef getObfInstTag(const llvm::Instruction& I) {
+		if (llvm::MDNode* MD = I.getMetadata(ObfInstTagMD)) {
+			if (MD->getNumOperands() > 0) {
+				if (auto* S = llvm::dyn_cast_or_null<llvm::MDString>(MD->getOperand(0)))
+					return S->getString();
+			}
+		}
+		return {};
+	}
+
+	inline bool hasObfInstTag(const llvm::Instruction& I) {
+		return I.getMetadata(ObfInstTagMD) != nullptr;
+	}
+
+	inline bool hasObfInstTag(const llvm::Instruction& I, llvm::StringRef Tag) {
+		return getObfInstTag(I) == Tag;
+	}
+
+	inline bool hasObfInstTagPrefix(const llvm::Instruction& I, llvm::StringRef Prefix) {
+		return getObfInstTag(I).starts_with(Prefix);
+	}
+
+	inline void tagObfBB(llvm::BasicBlock& BB, llvm::StringRef Tag) {
+		if (llvm::Instruction* T = BB.getTerminator()) {
+			llvm::LLVMContext& C = BB.getContext();
+			T->setMetadata(ObfBBTagMD,
+				llvm::MDNode::get(C, llvm::MDString::get(C, Tag)));
+		}
+	}
+
+	inline llvm::StringRef getObfBBTag(const llvm::BasicBlock& BB) {
+		const llvm::Instruction* T = BB.getTerminator();
+		if (!T)
+			return {};
+		if (llvm::MDNode* MD = T->getMetadata(ObfBBTagMD)) {
+			if (MD->getNumOperands() > 0) {
+				if (auto* S = llvm::dyn_cast_or_null<llvm::MDString>(MD->getOperand(0)))
+					return S->getString();
+			}
+		}
+		return {};
+	}
+
+	inline bool hasObfBBTag(const llvm::BasicBlock& BB, llvm::StringRef Tag) {
+		return getObfBBTag(BB) == Tag;
+	}
+
+	inline bool hasObfBBTag(const llvm::BasicBlock& BB) {
+		const llvm::Instruction* T = BB.getTerminator();
+		return T && T->getMetadata(ObfBBTagMD);
+	}
+
+	inline llvm::AllocaInst* findTaggedAlloca(llvm::Function& F, llvm::StringRef Tag,
+		llvm::Type* Ty = nullptr) {
+		for (llvm::BasicBlock& BB : F) {
+			for (llvm::Instruction& I : BB) {
+				auto* AI = llvm::dyn_cast<llvm::AllocaInst>(&I);
+				if (!AI)
+					continue;
+				if (!hasObfInstTag(*AI, Tag))
+					continue;
+				if (Ty && AI->getAllocatedType() != Ty)
+					continue;
+				return AI;
+			}
+		}
+		return nullptr;
 	}
 
 	std::vector<std::string> readAnnotations(llvm::Function* F);

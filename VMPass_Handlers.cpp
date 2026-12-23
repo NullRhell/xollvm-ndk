@@ -1300,6 +1300,7 @@ void VMImpl::buildCall2(VMOp Opc, const Twine& Name, llvm::VMEngine::RetKind2 RK
 		: (Type*)Type::getVoidTy(Ctx);
 
 	BasicBlock* MergeBB = BasicBlock::Create(Ctx, "vm.cl.merge", HFn);
+	CallSubBlocks.insert(MergeBB);
 
 	// switch on FTyIdx -- one case per unique FunctionType.
 	unsigned NFTy = (unsigned)UniqueFTys.size();
@@ -1314,6 +1315,7 @@ void VMImpl::buildCall2(VMOp Opc, const Twine& Name, llvm::VMEngine::RetKind2 RK
 
 	// Default (unreachable): FTyIdx out of range.
 	auto* UnreachBB = BasicBlock::Create(Ctx, "vm.cl.ur", HFn);
+	CallSubBlocks.insert(UnreachBB);
 	IRBuilder<>(UnreachBB).CreateUnreachable();
 
 	// Always create the switch (even with 0 cases in shared mode).
@@ -1324,6 +1326,7 @@ void VMImpl::buildCall2(VMOp Opc, const Twine& Name, llvm::VMEngine::RetKind2 RK
 		bool     isVA = SrcFTy->isVarArg();
 
 		auto* CaseBB = BasicBlock::Create(Ctx, "vm.cl.fty" + Twine(TIdx), HFn);
+		CallSubBlocks.insert(CaseBB);
 		FTySW->addCase(B.getInt32(TIdx), CaseBB);
 		IRBuilder<> CB(CaseBB);
 
