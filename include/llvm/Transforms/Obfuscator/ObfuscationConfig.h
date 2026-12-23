@@ -291,6 +291,9 @@ namespace llvm {
 		unsigned sleWeight = 40;   // % chance per transformed site (0-100)
 		unsigned sleCount = 1;     // distinct pool forms per fired site (1-8)
 		bool sleReplace = false;   // suppress slot-based inflation (like inputZeroReplace)
+		// Invertible nonlinear permutation polynomials + live-variable mul MBA.
+		// Default on for preset=high/max; opt in with poly=1.
+		bool enablePoly = false;
 
 		static MBAConfig fromPassConfig(const PassConfig& pc);
 		bool validate() const;

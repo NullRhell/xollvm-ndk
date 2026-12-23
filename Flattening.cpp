@@ -1,4 +1,5 @@
 #include "llvm/Transforms/Obfuscator/LLVMCompat.h"
+#include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/Statistic.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/SmallPtrSet.h"
@@ -6,9 +7,11 @@
 #include "llvm/IR/IRBuilder.h"
 #include "llvm/IR/Module.h"
 #include "llvm/IR/Verifier.h"
+#include "llvm/Support/Alignment.h"
 #include "llvm/Support/raw_ostream.h"
 #include "llvm/Transforms/Utils/Local.h"
 #include "llvm/Transforms/Utils/LowerSwitch.h"
+#include "llvm/Transforms/Utils/ModuleUtils.h"
 
 #include "llvm/Transforms/Obfuscator/PassCtx.h"
 #include "llvm/Transforms/Obfuscator/FunctionObfContextAnalysis.h"
@@ -24,6 +27,7 @@
 
 
 #include <set>
+#include <string>
 
 using namespace llvm;
 
@@ -67,7 +71,8 @@ namespace {
 		// --------------------------------------------------------------------------
 		static void ensureStatePtrObfSlots(FlaCtx& PCtx, FunctionObfContext& Ctx);
 		static Value* getStateI32Ptr(IRBuilder<>& B, FlaCtx& PCtx, FunctionObfContext& Ctx);
-		static Value* loadState(IRBuilder<>& B, FlaCtx& PCtx, FunctionObfContext& Ctx);
+		static Value* loadState(IRBuilder<>& B, FlaCtx& PCtx, FunctionObfContext& Ctx,
+			bool DecodeChain = true);
 		static void storeState(IRBuilder<>& B, FlaCtx& PCtx, FunctionObfContext& Ctx, Value* V);
 		static Instruction* getAllocaIP(Function& F);
 
@@ -146,6 +151,14 @@ namespace {
 
 		llvm::obf::OpaqueUtils Opaque;
 		llvm::obf::MbaUtils MBA;
+
+		bool ChainOn = false;
+		AllocaInst* ChainSlot = nullptr;
+		GlobalVariable* ChainSeed = nullptr;
+		llvm::obf::ChainMixKeys ChainMix;
+		DenseMap<BasicBlock*, uint64_t> ChainExpected;
+		DenseMap<BasicBlock*, uint64_t> ChainKey;
+		DenseMap<BasicBlock*, uint64_t> ChainSout;
 
 		static llvm::obf::OpaqueUtils::Options makeOpaqueOpts(const FlatteningConfig& Cfg) {
 			const bool WantOpaqueConsts = Cfg.OpaqueState;
@@ -343,13 +356,113 @@ namespace {
 	}
 
 
-	Value* FlaImpl::loadState(IRBuilder<>& B, FlaCtx& PCtx, FunctionObfContext& Ctx) {
+	static Value* decodeStateWithChain(IRBuilder<>& B, FlaCtx& PCtx, Value* Enc);
+
+	Value* FlaImpl::loadState(IRBuilder<>& B, FlaCtx& PCtx, FunctionObfContext& Ctx,
+		bool DecodeChain) {
 		Type* I32 = Type::getInt32Ty(B.getContext());
 		Value* P = getStateI32Ptr(B, PCtx, Ctx);
 		auto* L = B.CreateLoad(I32, P, "fla.state");
 		if (PCtx.Cfg.OpaqueState || PCtx.Cfg.FakeTransitions || PCtx.Cfg.ObfuscateStatePtr)
 			L->setVolatile(true);
-		return B.CreateFreeze(L, "fla.state.fr");
+		Value* Enc = B.CreateFreeze(L, "fla.state.fr");
+		return DecodeChain ? decodeStateWithChain(B, PCtx, Enc) : Enc;
+	}
+
+	static Value* loadChain64(IRBuilder<>& B, AllocaInst* Slot) {
+		auto* L = B.CreateLoad(B.getInt64Ty(), Slot, "fla.chain");
+		L->setVolatile(true);
+		L->setAlignment(Align(8));
+		return L;
+	}
+
+	static void storeChain64(IRBuilder<>& B, AllocaInst* Slot, Value* V) {
+		auto* S = B.CreateStore(V, Slot);
+		S->setVolatile(true);
+		S->setAlignment(Align(8));
+	}
+
+	static void prepareChainState(FlaCtx& PCtx, FunctionObfContext& Ctx) {
+		if (!PCtx.Cfg.MbaState)
+			return;
+		Function& F = PCtx.F;
+		PCtx.ChainOn = true;
+		llvm::obf::Rng MixR = PCtx.MbaRng.fork("chain.mix");
+		PCtx.ChainMix = llvm::obf::makeChainMixKeys(MixR, 64);
+		llvm::obf::Rng SR = PCtx.MbaRng.fork("chain.state");
+		auto consider = [&](BasicBlock* BB) {
+			if (!BB || PCtx.ChainExpected.count(BB))
+				return;
+			PCtx.ChainExpected[BB] = SR.u64() | 1ull;
+			PCtx.ChainKey[BB] = SR.u64() | 1ull;
+			PCtx.ChainSout[BB] = llvm::obf::chainMixConst(
+				PCtx.ChainExpected[BB], PCtx.ChainKey[BB], PCtx.ChainMix);
+		};
+		consider(&F.getEntryBlock());
+		for (BasicBlock* BB : Ctx.FlattenedBlocks)
+			consider(BB);
+
+		IntegerType* I64 = Type::getInt64Ty(F.getContext());
+		std::string ChainId = std::to_string(PCtx.MbaRng.u64());
+		PCtx.ChainSeed = new GlobalVariable(
+			*F.getParent(), I64, false, GlobalValue::PrivateLinkage,
+			ConstantInt::get(I64, 0), ".obf.fla.s." + ChainId);
+		PCtx.ChainSeed->setAlignment(Align(8));
+		PCtx.ChainSeed->setUnnamedAddr(GlobalValue::UnnamedAddr::None);
+		Function* Ctor = Function::Create(
+			FunctionType::get(Type::getVoidTy(F.getContext()), false),
+			GlobalValue::PrivateLinkage, ".obf.fla.seed." + ChainId, *F.getParent());
+		Ctor->addFnAttr(Attribute::NoUnwind);
+		llvm::obf::markObfGenerated(*Ctor);
+		BasicBlock* EB = BasicBlock::Create(F.getContext(), "entry", Ctor);
+		IRBuilder<> CB(EB);
+		auto* St = CB.CreateStore(
+			ConstantInt::get(I64, PCtx.ChainExpected.lookup(&F.getEntryBlock())),
+			PCtx.ChainSeed);
+		St->setVolatile(true);
+		CB.CreateRetVoid();
+		appendToGlobalCtors(*F.getParent(), Ctor, 0, nullptr);
+
+		IRBuilder<> Entry(FlaImpl::getAllocaIP(F));
+		PCtx.ChainSlot = Entry.CreateAlloca(I64, nullptr, "fla.chain.s");
+		PCtx.ChainSlot->setAlignment(Align(8));
+		IRBuilder<> Init(FlaImpl::getAllocaIP(F));
+		llvm::obf::Rng IR = PCtx.MbaRng.fork("chain.s0");
+		Value* S0 = llvm::obf::emitOpaqueInitialState(
+			Init, F, PCtx.ChainSeed,
+			PCtx.ChainExpected.lookup(&F.getEntryBlock()), IR, "fla.s0");
+		storeChain64(Init, PCtx.ChainSlot, S0);
+	}
+
+	static Value* chainSoutIR(IRBuilder<>& B, FlaCtx& PCtx, BasicBlock* BB) {
+		Value* Sin = loadChain64(B, PCtx.ChainSlot);
+		Value* Key = ConstantInt::get(B.getInt64Ty(), PCtx.ChainKey.lookup(BB));
+		return llvm::obf::chainMixIR(B, Sin, Key, PCtx.ChainMix);
+	}
+
+	static uint64_t chainFix(FlaCtx& PCtx, BasicBlock* From, BasicBlock* To) {
+		uint64_t Sout = PCtx.ChainSout.lookup(From);
+		uint64_t Exp = PCtx.ChainExpected.count(To) ? PCtx.ChainExpected.lookup(To)
+		                                            : Sout;
+		return Sout ^ Exp;
+	}
+
+	static Value* coupleStateWithChain(IRBuilder<>& B, FlaCtx& PCtx, Value* Enc,
+		Value* ReconciledS) {
+		if (!PCtx.ChainOn || !ReconciledS)
+			return Enc;
+		Value* Sk = llvm::obf::stateKeyIR(B, ReconciledS, PCtx.ChainMix);
+		Value* Sk32 = B.CreateTrunc(Sk, Enc->getType(), "fla.chain.k32");
+		return PCtx.MBA.bitwiseXor(B, Enc, Sk32);
+	}
+
+	static Value* decodeStateWithChain(IRBuilder<>& B, FlaCtx& PCtx, Value* Enc) {
+		if (!PCtx.ChainOn || !PCtx.ChainSlot)
+			return Enc;
+		Value* S = loadChain64(B, PCtx.ChainSlot);
+		Value* Sk = llvm::obf::stateKeyIR(B, S, PCtx.ChainMix);
+		Value* Sk32 = B.CreateTrunc(Sk, Enc->getType(), "fla.chain.dk32");
+		return PCtx.MBA.bitwiseXor(B, Enc, Sk32);
 	}
 
 	void FlaImpl::storeState(IRBuilder<>& B, FlaCtx& PCtx, FunctionObfContext& Ctx, Value* V) {
@@ -357,7 +470,7 @@ namespace {
 			// Encode the next state from the live state word so the store is
 			// not a plain constant. MBA add/sub wrap modulo 2^32, matching
 			// the encoded-state domain at -O0 and -O2.
-			Value* Cur = loadState(B, PCtx, Ctx);
+			Value* Cur = loadState(B, PCtx, Ctx, /*DecodeChain=*/false);
 			Value* Delta = PCtx.MBA.sub(B, V, Cur);
 			V = PCtx.MBA.add(B, Cur, Delta);
 			if (PCtx.Cfg.Level >= 3) {
@@ -1186,6 +1299,7 @@ namespace {
 				return false;
 
 		Ctx.StatVar = createStateVariable(F);
+		prepareChainState(PCtx, Ctx);
 		if (PCtx.Cfg.MbaState) {
 			IRBuilder<> IB(getAllocaIP(F));
 			IB.CreateStore(ConstantInt::get(Type::getInt32Ty(F.getContext()), 0),
@@ -1404,6 +1518,15 @@ namespace {
 			IRBuilder<> TB(Tramp);
 			Value* Next = PCtx.Opaque.opaqueI32Const(TB, Enc);
 			Next = applyFakeTransition(TB, PCtx, Ctx, Next, { Enc });
+			if (PCtx.ChainOn) {
+				Value* Sout = chainSoutIR(TB, PCtx, &Entry);
+				Value* Rec = TB.CreateXor(
+					Sout, ConstantInt::get(TB.getInt64Ty(),
+						chainFix(PCtx, &Entry, NormalDest)),
+					"fla.chain.rec");
+				storeChain64(TB, PCtx.ChainSlot, Rec);
+				Next = coupleStateWithChain(TB, PCtx, Next, Rec);
+			}
 			storeState(TB, PCtx, Ctx, Next);
 			TB.CreateBr(Ctx.Router);
 
@@ -1422,6 +1545,15 @@ namespace {
 
 			Value* Next = PCtx.Opaque.opaqueI32Const(B, Enc);
 			Next = applyFakeTransition(B, PCtx, Ctx, Next, { Enc });
+			if (PCtx.ChainOn) {
+				Value* Sout = chainSoutIR(B, PCtx, &Entry);
+				Value* Rec = B.CreateXor(
+					Sout, ConstantInt::get(B.getInt64Ty(),
+						chainFix(PCtx, &Entry, Succ)),
+					"fla.chain.rec");
+				storeChain64(B, PCtx.ChainSlot, Rec);
+				Next = coupleStateWithChain(B, PCtx, Next, Rec);
+			}
 
 			storeState(B, PCtx, Ctx, Next);
 		}
@@ -1438,6 +1570,16 @@ namespace {
 
 			Value* Next = B.CreateSelect(Cond, VT, VF, "fla.next.enc");
 			Next = applyFakeTransition(B, PCtx, Ctx, Next, { EncT, EncF });
+			if (PCtx.ChainOn) {
+				Value* Sout = chainSoutIR(B, PCtx, &Entry);
+				Value* RecT = B.CreateXor(
+					Sout, ConstantInt::get(B.getInt64Ty(), chainFix(PCtx, &Entry, T)));
+				Value* RecF = B.CreateXor(
+					Sout, ConstantInt::get(B.getInt64Ty(), chainFix(PCtx, &Entry, FBB)));
+				Value* Rec = B.CreateSelect(Cond, RecT, RecF, "fla.chain.rec");
+				storeChain64(B, PCtx.ChainSlot, Rec);
+				Next = coupleStateWithChain(B, PCtx, Next, Rec);
+			}
 
 			storeState(B, PCtx, Ctx, Next);
 		}
@@ -1478,6 +1620,15 @@ namespace {
 				IRBuilder<> TB(Tramp);
 				Value* Next = PCtx.Opaque.opaqueI32Const(TB, Enc);
 				Next = applyFakeTransition(TB, PCtx, Ctx, Next, { Enc });
+				if (PCtx.ChainOn) {
+					Value* Sout = chainSoutIR(TB, PCtx, BB);
+					Value* Rec = TB.CreateXor(
+						Sout, ConstantInt::get(TB.getInt64Ty(),
+							chainFix(PCtx, BB, NormalDest)),
+						"fla.chain.rec");
+					storeChain64(TB, PCtx.ChainSlot, Rec);
+					Next = coupleStateWithChain(TB, PCtx, Next, Rec);
+				}
 				storeState(TB, PCtx, Ctx, Next);
 				TB.CreateBr(Ctx.Router);
 
@@ -1503,6 +1654,15 @@ namespace {
 				uint32_t Enc = encodeStateConst(Ctx.BlockIDs.lookup(Succ), Ctx);
 				Value* Next = PCtx.Opaque.opaqueI32Const(B, Enc);
 				Next = applyFakeTransition(B, PCtx, Ctx, Next, { Enc });
+				if (PCtx.ChainOn) {
+					Value* Sout = chainSoutIR(B, PCtx, BB);
+					Value* Rec = B.CreateXor(
+						Sout, ConstantInt::get(B.getInt64Ty(),
+							chainFix(PCtx, BB, Succ)),
+						"fla.chain.rec");
+					storeChain64(B, PCtx.ChainSlot, Rec);
+					Next = coupleStateWithChain(B, PCtx, Next, Rec);
+				}
 
 				storeState(B, PCtx, Ctx, Next);
 
@@ -1521,6 +1681,16 @@ namespace {
 
 				Value* Next = B.CreateSelect(Cond, VT, VF, "fla.next.enc");
 				Next = applyFakeTransition(B, PCtx, Ctx, Next, { EncT, EncF });
+				if (PCtx.ChainOn) {
+					Value* Sout = chainSoutIR(B, PCtx, BB);
+					Value* RecT = B.CreateXor(
+						Sout, ConstantInt::get(B.getInt64Ty(), chainFix(PCtx, BB, T)));
+					Value* RecF = B.CreateXor(
+						Sout, ConstantInt::get(B.getInt64Ty(), chainFix(PCtx, BB, FBB)));
+					Value* Rec = B.CreateSelect(Cond, RecT, RecF, "fla.chain.rec");
+					storeChain64(B, PCtx.ChainSlot, Rec);
+					Next = coupleStateWithChain(B, PCtx, Next, Rec);
+				}
 
 				storeState(B, PCtx, Ctx, Next);
 

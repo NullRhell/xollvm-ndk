@@ -18,8 +18,10 @@
 #include "llvm/IR/Constants.h"
 #include "llvm/IR/DerivedTypes.h"
 #include "llvm/IR/Function.h"
+#include "llvm/IR/GlobalVariable.h"
 #include "llvm/IR/Instructions.h"
 #include "llvm/IR/Module.h"
+#include "llvm/Support/Alignment.h"
 #include "llvm/Support/LineIterator.h"
 #include "llvm/Support/MemoryBuffer.h"
 #include "llvm/Support/raw_ostream.h"
@@ -1158,4 +1160,324 @@ void MbaUtils::applyLayeredWindow(Instruction* Anchor, Instruction* Skip,
 		BO->eraseFromParent();
 		// B's insert point is now invalid; the next iteration creates a fresh one.
 	}
+}
+
+// ============================================================================
+// v0.6 nonlinear permutation polynomials + chained-state mixers
+// ============================================================================
+
+uint64_t llvm::obf::mbaMask(unsigned BW) {
+	if (BW >= 64)
+		return ~uint64_t(0);
+	if (BW == 0)
+		return 0;
+	return (uint64_t(1) << BW) - 1;
+}
+
+PermPoly llvm::obf::makePermPoly(Rng& R, unsigned BW) {
+	PermPoly P;
+	P.BW = BW < 2 ? 2 : (BW > 64 ? 64 : BW);
+	const uint64_t Mask = mbaMask(P.BW);
+	P.A0 = R.u64() & Mask;
+	P.A1 = (R.u64() | 1ull) & Mask;
+	if ((P.A1 & 1ull) == 0)
+		P.A1 |= 1ull;
+	P.A2 = (R.u64() & ~1ull) & Mask;
+	return P;
+}
+
+uint64_t llvm::obf::evalPermPoly(uint64_t X, const PermPoly& P) {
+	const uint64_t Mask = mbaMask(P.BW);
+	X &= Mask;
+	const uint64_t X2 = (X * X) & Mask;
+	return (P.A2 * X2 + P.A1 * X + P.A0) & Mask;
+}
+
+uint64_t llvm::obf::invertPermPoly(uint64_t Y, const PermPoly& P) {
+	const uint64_t Mask = mbaMask(P.BW);
+	Y &= Mask;
+	// P'(x) is always odd because A1 is odd and A2 is even, so Hensel lifting
+	// recovers a unique inverse bit by bit.
+	uint64_t X = (Y - P.A0) & 1ull;
+	for (unsigned K = 1; K < P.BW; ++K) {
+		const uint64_t StepMask = (K + 1 >= 64) ? ~uint64_t(0) : ((uint64_t(1) << (K + 1)) - 1);
+		if (((evalPermPoly(X, P) - Y) & StepMask) != 0)
+			X ^= (uint64_t(1) << K);
+	}
+	return X & Mask;
+}
+
+static uint64_t truncBW(uint64_t V, unsigned BW) {
+	return V & llvm::obf::mbaMask(BW);
+}
+
+Value* llvm::obf::evalPermPolyIR(IRBuilder<>& B, Value* X, const PermPoly& P) {
+	if (!X || !X->getType()->isIntegerTy())
+		return X;
+	unsigned BW = cast<IntegerType>(X->getType())->getBitWidth();
+	IntegerType* Ty = cast<IntegerType>(X->getType());
+	Value* A0 = ConstantInt::get(Ty, truncBW(P.A0, BW));
+	Value* A1 = ConstantInt::get(Ty, truncBW(P.A1, BW) | 1ull);
+	Value* A2 = ConstantInt::get(Ty, truncBW(P.A2, BW) & ~1ull);
+	Value* X2 = B.CreateMul(X, X, "mba.poly.x2");
+	Value* T = B.CreateMul(A2, X2, "mba.poly.a2x2");
+	T = B.CreateAdd(T, B.CreateMul(A1, X, "mba.poly.a1x"), "mba.poly.lin");
+	return B.CreateAdd(T, A0, "mba.poly");
+}
+
+Value* llvm::obf::invertPermPolyIR(IRBuilder<>& B, Value* Y, const PermPoly& P) {
+	if (!Y || !Y->getType()->isIntegerTy())
+		return Y;
+	unsigned BW = cast<IntegerType>(Y->getType())->getBitWidth();
+	IntegerType* Ty = cast<IntegerType>(Y->getType());
+	Value* A0 = ConstantInt::get(Ty, truncBW(P.A0, BW));
+	Value* One = ConstantInt::get(Ty, 1);
+	Value* X = B.CreateAnd(B.CreateSub(Y, A0, "mba.poly.inv.y0"), One, "mba.poly.inv.x0");
+	for (unsigned K = 1; K < BW; ++K) {
+		Value* Px = evalPermPolyIR(B, X, P);
+		Value* Diff = B.CreateSub(Px, Y, "mba.poly.inv.diff");
+		Value* Bit = B.CreateAnd(B.CreateLShr(Diff, ConstantInt::get(Ty, K)), One,
+			"mba.poly.inv.bit");
+		X = B.CreateXor(X, B.CreateShl(Bit, ConstantInt::get(Ty, K)), "mba.poly.inv.x");
+	}
+	return X;
+}
+
+Value* llvm::obf::permRoundTripIR(IRBuilder<>& B, Value* V, const PermPoly& P) {
+	if (!V || !V->getType()->isIntegerTy())
+		return V;
+	unsigned BW = cast<IntegerType>(V->getType())->getBitWidth();
+	if (BW != 32 && BW != 64)
+		return V;
+	return invertPermPolyIR(B, evalPermPolyIR(B, V, P), P);
+}
+
+Value* llvm::obf::nonlinearMulIR(IRBuilder<>& B, Value* X, Value* Y) {
+	if (!X || !Y || X->getType() != Y->getType() || !X->getType()->isIntegerTy())
+		return nullptr;
+	Value* And = B.CreateAnd(X, Y, "mba.nlmul.and");
+	Value* Or = B.CreateOr(X, Y, "mba.nlmul.or");
+	Value* XnY = B.CreateAnd(X, B.CreateNot(Y), "mba.nlmul.xny");
+	Value* NxY = B.CreateAnd(B.CreateNot(X), Y, "mba.nlmul.nxy");
+	Value* T0 = B.CreateMul(And, Or, "mba.nlmul.t0");
+	Value* T1 = B.CreateMul(XnY, NxY, "mba.nlmul.t1");
+	return B.CreateAdd(T0, T1, "mba.nlmul");
+}
+
+Value* llvm::obf::liveNonlinearZeroIR(IRBuilder<>& B, Value* U, Value* V) {
+	if (!U || !V || !U->getType()->isIntegerTy())
+		return nullptr;
+	if (U->getType() != V->getType()) {
+		unsigned BU = cast<IntegerType>(U->getType())->getBitWidth();
+		unsigned BV = cast<IntegerType>(V->getType())->getBitWidth();
+		if (BU < BV)
+			U = B.CreateZExt(U, V->getType(), "mba.lnz.zxu");
+		else if (BV < BU)
+			V = B.CreateZExt(V, U->getType(), "mba.lnz.zxv");
+		else
+			return nullptr;
+	}
+	// (u^v) + 2*(u&v) - (u+v) == 0
+	Value* Xor = B.CreateXor(U, V, "mba.lnz.xor");
+	Value* And = B.CreateAnd(U, V, "mba.lnz.and");
+	Value* TwoAnd = B.CreateShl(And, ConstantInt::get(U->getType(), 1), "mba.lnz.2and");
+	Value* Sum = B.CreateAdd(U, V, "mba.lnz.sum");
+	Value* Z = B.CreateSub(B.CreateAdd(Xor, TwoAnd, "mba.lnz.add"), Sum, "mba.lnz.z");
+	Value* Prod = nonlinearMulIR(B, U, V);
+	Value* Plain = B.CreateMul(U, V, "mba.lnz.plain");
+	Value* ProdZ = B.CreateSub(Prod, Plain, "mba.lnz.pz");
+	Value* Mix = B.CreateMul(Z, B.CreateAdd(ProdZ, ConstantInt::get(U->getType(), 1)),
+		"mba.lnz.mix");
+	return B.CreateAdd(Mix, ProdZ, "mba.lnz");
+}
+
+ChainMixKeys llvm::obf::makeChainMixKeys(Rng& R, unsigned BW) {
+	ChainMixKeys K;
+	const uint64_t Mask = mbaMask(BW);
+	K.Mul1 = ((R.u64() | 1ull) & Mask);
+	K.Mul2 = ((R.u64() | 1ull) & Mask);
+	if (!K.Mul1)
+		K.Mul1 = 1;
+	if (!K.Mul2)
+		K.Mul2 = 1;
+	K.Rot = 1u + static_cast<unsigned>(R.range(BW > 1 ? BW - 1 : 1));
+	K.Poly = makePermPoly(R, BW);
+	return K;
+}
+
+static uint64_t rotlBW(uint64_t X, unsigned R, unsigned BW) {
+	const uint64_t Mask = llvm::obf::mbaMask(BW);
+	R %= BW;
+	X &= Mask;
+	if (!R)
+		return X;
+	return ((X << R) | (X >> (BW - R))) & Mask;
+}
+
+uint64_t llvm::obf::chainMixConst(uint64_t S, uint64_t BlockKey, const ChainMixKeys& K) {
+	const unsigned BW = K.Poly.BW;
+	const uint64_t Mask = mbaMask(BW);
+	uint64_t X = (S ^ BlockKey) & Mask;
+	X = evalPermPoly(X, K.Poly);
+	X ^= (X >> (BW > 32 ? 29 : 13));
+	X &= Mask;
+	X = (X * K.Mul1) & Mask;
+	X ^= rotlBW(X, K.Rot, BW);
+	X &= Mask;
+	X = (X * K.Mul2) & Mask;
+	X ^= (X >> (BW / 2));
+	return X & Mask;
+}
+
+Value* llvm::obf::chainMixIR(IRBuilder<>& B, Value* S, Value* BlockKey,
+	const ChainMixKeys& K) {
+	if (!S || !S->getType()->isIntegerTy())
+		return S;
+	IntegerType* Ty = cast<IntegerType>(S->getType());
+	unsigned BW = Ty->getBitWidth();
+	if (BlockKey && BlockKey->getType() != Ty) {
+		if (BlockKey->getType()->isIntegerTy() &&
+			cast<IntegerType>(BlockKey->getType())->getBitWidth() < BW)
+			BlockKey = B.CreateZExt(BlockKey, Ty, "mba.mix.zx");
+		else
+			BlockKey = B.CreateTrunc(BlockKey, Ty, "mba.mix.tr");
+	}
+	Value* X = BlockKey ? B.CreateXor(S, BlockKey, "mba.mix.xk") : S;
+	X = evalPermPolyIR(B, X, K.Poly);
+	unsigned Shr1 = BW > 32 ? 29u : 13u;
+	X = B.CreateXor(X, B.CreateLShr(X, ConstantInt::get(Ty, Shr1)), "mba.mix.xs1");
+	X = B.CreateMul(X, ConstantInt::get(Ty, truncBW(K.Mul1, BW) | 1ull), "mba.mix.m1");
+	unsigned Rot = K.Rot % BW;
+	if (!Rot)
+		Rot = 1;
+	Value* RotL = B.CreateOr(B.CreateShl(X, ConstantInt::get(Ty, Rot)),
+		B.CreateLShr(X, ConstantInt::get(Ty, BW - Rot)), "mba.mix.rot");
+	X = B.CreateXor(X, RotL, "mba.mix.xr");
+	X = B.CreateMul(X, ConstantInt::get(Ty, truncBW(K.Mul2, BW) | 1ull), "mba.mix.m2");
+	X = B.CreateXor(X, B.CreateLShr(X, ConstantInt::get(Ty, BW / 2)), "mba.mix.xs2");
+	return X;
+}
+
+uint64_t llvm::obf::stateKeyConst(uint64_t SOut, const ChainMixKeys& K) {
+	const unsigned BW = K.Poly.BW;
+	const uint64_t Mask = mbaMask(BW);
+	uint64_t X = evalPermPoly(SOut & Mask, K.Poly);
+	X = (X * (K.Mul1 | 1ull)) & Mask;
+	X ^= rotlBW(SOut, K.Rot, BW);
+	X ^= (X >> (BW > 32 ? 17 : 7));
+	return X & Mask;
+}
+
+Value* llvm::obf::stateKeyIR(IRBuilder<>& B, Value* SOut, const ChainMixKeys& K) {
+	if (!SOut || !SOut->getType()->isIntegerTy())
+		return SOut;
+	IntegerType* Ty = cast<IntegerType>(SOut->getType());
+	unsigned BW = Ty->getBitWidth();
+	Value* X = evalPermPolyIR(B, SOut, K.Poly);
+	X = B.CreateMul(X, ConstantInt::get(Ty, truncBW(K.Mul1, BW) | 1ull), "mba.sk.m");
+	unsigned Rot = K.Rot % BW;
+	if (!Rot)
+		Rot = 1;
+	Value* RotL = B.CreateOr(B.CreateShl(SOut, ConstantInt::get(Ty, Rot)),
+		B.CreateLShr(SOut, ConstantInt::get(Ty, BW - Rot)), "mba.sk.rot");
+	X = B.CreateXor(X, RotL, "mba.sk.xr");
+	unsigned Shr = BW > 32 ? 17u : 7u;
+	return B.CreateXor(X, B.CreateLShr(X, ConstantInt::get(Ty, Shr)), "mba.sk");
+}
+
+Value* llvm::obf::emitOpaqueInitialState(IRBuilder<>& B, Function& F,
+	GlobalVariable* SeedGV, uint64_t Expected, Rng& R, const Twine& Tag) {
+	IntegerType* I64 = B.getInt64Ty();
+	// Convention: the .init_array constructor volatile-stores `Expected` into
+	// SeedGV. The function body never materializes Expected as a naked
+	// immediate; it rebuilds s_0 from two volatile loads plus live zeros.
+	Value* Seed = ConstantInt::get(I64, R.u64());
+	Value* Seed2 = Seed;
+	if (SeedGV) {
+		LoadInst* L = B.CreateLoad(I64, SeedGV, (Tag + ".seed").str());
+		L->setVolatile(true);
+		L->setAlignment(Align(8));
+		Seed = L;
+		LoadInst* L2 = B.CreateLoad(I64, SeedGV, (Tag + ".seed2").str());
+		L2->setVolatile(true);
+		L2->setAlignment(Align(8));
+		Seed2 = L2;
+	}
+	Value* Z = liveNonlinearZeroIR(B, Seed, Seed2);
+	if (!Z)
+		Z = B.CreateXor(Seed, Seed2, (Tag + ".zz").str());
+	else
+		Z = B.CreateXor(Z, B.CreateXor(Seed, Seed2, (Tag + ".sc").str()),
+			(Tag + ".z").str());
+	unsigned ArgIdx = 0;
+	for (Argument& A : F.args()) {
+		if (!A.getType()->isIntegerTy())
+			continue;
+		Value* Wide = &A;
+		unsigned BW = cast<IntegerType>(A.getType())->getBitWidth();
+		if (BW < 64)
+			Wide = B.CreateZExt(&A, I64, (Tag + ".arg").str());
+		else if (BW > 64)
+			Wide = B.CreateTrunc(&A, I64, (Tag + ".argt").str());
+		Value* Az = liveNonlinearZeroIR(B, Wide, Seed);
+		if (Az)
+			Z = B.CreateXor(Z, Az, (Tag + ".az").str());
+		if (++ArgIdx >= 4)
+			break;
+	}
+	(void)Expected;
+	Value* S0 = B.CreateXor(Seed, Z, (Tag + ".s0").str());
+	return B.CreateFreeze(S0, (Tag + ".s0f").str());
+}
+
+Value* MbaUtils::applyPolyRoundTrip(IRBuilder<>& B, Value* V) {
+	if (!Opts.EnablePoly || !V || !V->getType()->isIntegerTy())
+		return V;
+	unsigned BW = cast<IntegerType>(V->getType())->getBitWidth();
+	if (BW != 32 && BW != 64)
+		return V;
+	PermPoly P = makePermPoly(R, BW);
+	return permRoundTripIR(B, V, P);
+}
+
+Value* MbaUtils::hardenLiveNonlinear(IRBuilder<>& B, Value* V, Value* LiveA,
+	Value* LiveB) {
+	if (!V || !V->getType()->isIntegerTy())
+		return V;
+	unsigned BW = cast<IntegerType>(V->getType())->getBitWidth();
+	if (BW != 32 && BW != 64)
+		return V;
+	Value* Out = V;
+	if (Opts.EnablePoly) {
+		PermPoly P = makePermPoly(R, BW);
+		Out = permRoundTripIR(B, Out, P);
+	}
+	Value* A = LiveA;
+	Value* C = LiveB ? LiveB : LiveA;
+	if (A && C && A->getType()->isIntegerTy() && C->getType()->isIntegerTy()) {
+		if (A->getType() != Out->getType()) {
+			unsigned BA = cast<IntegerType>(A->getType())->getBitWidth();
+			if (BA < BW)
+				A = B.CreateZExt(A, Out->getType(), "mba.hard.za");
+			else
+				A = B.CreateTrunc(A, Out->getType(), "mba.hard.ta");
+		}
+		if (C->getType() != Out->getType()) {
+			unsigned BC = cast<IntegerType>(C->getType())->getBitWidth();
+			if (BC < BW)
+				C = B.CreateZExt(C, Out->getType(), "mba.hard.zc");
+			else
+				C = B.CreateTrunc(C, Out->getType(), "mba.hard.tc");
+		}
+		Value* Z = liveNonlinearZeroIR(B, A, C);
+		if (Z)
+			Out = B.CreateAdd(Out, Z, "mba.hard.z");
+		Value* Prod = nonlinearMulIR(B, A, C);
+		if (Prod) {
+			Value* Plain = B.CreateMul(A, C, "mba.hard.plain");
+			Out = B.CreateAdd(Out, B.CreateSub(Prod, Plain, "mba.hard.pz"),
+				"mba.hard.mul");
+		}
+	}
+	return Out;
 }

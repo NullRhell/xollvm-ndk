@@ -34,6 +34,9 @@
 
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringRef.h"
+#include "llvm/ADT/Twine.h"
+#include "llvm/IR/Function.h"
+#include "llvm/IR/GlobalVariable.h"
 #include "llvm/IR/IRBuilder.h"
 #include "llvm/IR/Instructions.h"
 #include "llvm/IR/Module.h"
@@ -62,6 +65,9 @@ namespace llvm::obf {
 			bool     EnableLayered = true;
 			unsigned LayeredWindow = 48; ///< Backward scan window (instruction count).
 			unsigned LayeredBudget = 1;  ///< Max rewrites per applyLayeredWindow call.
+
+			// ---- Invertible nonlinear permutation polynomials (v0.6) ----
+			bool     EnablePoly = false;
 		};
 
 		// =========================================================================
@@ -265,6 +271,17 @@ namespace llvm::obf {
 		/// Internally called by all inflation helpers.
 		AllocaInst* getOrCreateNoiseSlot(IRBuilder<>& B);
 
+		/// Wrap @p V as Q(P(V)) for a random invertible quadratic permutation
+		/// polynomial over Z/2^wZ. Semantically equal to V; mixes mul with
+		/// bitwise structure when combined with live-variable zeros.
+		Value* applyPolyRoundTrip(IRBuilder<>& B, Value* V);
+
+		/// Replace a 32/64-bit value with a live-variable nonlinear MBA form
+		/// that stays exact at -O0/-O2: permutation round-trip plus the
+		/// identity (x&y)*(x|y)+(x&~y)*(~x&y) == x*y on live operands.
+		Value* hardenLiveNonlinear(IRBuilder<>& B, Value* V, Value* LiveA,
+			Value* LiveB);
+
 	private:
 		Module& M;
 		Rng& R;       ///< Noise RNG (alias to caller-owned Rng).
@@ -281,5 +298,50 @@ namespace llvm::obf {
 		/// Inline poison-sensitive flag check used by applyLayeredWindow.
 		static bool hasPoisonSensitiveFlags(const BinaryOperator& BO);
 	};
+
+	// ------------------------------------------------------------------
+	// Shared nonlinear helpers for mba / indbr / flattening (v0.6)
+	// ------------------------------------------------------------------
+
+	struct PermPoly {
+		uint64_t A0 = 0;
+		uint64_t A1 = 1; // must be odd
+		uint64_t A2 = 0; // must be even
+		unsigned BW = 64;
+	};
+
+	struct ChainMixKeys {
+		uint64_t Mul1 = 1;
+		uint64_t Mul2 = 1;
+		unsigned Rot = 1;
+		PermPoly Poly;
+	};
+
+	uint64_t mbaMask(unsigned BW);
+	PermPoly makePermPoly(Rng& R, unsigned BW);
+	uint64_t evalPermPoly(uint64_t X, const PermPoly& P);
+	uint64_t invertPermPoly(uint64_t Y, const PermPoly& P);
+	Value* evalPermPolyIR(IRBuilder<>& B, Value* X, const PermPoly& P);
+	Value* invertPermPolyIR(IRBuilder<>& B, Value* Y, const PermPoly& P);
+	Value* permRoundTripIR(IRBuilder<>& B, Value* V, const PermPoly& P);
+
+	/// Exact identity: (x&y)*(x|y) + (x&~y)*(~x&y) == x*y  (mod 2^w).
+	Value* nonlinearMulIR(IRBuilder<>& B, Value* X, Value* Y);
+
+	/// Runtime zero built from live integers U,V using a nonlinear MBA form.
+	Value* liveNonlinearZeroIR(IRBuilder<>& B, Value* U, Value* V);
+
+	ChainMixKeys makeChainMixKeys(Rng& R, unsigned BW = 64);
+	uint64_t chainMixConst(uint64_t S, uint64_t BlockKey, const ChainMixKeys& K);
+	Value* chainMixIR(IRBuilder<>& B, Value* S, Value* BlockKey,
+		const ChainMixKeys& K);
+	uint64_t stateKeyConst(uint64_t SOut, const ChainMixKeys& K);
+	Value* stateKeyIR(IRBuilder<>& B, Value* SOut, const ChainMixKeys& K);
+
+	/// Opaque s_0: volatile .init_array seed mixed with a live opaque zero so
+	/// the value equals @p Expected at runtime and is not a compile-time
+	/// constant under -O2 / constant propagation.
+	Value* emitOpaqueInitialState(IRBuilder<>& B, Function& F,
+		GlobalVariable* SeedGV, uint64_t Expected, Rng& R, const Twine& Tag);
 
 } // namespace llvm::obf

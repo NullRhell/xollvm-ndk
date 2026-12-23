@@ -18,7 +18,9 @@ com offsets relativos intra-função:
 2. Slots decoy recebem inteiros aleatórios de 64 bits; a ordem dos slots é
    embaralhada.
 3. Um construtor `.init_array` aplica XOR por slot e, em `level>=2`, uma
-   máscara runtime. `level=3` acrescenta rotate e índice MBA.
+   máscara runtime. `level=3` acrescenta rotate e índice MBA. Com
+   `stateful=1` (padrão em `level=3`) cada slot também é chaveado pelo
+   estado runtime encadeado `s` do bloco de origem.
 4. O corpo de `@F` faz `load volatile` da tabela, decodifica o offset, soma
    `ptrtoint @F` e salta com `indirectbr`. Os loads voláteis impedem que
    `-O2` reconstrua um `blockaddress` direto.

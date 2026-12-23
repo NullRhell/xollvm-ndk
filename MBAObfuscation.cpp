@@ -132,6 +132,7 @@ namespace {
 		Opts.EnableLayered = Cfg.enableLayered;
 		Opts.LayeredWindow = Cfg.layeredWindow;
 		Opts.LayeredBudget = Cfg.layeredBudget;
+		Opts.EnablePoly = Cfg.enablePoly;
 		return Opts;
 	}
 
@@ -441,6 +442,10 @@ namespace {
 						"mba.noise", /*Prob=*/15);
 				}
 			}
+
+			if (PCtx.Cfg.enablePoly)
+				NewV = PCtx.MBA.hardenLiveNonlinear(B, NewV, BO->getOperand(0),
+					BO->getOperand(1));
 
 			BO->replaceAllUsesWith(NewV);
 			BO->eraseFromParent();

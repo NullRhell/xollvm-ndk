@@ -19,6 +19,7 @@
 #include "llvm/Support/raw_ostream.h"
 #include "llvm/Transforms/Obfuscator/EHUtils.h"
 #include "llvm/Transforms/Obfuscator/FunctionObfContextAnalysis.h"
+#include "llvm/Transforms/Obfuscator/MBAUtils.h"
 #include "llvm/Transforms/Obfuscator/ObfuscationConfig.h"
 #include "llvm/Transforms/Obfuscator/ObfuscationOptions.h"
 #include "llvm/Transforms/Obfuscator/PassCtx.h"
@@ -63,6 +64,31 @@ static bool parseLoopPolicy(const PassConfig &PC, bool &AllowLoops) {
     return true;
   }
   return false;
+}
+
+static bool parseBoolish(StringRef In, bool &Out) {
+  std::string Mode = In.str();
+  for (char &Ch : Mode)
+    Ch = static_cast<char>(std::tolower(static_cast<unsigned char>(Ch)));
+  if (Mode == "1" || Mode == "true" || Mode == "yes" || Mode == "on") {
+    Out = true;
+    return true;
+  }
+  if (Mode == "0" || Mode == "false" || Mode == "no" || Mode == "off") {
+    Out = false;
+    return true;
+  }
+  return false;
+}
+
+static bool parseStatefulPolicy(const PassConfig &PC, unsigned Level,
+                                bool &Stateful) {
+  // Default: chained state is on at level=3; level>=2 can opt in.
+  Stateful = Level >= 3;
+  auto It = PC.params.find("stateful");
+  if (It == PC.params.end())
+    return true;
+  return parseBoolish(It->second, Stateful);
 }
 
 // Explicitly reject EH terminators and unreachable destinations. The
@@ -201,17 +227,25 @@ struct SlotInfo {
   uint64_t Salt = 0;
   uint64_t Key = 0;
   unsigned Rot = 1;
+  uint64_t Sout = 0;
 };
 
 struct RelTable {
   std::string Id;
   unsigned Level = 1;
   bool RuntimeMask = false;
+  bool Stateful = false;
   GlobalVariable *Table = nullptr;
   GlobalVariable *MaskGV = nullptr;
   ArrayType *TableTy = nullptr;
   SmallVector<SlotInfo, 32> Slots;
   DenseMap<BasicBlock *, unsigned> SlotOf;
+  // Stateful mode uses per-site slots so each source can key the encoding
+  // with its own expected outgoing state.
+  DenseMap<const Instruction *, unsigned> SiteSlot0;
+  DenseMap<const Instruction *, unsigned> SiteSlot1;
+  DenseMap<const Instruction *, uint64_t> SiteSout;
+  llvm::obf::ChainMixKeys Mix;
 };
 
 static Value *mbaAdd(IRBuilder<> &B, Value *A, Value *C, const Twine &Name) {
@@ -279,10 +313,16 @@ static Value *obfuscateIndex(IRBuilder<> &B, Function &F, unsigned Slot,
 }
 
 static RelTable buildRelativeTable(Function &F, ArrayRef<BranchSite> Sites,
-                                   unsigned Level, llvm::obf::Rng &Rng) {
+                                   unsigned Level, llvm::obf::Rng &Rng,
+                                   bool Stateful,
+                                   const DenseMap<const Instruction *, uint64_t> *SiteSout,
+                                   const llvm::obf::ChainMixKeys *MixKeys) {
   RelTable RT;
   RT.Level = Level;
   RT.RuntimeMask = Level >= 2;
+  RT.Stateful = Stateful;
+  if (MixKeys)
+    RT.Mix = *MixKeys;
   Module &M = *F.getParent();
   LLVMContext &C = F.getContext();
   IntegerType *I64 = Type::getInt64Ty(C);
@@ -291,11 +331,21 @@ static RelTable buildRelativeTable(Function &F, ArrayRef<BranchSite> Sites,
 
   SmallVector<BasicBlock *, 32> Dests;
   DenseMap<BasicBlock *, unsigned> Seen;
-  for (const BranchSite &S : Sites) {
-    if (S.Succ0 && Seen.insert({S.Succ0, Dests.size()}).second)
-      Dests.push_back(S.Succ0);
-    if (S.Succ1 && Seen.insert({S.Succ1, Dests.size()}).second)
-      Dests.push_back(S.Succ1);
+  if (!Stateful) {
+    for (const BranchSite &S : Sites) {
+      if (S.Succ0 && Seen.insert({S.Succ0, Dests.size()}).second)
+        Dests.push_back(S.Succ0);
+      if (S.Succ1 && Seen.insert({S.Succ1, Dests.size()}).second)
+        Dests.push_back(S.Succ1);
+    }
+  } else {
+    // One real slot per outgoing site edge so the state key is unique.
+    for (const BranchSite &S : Sites) {
+      if (S.Succ0)
+        Dests.push_back(S.Succ0);
+      if (S.Succ1)
+        Dests.push_back(S.Succ1);
+    }
   }
 
   llvm::obf::Rng Layout = Rng.fork("indbr.layout");
@@ -331,7 +381,8 @@ static RelTable buildRelativeTable(Function &F, ArrayRef<BranchSite> Sites,
     int Src = Order[I];
     if (Src >= 0) {
       S.Dest = Dests[static_cast<unsigned>(Src)];
-      RT.SlotOf[S.Dest] = I;
+      if (!Stateful)
+        RT.SlotOf[S.Dest] = I;
       // Placeholder; filled after the BlockAddress constants are known.
       TabInit.push_back(ConstantInt::get(I64, 0));
     } else {
@@ -360,6 +411,35 @@ static RelTable buildRelativeTable(Function &F, ArrayRef<BranchSite> Sites,
     TabInit[I] = ConstantExpr::getAdd(Rel, ConstantInt::get(I64, S.Salt));
   }
   RT.Table->setInitializer(ConstantArray::get(RT.TableTy, TabInit));
+
+  if (Stateful) {
+    DenseMap<unsigned, unsigned> SlotOfEdge;
+    for (unsigned I = 0; I < Total; ++I) {
+      int Src = Order[I];
+      if (Src >= 0)
+        SlotOfEdge[static_cast<unsigned>(Src)] = I;
+    }
+    unsigned Edge = 0;
+    for (const BranchSite &S : Sites) {
+      uint64_t Sout = 0;
+      if (SiteSout) {
+        auto It = SiteSout->find(S.Term);
+        if (It != SiteSout->end())
+          Sout = It->second;
+      }
+      RT.SiteSout[S.Term] = Sout;
+      if (S.Succ0) {
+        unsigned Slot = SlotOfEdge.lookup(Edge++);
+        RT.SiteSlot0[S.Term] = Slot;
+        RT.Slots[Slot].Sout = Sout;
+      }
+      if (S.Succ1) {
+        unsigned Slot = SlotOfEdge.lookup(Edge++);
+        RT.SiteSlot1[S.Term] = Slot;
+        RT.Slots[Slot].Sout = Sout;
+      }
+    }
+  }
 
   if (RT.RuntimeMask) {
     RT.MaskGV = new GlobalVariable(
@@ -404,6 +484,9 @@ static RelTable buildRelativeTable(Function &F, ArrayRef<BranchSite> Sites,
       Word = CB.CreateXor(Word, ConstantInt::get(I64, S.Key));
       if (Level >= 3)
         Word = rotl64(CB, Word, S.Rot);
+      if (RT.Stateful)
+        Word = CB.CreateXor(
+            Word, ConstantInt::get(I64, llvm::obf::stateKeyConst(S.Sout, RT.Mix)));
     }
     if (RT.RuntimeMask)
       Word = CB.CreateXor(Word, Mask);
@@ -417,11 +500,27 @@ static RelTable buildRelativeTable(Function &F, ArrayRef<BranchSite> Sites,
 
 static Value *decodeRelativeTarget(IRBuilder<> &B, Function &F, RelTable &RT,
                                    BasicBlock *Dest, llvm::obf::Rng &SiteRng,
-                                   StringRef Tag) {
-  auto It = RT.SlotOf.find(Dest);
-  if (It == RT.SlotOf.end())
+                                   StringRef Tag, const Instruction *SiteTerm = nullptr,
+                                   bool FalseEdge = false, Value *LiveSout = nullptr) {
+  unsigned Slot = 0;
+  bool Found = false;
+  if (RT.Stateful && SiteTerm) {
+    auto &Map = FalseEdge ? RT.SiteSlot1 : RT.SiteSlot0;
+    auto It = Map.find(SiteTerm);
+    if (It != Map.end()) {
+      Slot = It->second;
+      Found = true;
+    }
+  } else {
+    auto It = RT.SlotOf.find(Dest);
+    if (It != RT.SlotOf.end()) {
+      Slot = It->second;
+      Found = true;
+    }
+  }
+  if (!Found)
     return nullptr;
-  const SlotInfo &S = RT.Slots[It->second];
+  const SlotInfo &S = RT.Slots[Slot];
   IntegerType *I64 = B.getInt64Ty();
 
   Value *Idx = obfuscateIndex(B, F, S.Slot, RT.Level, SiteRng);
@@ -432,6 +531,10 @@ static Value *decodeRelativeTarget(IRBuilder<> &B, Function &F, RelTable &RT,
   if (RT.RuntimeMask && RT.MaskGV)
     Enc = B.CreateXor(Enc, volatileLoadI64(B, RT.MaskGV, (Tag + ".mask").str()),
                       (Tag + ".unmask").str());
+  if (RT.Stateful && LiveSout) {
+    Value *Sk = llvm::obf::stateKeyIR(B, LiveSout, RT.Mix);
+    Enc = B.CreateXor(Enc, Sk, (Tag + ".skey").str());
+  }
   if (RT.Level >= 3)
     Enc = rotr64(B, Enc, S.Rot);
   Enc = B.CreateXor(Enc, splitConst(B, S.Key, SiteRng, (Tag + ".key").str()),
@@ -566,6 +669,175 @@ static GlobalVariable *getOrCreateFallbackMask(Function &F,
   return RuntimeMask;
 }
 
+struct ChainState {
+  bool Enabled = false;
+  AllocaInst *Slot = nullptr;
+  GlobalVariable *SeedGV = nullptr;
+  llvm::obf::ChainMixKeys Mix;
+  DenseMap<BasicBlock *, uint64_t> Expected;
+  DenseMap<BasicBlock *, uint64_t> Key;
+  DenseMap<BasicBlock *, uint64_t> Sout;
+};
+
+static AllocaInst *createI64Slot(Function &F, StringRef Name) {
+  IRBuilder<> Entry(llvm::obf::getAllocaIP(F));
+  AllocaInst *Slot = Entry.CreateAlloca(Entry.getInt64Ty(), nullptr, Name);
+  Slot->setAlignment(Align(8));
+  return Slot;
+}
+
+static Value *loadChain(IRBuilder<> &B, AllocaInst *Slot, const Twine &Name) {
+  LoadInst *L = B.CreateLoad(B.getInt64Ty(), Slot, Name);
+  L->setVolatile(true);
+  L->setAlignment(Align(8));
+  return L;
+}
+
+static void storeChain(IRBuilder<> &B, AllocaInst *Slot, Value *V) {
+  StoreInst *S = B.CreateStore(V, Slot);
+  S->setVolatile(true);
+  S->setAlignment(Align(8));
+}
+
+static bool blockNeedsChain(const BasicBlock *BB) {
+  return BB && !blockIsEH(BB) && !isa<UnreachableInst>(BB->getTerminator());
+}
+
+static ChainState buildChainState(Function &F, llvm::obf::Rng &Rng) {
+  ChainState CS;
+  CS.Enabled = true;
+  llvm::obf::Rng MixR = Rng.fork("indbr.mix");
+  CS.Mix = llvm::obf::makeChainMixKeys(MixR, 64);
+  llvm::obf::Rng SR = Rng.fork("indbr.state");
+  for (BasicBlock &BB : F) {
+    if (!blockNeedsChain(&BB) && &BB != &F.getEntryBlock())
+      continue;
+    if (blockIsEH(&BB))
+      continue;
+    CS.Expected[&BB] = SR.u64() | 1ull;
+    CS.Key[&BB] = SR.u64() | 1ull;
+    CS.Sout[&BB] =
+        llvm::obf::chainMixConst(CS.Expected[&BB], CS.Key[&BB], CS.Mix);
+  }
+
+  Module &M = *F.getParent();
+  IntegerType *I64 = Type::getInt64Ty(F.getContext());
+  std::string Id = utohexstr(Rng.fork("indbr.seed.id").u64());
+  CS.SeedGV = new GlobalVariable(M, I64, /*isConstant=*/false,
+                                 GlobalValue::PrivateLinkage,
+                                 ConstantInt::get(I64, 0), ".obf.indbr.s." + Id);
+  markIndBrGlobal(CS.SeedGV);
+
+  FunctionType *CtorTy = FunctionType::get(Type::getVoidTy(F.getContext()), false);
+  Function *Ctor = Function::Create(CtorTy, GlobalValue::PrivateLinkage,
+                                    ".obf.indbr.seed." + Id, M);
+  Ctor->addFnAttr(Attribute::NoUnwind);
+  Ctor->setDSOLocal(true);
+  llvm::obf::markObfGenerated(*Ctor);
+  BasicBlock *EB = BasicBlock::Create(F.getContext(), "entry", Ctor);
+  IRBuilder<> CB(EB);
+  uint64_t EntryExpected = CS.Expected.lookup(&F.getEntryBlock());
+  volatileStoreI64(CB, ConstantInt::get(I64, EntryExpected), CS.SeedGV);
+  CB.CreateRetVoid();
+  appendToGlobalCtors(M, Ctor, 0, nullptr);
+
+  CS.Slot = createI64Slot(F, "indbr.chain.s");
+  IRBuilder<> IB(llvm::obf::getAllocaIP(F));
+  llvm::obf::Rng IR = Rng.fork("indbr.s0");
+  Value *S0 = llvm::obf::emitOpaqueInitialState(IB, F, CS.SeedGV, EntryExpected,
+                                                IR, "indbr.s0");
+  storeChain(IB, CS.Slot, S0);
+  return CS;
+}
+
+static Value *emitSout(IRBuilder<> &B, ChainState &CS, BasicBlock *BB) {
+  Value *Sin = loadChain(B, CS.Slot, "indbr.sin");
+  Value *Key = ConstantInt::get(B.getInt64Ty(), CS.Key.lookup(BB));
+  return llvm::obf::chainMixIR(B, Sin, Key, CS.Mix);
+}
+
+static uint64_t edgeFix(const ChainState &CS, BasicBlock *From, BasicBlock *To) {
+  uint64_t Sout = CS.Sout.lookup(From);
+  uint64_t Exp = CS.Expected.lookup(To);
+  if (!CS.Expected.count(To))
+    Exp = Sout;
+  return Sout ^ Exp;
+}
+
+static void reconcileAndStore(IRBuilder<> &B, ChainState &CS, Value *Sout,
+                              BasicBlock *From, BasicBlock *TrueDest,
+                              BasicBlock *FalseDest, Value *Cond) {
+  IntegerType *I64 = B.getInt64Ty();
+  Value *FixT = ConstantInt::get(I64, edgeFix(CS, From, TrueDest));
+  Value *Fix = FixT;
+  if (FalseDest && Cond)
+    Fix = B.CreateSelect(Cond, FixT,
+                         ConstantInt::get(I64, edgeFix(CS, From, FalseDest)),
+                         "indbr.fix");
+  storeChain(B, CS.Slot, B.CreateXor(Sout, Fix, "indbr.srec"));
+}
+
+static void retargetPhis(BasicBlock *OldPred, BasicBlock *NewPred,
+                         BasicBlock *Succ) {
+  for (PHINode &PN : Succ->phis())
+    PN.replaceIncomingBlockWith(OldPred, NewPred);
+}
+
+static void instrumentPlainTerminator(ChainState &CS, BasicBlock *BB) {
+  Instruction *Term = BB->getTerminator();
+  if (!Term || isa<IndirectBrInst, ReturnInst, UnreachableInst>(Term))
+    return;
+  if (blockIsEH(BB))
+    return;
+
+  if (auto *SW = dyn_cast<SwitchInst>(Term)) {
+    IRBuilder<> B(SW);
+    Value *Sout = emitSout(B, CS, BB);
+    IntegerType *I64 = B.getInt64Ty();
+    Value *Fix = ConstantInt::get(I64, edgeFix(CS, BB, SW->getDefaultDest()));
+    Value *Cond = SW->getCondition();
+    for (auto Case : SW->cases()) {
+      Value *Hit = B.CreateICmpEQ(Cond, Case.getCaseValue(), "indbr.sw.hit");
+      Fix = B.CreateSelect(
+          Hit, ConstantInt::get(I64, edgeFix(CS, BB, Case.getCaseSuccessor())),
+          Fix, "indbr.sw.fix");
+    }
+    storeChain(B, CS.Slot, B.CreateXor(Sout, Fix, "indbr.srec"));
+    return;
+  }
+
+  if (auto *II = dyn_cast<InvokeInst>(Term)) {
+    BasicBlock *Norm = II->getNormalDest();
+    if (!Norm || blockIsEH(Norm))
+      return;
+    BasicBlock *Tramp =
+        BasicBlock::Create(BB->getContext(), "indbr.fix", BB->getParent());
+    IRBuilder<> TB(Tramp);
+    IRBuilder<> B(II);
+    Value *Sout = emitSout(B, CS, BB);
+    storeChain(B, CS.Slot, Sout);
+    Value *Cur = loadChain(TB, CS.Slot, "indbr.sin");
+    storeChain(TB, CS.Slot,
+               TB.CreateXor(Cur, ConstantInt::get(TB.getInt64Ty(),
+                                                  edgeFix(CS, BB, Norm))));
+    TB.CreateBr(Norm);
+    retargetPhis(BB, Tramp, Norm);
+    II->setNormalDest(Tramp);
+    return;
+  }
+
+  if (!obfIsBranch(Term))
+    return;
+  IRBuilder<> B(Term);
+  Value *Sout = emitSout(B, CS, BB);
+  if (obfIsUnconditionalBranch(Term)) {
+    reconcileAndStore(B, CS, Sout, BB, Term->getSuccessor(0), nullptr, nullptr);
+  } else {
+    reconcileAndStore(B, CS, Sout, BB, Term->getSuccessor(0),
+                      Term->getSuccessor(1), obfBranchCondition(Term));
+  }
+}
+
 } // namespace
 
 PreservedAnalyses IndirectBranchPass::run(Function &F,
@@ -620,6 +892,13 @@ PreservedAnalyses IndirectBranchPass::run(Function &F,
   if (!parseLoopPolicy(*PC, AllowLoops)) {
     errs() << "[indbr] " << F.getName()
            << ": loops must be skip or include\n";
+    return PreservedAnalyses::all();
+  }
+
+  bool Stateful = false;
+  if (!parseStatefulPolicy(*PC, Level, Stateful)) {
+    errs() << "[indbr] " << F.getName()
+           << ": stateful must be a boolean\n";
     return PreservedAnalyses::all();
   }
 
@@ -685,28 +964,58 @@ PreservedAnalyses IndirectBranchPass::run(Function &F,
     return SplitAny ? PreservedAnalyses::none() : PreservedAnalyses::all();
   }
 
+  ChainState CS;
+  DenseMap<const Instruction *, uint64_t> SiteSout;
+  if (Stateful) {
+    CS = buildChainState(F, Ctx.R);
+    for (const BranchSite &S : Sites)
+      SiteSout[S.Term] = CS.Sout.lookup(S.Term->getParent());
+  }
+
   const bool UseRelTable = supportsRelativeBlockTable(TI);
   RelTable RT;
   GlobalVariable *RuntimeMask = nullptr;
   if (UseRelTable)
-    RT = buildRelativeTable(F, Sites, Level, Ctx.R);
+    RT = buildRelativeTable(F, Sites, Level, Ctx.R, Stateful,
+                            Stateful ? &SiteSout : nullptr,
+                            Stateful ? &CS.Mix : nullptr);
   else
     RuntimeMask = getOrCreateFallbackMask(F, Ctx, Level);
 
   unsigned Converted = 0;
+  SmallPtrSet<BasicBlock *, 32> ConvertedBlocks;
   for (const BranchSite &S : Sites) {
     IRBuilder<> B(S.Term);
     std::string SiteTag = "indbr.site." + std::to_string(Converted);
 
+    Value *LiveSout = nullptr;
+    if (Stateful && CS.Slot) {
+      LiveSout = emitSout(B, CS, S.Term->getParent());
+      reconcileAndStore(B, CS, LiveSout, S.Term->getParent(), S.Succ0, S.Succ1,
+                        S.Cond);
+    }
+
     Value *Addr = nullptr;
     if (UseRelTable) {
       llvm::obf::Rng SiteRng = Ctx.R.fork(SiteTag + ".target0");
-      Addr = decodeRelativeTarget(B, F, RT, S.Succ0, SiteRng, "indbr");
+      Addr = decodeRelativeTarget(B, F, RT, S.Succ0, SiteRng, "indbr", S.Term,
+                                  false, LiveSout);
     } else {
       uint64_t Salt0 = Ctx.R.fork(SiteTag + ".target0").u64();
       Addr = decodeBlockAddress(B, F, S.Succ0, Salt0, Level,
                                 static_cast<unsigned>(Salt0), RuntimeMask,
                                 "indbr");
+      if (Stateful && LiveSout && Addr) {
+        IRBuilder<> AB(S.Term);
+        Value *Raw = AB.CreatePtrToInt(Addr, AB.getInt64Ty());
+        Raw = AB.CreateXor(Raw, llvm::obf::stateKeyIR(AB, LiveSout, CS.Mix));
+        Raw = AB.CreateXor(
+            Raw, ConstantInt::get(AB.getInt64Ty(),
+                                  llvm::obf::stateKeyConst(
+                                      CS.Sout.lookup(S.Term->getParent()),
+                                      CS.Mix)));
+        Addr = AB.CreateIntToPtr(Raw, Addr->getType());
+      }
     }
     if (!Addr)
       continue;
@@ -717,8 +1026,8 @@ PreservedAnalyses IndirectBranchPass::run(Function &F,
       Value *FalseAddr = nullptr;
       if (UseRelTable) {
         llvm::obf::Rng SiteRng = Ctx.R.fork(SiteTag + ".target1");
-        FalseAddr =
-            decodeRelativeTarget(B, F, RT, S.Succ1, SiteRng, "indbr.false");
+        FalseAddr = decodeRelativeTarget(B, F, RT, S.Succ1, SiteRng,
+                                         "indbr.false", S.Term, true, LiveSout);
       } else {
         uint64_t Salt1 = Ctx.R.fork(SiteTag + ".target1").u64();
         FalseAddr =
@@ -738,9 +1047,23 @@ PreservedAnalyses IndirectBranchPass::run(Function &F,
       IBr->addDestination(Dest);
     if (S.Term->getDebugLoc())
       IBr->setDebugLoc(S.Term->getDebugLoc());
+    ConvertedBlocks.insert(S.Term->getParent());
     S.Term->eraseFromParent();
     ++Converted;
     ++IndBrConverted;
+  }
+
+  if (Stateful && CS.Slot) {
+    SmallVector<BasicBlock *, 32> Blocks;
+    for (BasicBlock &BB : F)
+      Blocks.push_back(&BB);
+    for (BasicBlock *BB : Blocks) {
+      if (ConvertedBlocks.contains(BB) || blockIsEH(BB))
+        continue;
+      if (!CS.Expected.count(BB))
+        continue;
+      instrumentPlainTerminator(CS, BB);
+    }
   }
 
   if (ObfVerbose)

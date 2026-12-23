@@ -94,8 +94,8 @@ Os passes podem ser combinados conforme a função, o escopo e as regras de comp
 
 | Área | Passes | Finalidade |
 |---|---|---|
-| Expressões e constantes | `mba`, `constenc`, `substitution`, `shuffle`, `cmpobf` | Reescrita de operações, proteção de constantes elegíveis, diversificação de instruções e ofuscação de comparações inteiras (`cmpobf` / `cmp-obf` / `cmp`). |
-| Fluxo de controle | `bcf`, `flattening`, `split`, `indbr` | Alteração da estrutura do grafo de controle e indirecionamento de branches. `flattening` aceita `level`, `dispatchers` e `mba_state` para CFF multi-dispatcher com atualização MBA do estado. |
+| Expressões e constantes | `mba`, `constenc`, `substitution`, `shuffle`, `cmpobf` | Reescrita de operações, proteção de constantes elegíveis, diversificação de instruções e ofuscação de comparações inteiras (`cmpobf` / `cmp-obf` / `cmp`). `mba(poly=1)` / `preset=high|max` acrescenta polinômios de permutação invertíveis e MBA não linear sobre valores vivos. |
+| Fluxo de controle | `bcf`, `flattening`, `split`, `indbr` | Alteração da estrutura do grafo de controle e indirecionamento de branches. `flattening` aceita `level`, `dispatchers` e `mba_state` para CFF multi-dispatcher com atualização MBA do estado e, em `mba_state=1`, estado runtime encadeado. `indbr(level=3)` / `indbr(stateful=1)` chaveia cada salto com esse estado. |
 | Chamadas | `fw`, `icall`, `vcall` | Wrappers por call site, chamadas indiretas e despacho virtual. |
 | Strings e dados | `strenc`, `indgv`, `structaccess`, `aliasaccess`, `rodatasplit`, `varsplit`, `dataobf`, `stackobf` | Criptografia de strings (`strenc(mode=stack,zeroize=1)` decifra em alloca local e zera com stores volatile), indirecionamento de acessos, fatiamento de tabelas `.rodata`, split de variáveis locais e frame de stack espalhado (`stackobf` / `stack-obf` / `stackframe`: arena, SP dinâmico e slots opacos). |
 | Estrutura de funções | `fpart`, `foutline`, `outline`, `bogusfuncs`, `fmerge`, `bbdup`, `stub` | Particionamento, extração, combinação e duplicação de estruturas elegíveis. `stub` (`exportstub`) isola o corpo de funções exportadas (`JNI_OnLoad`, `Java_*`) num símbolo interno oculto e deixa o export como trampolim. `outline` (`func-outline`, `funcoutline`) extrai blocos elegíveis para helpers `internal noinline` `.obf.out.<hex>` (`prob`, `min_insts`, `max_outlines`). `bogusfuncs` (`bogus-funcs`, `bogusfunc`) gera decoys `.obf.aux.<hex>` ancorados por um ramo opaco falso em runtime (`count`, `prob`). |
@@ -115,6 +115,8 @@ três inclui ou utiliza `EncryptedPtrTable`.
   destino é recuperado de uma tabela embaralhada de offsets relativos
   intra-função, sem `blockaddress` no corpo da função; EH, blocos
   inalcançáveis e loops são ignorados por padrão (`loops=include` é opt-in).
+  Em `level=3` (ou `stateful=1`) o decode depende de um estado runtime
+  encadeado, de modo que a tabela sozinha não revela o destino.
 - `icall`: converte chamadas diretas elegíveis em chamadas indiretas através
   de uma tabela embaralhada com entradas decoy e índice ofuscado.
   `level=1` usa tabela relativa estática; `level=2` (padrão) e `level=3`

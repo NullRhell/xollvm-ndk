@@ -33,6 +33,9 @@ All scripts live under `utils/`:
 - `test_v06_phase_a.py` — AArch64 Unity/JNI leak checks (`g_unityHandle`,
   `dlclose`, GetEnv `+0x30`), opaque-signature scans, and twin-clone BCF
   runtime at `-O0`/`-O2`.
+- `test_v06_phase_b.py` — chained runtime state for `indbr`/`flattening`
+  (diamonds, loops, combo passes) and nonlinear polynomial MBA at
+  `-O0`/`-O2`/`-Os`, plus AArch64 static checks.
 
 The runner is now a Python package — see [Layout](#layout) below.
 

@@ -685,6 +685,7 @@ algebraic identities per site and does not create a noise slot or append runtime
 | `inputZeroWeight` | 40 | 0–100 | Probability (%) to inject input-derived zeros per site. |
 | `sle` | 0 | 0/1 | Inject SLE-pool nonlinear runtime zeros (adds per-form structural diversity). |
 | `sleReplace` | 0 | 0/1 | With `sle`, drop the noise-slot inflation and use SLE zeros only. |
+| `poly` / `enablePoly` | 0 | 0/1 | Wrap rewritten values in invertible quadratic permutation polynomials over `Z/2^wZ` and live-variable nonlinear MBA (`(x&y)*(x\|y)+(x&~y)*(~x&y)==x*y`). Default `1` for `preset=high` and `preset=max`. |
 | `sleCount` | 1 | 1–8 | SLE pool forms emitted per site. |
 | `sleWeight` | 40 | 0–100 | Probability (%) to inject SLE zeros per site. |
 
@@ -723,8 +724,8 @@ the `vm` pass:
 |---|---|---|---|
 | `light` | basic rewriting, no inflation | lowest | weak |
 | `medium` | noise-slot inflation (nonlinear + layered) — historical default | medium | SMT (fragile under `-O2`) |
-| `high` | **memory-free SLE zeros replacing the noise slot** — recommended | ~same as medium | SMT + linear-MBA, survives `-O2` |
-| `max` | noise-slot inflation + SLE + input-derived zeros stacked | highest | SMT + linear-MBA, survives `-O2` |
+| `high` | **memory-free SLE zeros replacing the noise slot** plus `poly=1` nonlinear permutation MBA — recommended | ~same as medium | SMT + linear-MBA, survives `-O2` |
+| `max` | noise-slot inflation + SLE + input-derived zeros + `poly=1` stacked | highest | SMT + linear-MBA, survives `-O2` |
 
 ```c
 __attribute__((annotate("obf: mba(preset=high)")))            // recommended
@@ -1080,10 +1081,13 @@ DominatorTree/LoopInfo analyses, including a partial split followed by a skip.
 | `maxSites` | 0 | Maximum selected branches per function; 0 = unlimited. |
 | `loops` | `skip` | `skip` excludes branches in LoopInfo loops; `include` permits them. |
 | `level` | 1 | `1` light per-site decode, `2` runtime mask, `3` multi-stage decode. Also applies the shared prob/maxSites presets when those keys are omitted. |
+| `stateful` | off (`1` at `level=3`) | `0/1`. When enabled, each jump is keyed by a path-chained 64-bit runtime state `s`. Default on at `level=3`; `level>=2` may opt in with `stateful=1`. |
 | `scope` | `function` | `module` is unsupported. |
 | `mode` / `cache` | — | Deprecated no-ops; a warning is emitted. |
 
-Example: `indbr(prob=70,maxSites=16,loops=skip)`.
+Stateful mode keeps a per-block expected state, a nonlinear bijective mixer, and edge fixups so merge blocks always reconcile `s`. The initial `s_0` is rebuilt from a volatile `.init_array` seed plus live opaque zeros, so `-O2` cannot fold `s` to a constant. Table slots are encoded with `key(s_out)`; reading `.obf.indbr.t.*` alone is not enough to recover a target.
+
+Example: `indbr(prob=70,maxSites=16,loops=skip,stateful=1)`.
 
 ### icall
 
@@ -1248,7 +1252,7 @@ variable updates.
 | `opaqueAliasStatePtr` / `alias` | 1 | 0/1 | Add hard-false alias pointers to confuse alias analysis. |
 | `level` | — | 1–3 | Optional preset. Unspecified keeps the legacy dispatcher heuristic. `1` is classic single-dispatcher CFF; `2` enables multi-dispatcher + MBA state updates; `3` raises dispatcher count and MBA mixing. |
 | `dispatchers` | auto | 1–4 | Number of secondary switch dispatchers. Overrides the `level` preset when set. |
-| `mba_state` | 0 | 0/1 | Encode state stores as MBA identities of the live state word instead of a plain constant. Default `1` when `level>=2`. |
+| `mba_state` | 0 | 0/1 | Encode state stores as MBA identities of the live state word instead of a plain constant. Default `1` when `level>=2`. When enabled, the dispatcher transition is also chained through a nonlinear runtime state `s` with edge fixups. |
 
 > [!WARNING]
 > `flattening` **conflicts with `vm`** — both restructure the entire CFG.

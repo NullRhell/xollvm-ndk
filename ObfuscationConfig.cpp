@@ -384,7 +384,7 @@ bool AnnotationParser::validatePassConfig(const PassConfig& config) {
 	    config.passName == "indgv") {
 		static const char* Common[] = {
 			"prob", "maxSites", "max", "sites", "level", "scope", "mode", "cache",
-			"budget", "budgetmax", "budgetmultiplier"
+			"stateful", "budget", "budgetmax", "budgetmultiplier"
 		};
 		static const char* BranchCall[] = {"loops"};
 		static const char* CallOnly[] = {"external", "local"};
@@ -416,7 +416,8 @@ bool AnnotationParser::validatePassConfig(const PassConfig& config) {
 			         "nonlinearweight", "nonlinearprob", "enablelayered",
 			         "layeredwindow", "layeredbudget", "enableinputzero", "inputzero",
 			         "inputzeroweight", "inputzeroreplace", "inputzerocount",
-			         "enablesle", "sle", "sleweight", "slecount", "slereplace"}},
+			         "enablesle", "sle", "sleweight", "slecount", "slereplace",
+			         "poly", "enablepoly"}},
 			{"bcf", {"prob", "loop", "maxblocks", "max", "twin_clone", "twinclone",
 			         "real_alt", "realalt", "budget", "budgetmax", "budgetmultiplier"}},
 			{"flattening", {"minblocks", "maxblocks", "min", "max", "allowindirect",
@@ -1678,7 +1679,8 @@ MBAConfig MBAConfig::fromPassConfig(const PassConfig& pc) {
 		"enablelayered", "layeredwindow", "layeredbudget",
 		"enableinputzero", "inputzero", "inputzeroweight",
 		"inputzeroreplace", "inputzerocount",
-		"enablesle", "sle", "sleweight", "slecount", "slereplace"
+		"enablesle", "sle", "sleweight", "slecount", "slereplace",
+		"poly", "enablepoly"
 	};
 
 	try {
@@ -1758,6 +1760,7 @@ MBAConfig MBAConfig::fromPassConfig(const PassConfig& pc) {
 				cfg.enableNonLinear = false; cfg.enableLayered = false;
 				cfg.enableSle = true; cfg.sleReplace = true;
 				cfg.sleWeight = 100; cfg.sleCount = 1;
+				cfg.enablePoly = true;
 			} else if (Preset == "max") {
 				cfg.prob = 80; cfg.maxDepth = 3;
 				cfg.enableNonLinear = true; cfg.nonLinearWeight = 40;
@@ -1766,6 +1769,7 @@ MBAConfig MBAConfig::fromPassConfig(const PassConfig& pc) {
 				cfg.sleWeight = 100; cfg.sleCount = 2;
 				cfg.enableInputZero = true; cfg.inputZeroWeight = 100;
 				cfg.inputZeroCount = 2;
+				cfg.enablePoly = true;
 			} else {
 				throw std::invalid_argument("preset must be light, medium, high, or max");
 			}
@@ -1795,6 +1799,8 @@ MBAConfig MBAConfig::fromPassConfig(const PassConfig& pc) {
 		GetUInt("sleweight", cfg.sleWeight);
 		GetUInt("slecount", cfg.sleCount);
 		GetBool("slereplace", cfg.sleReplace);
+		GetBool("poly", cfg.enablePoly);
+		GetBool("enablepoly", cfg.enablePoly);
 	} catch (const std::exception& E) {
 		errs() << "Error parsing MBA parameters: " << E.what()
 		       << "; disabling pass for this function\n";
