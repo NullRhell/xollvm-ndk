@@ -34,8 +34,10 @@ All scripts live under `utils/`:
   `dlclose`, GetEnv `+0x30`), opaque-signature scans, and twin-clone BCF
   runtime at `-O0`/`-O2`.
 - `test_v06_phase_b.py` — chained runtime state for `indbr`/`flattening`
-  (diamonds, loops, combo passes) and nonlinear polynomial MBA at
-  `-O0`/`-O2`/`-Os`, plus AArch64 static checks.
+  (diamonds, loops, switches, combo passes) and nonlinear polynomial MBA at
+  `-O0`/`-O2`/`-Os`, plus AArch64 static checks that the `.init_array` seed,
+  `K_B` and `fix[edge]` are not raw immediates and that constructors never
+  read `.text` (XOM-safe).
 
 The runner is now a Python package — see [Layout](#layout) below.
 

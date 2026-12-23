@@ -5,8 +5,6 @@ name: "Build • v0.5 • LLVM 21 / NDK r30"
 # toolchain jobs, the Windows NDK r30 build, and the full Android Studio NDK
 # package succeed. Manual runs build artifacts only.
 on:
-  push:
-    branches: [Archaic]
   workflow_dispatch:
 
 concurrency:

@@ -45,6 +45,18 @@ int with_loop(int n, int x) {
     return s;
 }
 
+__attribute__((noinline, annotate("obf: indbr(level=3,scope=function,stateful=1)")))
+int with_switch(int x, int y) {
+    int a = x + y;
+    switch (x & 3) {
+    case 0: a += y * 3; break;
+    case 1: a -= y * 2; break;
+    case 2: a ^= 0x5a; break;
+    default: a += 7; break;
+    }
+    return a + x - y;
+}
+
 __attribute__((noinline, annotate("obf: flattening(level=2,minBlocks=3,mba_state=1),indbr(level=3,scope=function),icall(level=2,scope=function),indgv(level=3,scope=function),structaccess(prob=100,maxSites=0),stackobf")))
 int combo(int x, int y) {
     int acc = diamond(x, y);
@@ -68,8 +80,9 @@ void UnloadUnityLibrary(void) {
 
 int main(void) {
     UnloadUnityLibrary();
-    printf("%d %d %d %d %d\n",
+    printf("%d %d %d %d %d %d %d\n",
            diamond(9, 4), diamond(-3, 8), with_loop(7, 3),
+           with_switch(9, 4), with_switch(-3, 8),
            combo(9, 4), combo(-2, 5));
     return 0;
 }
@@ -185,8 +198,19 @@ def runtime_item1(clang, opt, plugin, root: Path) -> None:
         raise AssertionError("diamond is missing chained runtime state")
     if ".obf.indbr.s." not in ir:
         raise AssertionError("missing .init_array seed for chained state")
+    if ".obf.indbr.sh." not in ir:
+        raise AssertionError("missing readable share words for chained seed")
+    if ".obf.indbr.k." not in ir:
+        raise AssertionError("missing obfuscated K_B/fix table")
     if "load volatile i64" not in body:
         raise AssertionError("initial state is not loaded from a volatile seed")
+    if "indbr.kb.k" not in body and ".obf.kdec." not in body:
+        raise AssertionError("K_B is not materialized from the obfuscated table")
+    fla_body = extract_fn_ir(ir, "combo")
+    if ".obf.fla.sh." not in ir or ".obf.fla.k." not in ir:
+        raise AssertionError("flattening is missing hardened seed shares or key table")
+    if "fla.kb" not in fla_body and "fla.fix" not in fla_body:
+        raise AssertionError("flattening combo did not materialize obfuscated chain keys")
 
     for optlvl in ("-O0", "-O2", "-Os"):
         exe = root / f"phase_b_rt{optlvl}"
@@ -195,7 +219,7 @@ def runtime_item1(clang, opt, plugin, root: Path) -> None:
         if got != baseline:
             raise AssertionError(
                 f"item1 runtime mismatch at {optlvl}: {got!r} vs {baseline!r}")
-    print("item1 runtime diamond/loop/combo: PASS")
+    print("item1 runtime diamond/loop/switch/combo: PASS")
 
 
 def aarch64_item1(clang, opt, plugin, objdump, root: Path) -> str:
@@ -246,6 +270,259 @@ def aarch64_item1(clang, opt, plugin, objdump, root: Path) -> str:
     print("AArch64 stateful indbr static checks: PASS")
     print(fn)
     return dump
+
+
+def u64(value: int) -> int:
+    return value & ((1 << 64) - 1)
+
+
+def parse_i64_token(token: str) -> int:
+    return u64(int(token.strip()))
+
+
+def invert_perm_poly(y: int, a0: int, a1: int, a2: int) -> int:
+    y = u64(y)
+    x = u64(y - a0) & 1
+    for k in range(1, 64):
+        step_mask = (1 << (k + 1)) - 1 if k + 1 < 64 else (1 << 64) - 1
+        x2 = u64(x * x)
+        py = u64(a2 * x2 + a1 * x + a0)
+        if (py - y) & step_mask:
+            x ^= 1 << k
+    return u64(x)
+
+
+def mix_runtime_pin(pin: int, rot: int, mix_mul: int) -> int:
+    rot &= 63
+    if not rot:
+        rot = 17
+    x = u64(pin ^ u64((pin << rot) | (pin >> (64 - rot))))
+    x = u64(x * (mix_mul | 1))
+    return u64(x ^ (x >> 29))
+
+
+def parse_share_words(ir: str, prefix: str) -> tuple[int, int, int, int]:
+    match = re.search(
+        rf"@\.obf\.{re.escape(prefix)}\.sh\.[^\s=]+ = .*?\[4 x i64\] \["
+        rf"i64 ([^,]+), i64 ([^,]+), i64 ([^,]+), i64 ([^\]]+)\]",
+        ir,
+    )
+    if not match:
+        raise AssertionError(f"missing .obf.{prefix}.sh share array")
+    return tuple(parse_i64_token(g) for g in match.groups())  # type: ignore[return-value]
+
+
+def parse_key_table(ir: str, prefix: str) -> list[int]:
+    match = re.search(
+        rf"@\.obf\.{re.escape(prefix)}\.k\.[^\s=]+ = .*?\[8192 x i64\] \[(.*?)\]",
+        ir,
+        re.S,
+    )
+    if not match:
+        raise AssertionError(f"missing .obf.{prefix}.k table")
+    words = [parse_i64_token(tok.split("i64", 1)[1])
+             for tok in match.group(1).split(",") if "i64" in tok]
+    if len(words) < 2:
+        raise AssertionError(f".obf.{prefix}.k table is empty")
+    return words
+
+
+def parse_poly_from_invert(body: str) -> tuple[int, int, int]:
+    a0 = re.search(r"mba\.poly\.inv\.y0 = sub i64 %[^,]+, (-?\d+)", body)
+    a2 = re.search(r"mba\.poly\.a2x2 = mul i64 (-?\d+),", body)
+    a1 = re.search(r"mba\.poly\.a1x = mul i64 (-?\d+),", body)
+    if not (a0 and a1 and a2):
+        raise AssertionError("could not recover permutation polynomial from invert IR")
+    return parse_i64_token(a0.group(1)), parse_i64_token(a1.group(1)), parse_i64_token(a2.group(1))
+
+
+def parse_pin_mix(body: str, tag: str) -> tuple[int, int]:
+    shl = re.search(r"kdec\.pm\.shl = shl i64 %[^,]+, (\d+)", body)
+    mul = re.search(r"kdec\.pm\.mul = mul i64 %[^,]+, (-?\d+)", body)
+    if not (shl and mul):
+        shl = re.search(rf"{re.escape(tag)}\.pm\.shl = shl i64 %[^,]+, (\d+)", body)
+        mul = re.search(rf"{re.escape(tag)}\.pm\.mul = mul i64 %[^,]+, (-?\d+)", body)
+    if not (shl and mul):
+        raise AssertionError(f"could not recover {tag} pin mixer")
+    return int(shl.group(1)), parse_i64_token(mul.group(1))
+
+
+def used_key_slots(body: str, prefix: str) -> set[int]:
+    slots: set[int] = set()
+    if re.search(rf"load volatile i64, ptr @\.obf\.{re.escape(prefix)}\.k\.", body):
+        slots.add(0)
+    for match in re.finditer(
+        rf"getelementptr inbounds \(\[8192 x i64\], ptr @\.obf\.{re.escape(prefix)}\.k\.[^,]+, i64 0, i64 (\d+)\)",
+        body,
+    ):
+        slots.add(int(match.group(1)) // 2)
+    for match in re.finditer(
+        rf"call i64 @\.obf\.kdec\.\.obf\.{re.escape(prefix)}\.k\.[^(]+\(i32 (\d+)\)",
+        body,
+    ):
+        slots.add(int(match.group(1)))
+    return slots
+
+
+def decode_materialized_consts(ir: str, body: str, prefix: str, tag: str) -> tuple[int, set[int]]:
+    sh0, sh1, sh2, _anchor = parse_share_words(ir, prefix)
+    encoded = u64(sh0 ^ sh1 ^ sh2 ^ 24)
+    a0, a1, a2 = parse_poly_from_invert(ir)
+    expected = invert_perm_poly(encoded, a0, a1, a2)
+    rot, mix_mul = parse_pin_mix(ir, tag)
+    table = parse_key_table(ir, prefix)
+    mix = mix_runtime_pin(encoded, rot, mix_mul)
+    consts: set[int] = set()
+    for slot in used_key_slots(body, prefix):
+        share_a = table[slot * 2]
+        share_b = table[slot * 2 + 1]
+        consts.add(u64(share_a ^ share_b ^ mix))
+    if not consts:
+        raise AssertionError(f"no {prefix} key/fix slots were materialized")
+    return expected, consts
+
+
+def ir_immediates(text: str) -> set[int]:
+    values: set[int] = set()
+    for match in re.finditer(r"i64 (-?\d+)", text):
+        values.add(parse_i64_token(match.group(1)))
+    return values
+
+
+def aarch64_imm64s(dump: str) -> set[int]:
+    regs: dict[str, int] = {}
+    values: set[int] = set()
+    for raw in dump.splitlines():
+        line = raw.split("//", 1)[0]
+        mov = re.search(r"\bmov\t(x\d+), #0x([0-9a-fA-F]+)", line)
+        if mov:
+            regs[mov.group(1)] = int(mov.group(2), 16)
+            continue
+        movk = re.search(r"\bmovk\t(x\d+), #0x([0-9a-fA-F]+), lsl #(\d+)", line)
+        if movk:
+            reg = movk.group(1)
+            shift = int(movk.group(3))
+            cur = regs.get(reg, 0)
+            mask = 0xFFFF << shift
+            regs[reg] = (cur & ~mask) | (int(movk.group(2), 16) << shift)
+            if shift == 48:
+                values.add(u64(regs[reg]))
+            continue
+        if re.search(r"\b(mov|movk)\t", line):
+            continue
+        # Keep reconstructed values even if the last movk was not lsl #48.
+        for reg, value in list(regs.items()):
+            if value > 0xFFFFFFFF:
+                values.add(u64(value))
+    return values
+
+
+def extract_ctor_dump(dump: str, needle: str) -> str:
+    match = re.search(
+        rf"^[0-9a-f]+ <[^>]*{re.escape(needle)}[^>]*>:\n(.*?)(?=^[0-9a-f]+ <|\Z)",
+        dump,
+        re.M | re.S,
+    )
+    if match:
+        return match.group(1)
+    match = re.search(
+        rf"Disassembly of section [^\n]*{re.escape(needle)}[^\n]*:\n+(.*?)(?=\nDisassembly of section |\Z)",
+        dump,
+        re.S,
+    )
+    if not match:
+        raise AssertionError(f"missing disassembly for {needle}")
+    return match.group(1)
+
+
+def assert_no_text_reads(dump: str) -> None:
+    lines = dump.splitlines()
+    for i, line in enumerate(lines):
+        if not re.search(r"\bldr\t", line):
+            continue
+        reloc = lines[i + 1] if i + 1 < len(lines) else ""
+        if "R_AARCH64_" in reloc and re.search(r"\.text(\.|$|\s)", reloc):
+            raise AssertionError(f"XOM-unsafe .text load: {line} / {reloc}")
+        if re.search(r"\bldr\t.*\.text", line):
+            raise AssertionError(f"XOM-unsafe .text load: {line}")
+
+
+def assert_seed_ctor_hardened(ir: str, dump: str, prefix: str, expected: int) -> None:
+    ctor = re.search(
+        rf"define\b[^@]*@\.obf\.{re.escape(prefix)}\.seed\.[^{{]+\{{.*?^\}}",
+        ir,
+        re.M | re.S,
+    )
+    if not ctor:
+        raise AssertionError(f"missing .obf.{prefix}.seed constructor")
+    ctor_ir = ctor.group(0)
+    if f".obf.{prefix}.sh." not in ctor_ir:
+        raise AssertionError(f"{prefix} seed ctor does not load share words")
+    if "load volatile i64" not in ctor_ir:
+        raise AssertionError(f"{prefix} seed ctor is missing volatile share loads")
+    if re.search(r"store volatile i64 -?\d+", ctor_ir):
+        raise AssertionError(f"{prefix} seed ctor still stores a raw constant")
+    if expected in ir_immediates(ctor_ir):
+        raise AssertionError(f"{prefix} seed ctor IR still materializes EntryExpected")
+    ctor_dump = extract_ctor_dump(dump, f".obf.{prefix}.seed.")
+    if not re.search(r"\bldr\t", ctor_dump):
+        raise AssertionError(f"{prefix} seed ctor dump does not load share words")
+    if expected in aarch64_imm64s(ctor_dump):
+        raise AssertionError(f"{prefix} seed ctor AArch64 dump still materializes EntryExpected")
+    if re.search(r"\b(mov|movk)\t", ctor_dump) and not re.search(r"\bldr\t", ctor_dump):
+        raise AssertionError(f"{prefix} seed ctor looks like a constant-only store")
+    assert_no_text_reads(ctor_dump)
+
+
+def harden_item_keys(clang, opt, plugin, objdump, root: Path) -> None:
+    src = root / "phase_b_harden.c"
+    src.write_text(AA_SRC)
+    ll = root / "phase_b_harden.ll"
+    run([clang, "--target=aarch64-none-linux-android24", "-fPIC",
+         "-ffunction-sections", "-fdata-sections", "-O0", "-S", "-emit-llvm",
+         str(src), "-o", str(ll)])
+
+    cases = (
+        ("indbr", "indbr(level=3,scope=function,stateful=1)", "indbr.kb"),
+        ("fla", "flattening(level=2,minBlocks=3,mba_state=1)", "fla.kb"),
+    )
+    for prefix, default, tag in cases:
+        obf = root / f"phase_b_harden_{prefix}.obf.ll"
+        run([opt, f"-load-pass-plugin={plugin}", "-passes=obfuscation",
+             "-obf-seed=1", "-obf-deterministic", "-obf-verify",
+             f"-obf-default={default}",
+             "-S", str(ll), "-o", str(obf)])
+        ir = obf.read_text()
+        body = extract_fn_ir(ir, "diamond")
+        expected, consts = decode_materialized_consts(ir, body, prefix, tag)
+        body_imms = ir_immediates(body)
+        if expected in body_imms:
+            raise AssertionError(f"{prefix} function IR still contains raw EntryExpected")
+        leaked = sorted(c for c in consts if c in body_imms and c > 0xFFFFFFFF)
+        if leaked:
+            raise AssertionError(
+                f"{prefix} K_B/fix leaked as IR immediates: "
+                + ", ".join(hex(v) for v in leaked[:8]))
+
+        obj = root / f"phase_b_harden_{prefix}.o"
+        run([clang, "--target=aarch64-none-linux-android24", "-fPIC",
+             "-ffunction-sections", "-fdata-sections", "-O2", "-c",
+             str(obf), "-o", str(obj)])
+        dump = run([objdump, "-d", "-r", str(obj)]).stdout
+        fn = extract_fn_dump(dump, "diamond")
+        assert_seed_ctor_hardened(ir, dump, prefix, expected)
+        assert_no_text_reads(fn)
+        fn_imms = aarch64_imm64s(fn)
+        if expected in fn_imms:
+            raise AssertionError(f"{prefix} AArch64 function still materializes EntryExpected")
+        leaked_asm = sorted(c for c in consts if c in fn_imms)
+        if leaked_asm:
+            raise AssertionError(
+                f"{prefix} K_B/fix leaked as AArch64 immediates: "
+                + ", ".join(hex(v) for v in leaked_asm[:8]))
+        if f".obf.{prefix}.k." not in dump:
+            raise AssertionError(f"{prefix} AArch64 dump is missing the key table reloc")
+        print(f"AArch64 hardened {prefix} seed/K_B/fix checks: PASS")
 
 
 def mba_item4(clang, opt, plugin, objdump, root: Path) -> None:
@@ -316,6 +593,7 @@ def main() -> int:
         root = Path(td)
         runtime_item1(args.clang, args.opt, plugin, root)
         aarch64_item1(args.clang, args.opt, plugin, args.objdump, root)
+        harden_item_keys(args.clang, args.opt, plugin, args.objdump, root)
         mba_item4(args.clang, args.opt, plugin, args.objdump, root)
     print("v0.6 Phase B tests: PASS")
     return 0

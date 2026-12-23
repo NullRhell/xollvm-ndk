@@ -148,6 +148,7 @@ namespace {
 		llvm::obf::Rng DomainRng;
 		llvm::obf::Rng PtrRng;
 		llvm::obf::Rng MbaRng;
+		llvm::obf::Rng ChainKeyRng;
 
 		llvm::obf::OpaqueUtils Opaque;
 		llvm::obf::MbaUtils MBA;
@@ -156,6 +157,8 @@ namespace {
 		AllocaInst* ChainSlot = nullptr;
 		GlobalVariable* ChainSeed = nullptr;
 		llvm::obf::ChainMixKeys ChainMix;
+		llvm::obf::HardenedSeedBundle ChainSeedBundle;
+		llvm::obf::ObfKey64Table ChainKeys;
 		DenseMap<BasicBlock*, uint64_t> ChainExpected;
 		DenseMap<BasicBlock*, uint64_t> ChainKey;
 		DenseMap<BasicBlock*, uint64_t> ChainSout;
@@ -193,6 +196,7 @@ namespace {
 			DomainRng(R.fork("domain")),
 			PtrRng(R.fork("ptr")),
 			MbaRng(R.fork("mba")),
+			ChainKeyRng(MbaRng.fork("chain.keys")),
 			Opaque(M, OpaqueRng, FlaImpl::kFlaOpaqueSlot, makeOpaqueOpts(Cfg)),
 			MBA(M, MbaRng, "fla.mba.noise.i32") {
 		}
@@ -404,11 +408,12 @@ namespace {
 
 		IntegerType* I64 = Type::getInt64Ty(F.getContext());
 		std::string ChainId = std::to_string(PCtx.MbaRng.u64());
-		PCtx.ChainSeed = new GlobalVariable(
-			*F.getParent(), I64, false, GlobalValue::PrivateLinkage,
-			ConstantInt::get(I64, 0), ".obf.fla.s." + ChainId);
-		PCtx.ChainSeed->setAlignment(Align(8));
-		PCtx.ChainSeed->setUnnamedAddr(GlobalValue::UnnamedAddr::None);
+		uint64_t EntryExpected = PCtx.ChainExpected.lookup(&F.getEntryBlock());
+		llvm::obf::Rng SeedR = PCtx.MbaRng.fork("chain.seed.shares");
+		PCtx.ChainSeedBundle = llvm::obf::makeHardenedSeedBundle(
+			*F.getParent(), EntryExpected, SeedR, ".obf.fla.s." + ChainId,
+			".obf.fla.sh." + ChainId);
+		PCtx.ChainSeed = PCtx.ChainSeedBundle.SeedGV;
 		Function* Ctor = Function::Create(
 			FunctionType::get(Type::getVoidTy(F.getContext()), false),
 			GlobalValue::PrivateLinkage, ".obf.fla.seed." + ChainId, *F.getParent());
@@ -416,12 +421,16 @@ namespace {
 		llvm::obf::markObfGenerated(*Ctor);
 		BasicBlock* EB = BasicBlock::Create(F.getContext(), "entry", Ctor);
 		IRBuilder<> CB(EB);
-		auto* St = CB.CreateStore(
-			ConstantInt::get(I64, PCtx.ChainExpected.lookup(&F.getEntryBlock())),
-			PCtx.ChainSeed);
+		Value* Encoded = llvm::obf::emitReconstructEncodedSeed(
+			CB, PCtx.ChainSeedBundle, "fla.seed");
+		auto* St = CB.CreateStore(Encoded, PCtx.ChainSeed);
 		St->setVolatile(true);
+		St->setAlignment(Align(8));
 		CB.CreateRetVoid();
 		appendToGlobalCtors(*F.getParent(), Ctor, 0, nullptr);
+
+		PCtx.ChainKeys.init(*F.getParent(), ".obf.fla.k." + ChainId, PCtx.ChainSeed,
+			PCtx.ChainSeedBundle.EncodedSeed, PCtx.ChainKeyRng);
 
 		IRBuilder<> Entry(FlaImpl::getAllocaIP(F));
 		PCtx.ChainSlot = Entry.CreateAlloca(I64, nullptr, "fla.chain.s");
@@ -429,15 +438,9 @@ namespace {
 		IRBuilder<> Init(FlaImpl::getAllocaIP(F));
 		llvm::obf::Rng IR = PCtx.MbaRng.fork("chain.s0");
 		Value* S0 = llvm::obf::emitOpaqueInitialState(
-			Init, F, PCtx.ChainSeed,
-			PCtx.ChainExpected.lookup(&F.getEntryBlock()), IR, "fla.s0");
+			Init, F, PCtx.ChainSeed, EntryExpected, IR, "fla.s0",
+			&PCtx.ChainSeedBundle.Poly);
 		storeChain64(Init, PCtx.ChainSlot, S0);
-	}
-
-	static Value* chainSoutIR(IRBuilder<>& B, FlaCtx& PCtx, BasicBlock* BB) {
-		Value* Sin = loadChain64(B, PCtx.ChainSlot);
-		Value* Key = ConstantInt::get(B.getInt64Ty(), PCtx.ChainKey.lookup(BB));
-		return llvm::obf::chainMixIR(B, Sin, Key, PCtx.ChainMix);
 	}
 
 	static uint64_t chainFix(FlaCtx& PCtx, BasicBlock* From, BasicBlock* To) {
@@ -445,6 +448,19 @@ namespace {
 		uint64_t Exp = PCtx.ChainExpected.count(To) ? PCtx.ChainExpected.lookup(To)
 		                                            : Sout;
 		return Sout ^ Exp;
+	}
+
+	static Value* chainSoutIR(IRBuilder<>& B, FlaCtx& PCtx, BasicBlock* BB) {
+		Value* Sin = loadChain64(B, PCtx.ChainSlot);
+		Value* Key = PCtx.ChainKeys.materialize(
+			B, PCtx.ChainKey.lookup(BB), PCtx.ChainKeyRng, "fla.kb");
+		return llvm::obf::chainMixIR(B, Sin, Key, PCtx.ChainMix);
+	}
+
+	static Value* chainFixIR(IRBuilder<>& B, FlaCtx& PCtx, BasicBlock* From,
+		BasicBlock* To) {
+		return PCtx.ChainKeys.materialize(
+			B, chainFix(PCtx, From, To), PCtx.ChainKeyRng, "fla.fix");
 	}
 
 	static Value* coupleStateWithChain(IRBuilder<>& B, FlaCtx& PCtx, Value* Enc,
@@ -1521,8 +1537,7 @@ namespace {
 			if (PCtx.ChainOn) {
 				Value* Sout = chainSoutIR(TB, PCtx, &Entry);
 				Value* Rec = TB.CreateXor(
-					Sout, ConstantInt::get(TB.getInt64Ty(),
-						chainFix(PCtx, &Entry, NormalDest)),
+					Sout, chainFixIR(TB, PCtx, &Entry, NormalDest),
 					"fla.chain.rec");
 				storeChain64(TB, PCtx.ChainSlot, Rec);
 				Next = coupleStateWithChain(TB, PCtx, Next, Rec);
@@ -1548,8 +1563,7 @@ namespace {
 			if (PCtx.ChainOn) {
 				Value* Sout = chainSoutIR(B, PCtx, &Entry);
 				Value* Rec = B.CreateXor(
-					Sout, ConstantInt::get(B.getInt64Ty(),
-						chainFix(PCtx, &Entry, Succ)),
+					Sout, chainFixIR(B, PCtx, &Entry, Succ),
 					"fla.chain.rec");
 				storeChain64(B, PCtx.ChainSlot, Rec);
 				Next = coupleStateWithChain(B, PCtx, Next, Rec);
@@ -1573,9 +1587,9 @@ namespace {
 			if (PCtx.ChainOn) {
 				Value* Sout = chainSoutIR(B, PCtx, &Entry);
 				Value* RecT = B.CreateXor(
-					Sout, ConstantInt::get(B.getInt64Ty(), chainFix(PCtx, &Entry, T)));
+					Sout, chainFixIR(B, PCtx, &Entry, T));
 				Value* RecF = B.CreateXor(
-					Sout, ConstantInt::get(B.getInt64Ty(), chainFix(PCtx, &Entry, FBB)));
+					Sout, chainFixIR(B, PCtx, &Entry, FBB));
 				Value* Rec = B.CreateSelect(Cond, RecT, RecF, "fla.chain.rec");
 				storeChain64(B, PCtx.ChainSlot, Rec);
 				Next = coupleStateWithChain(B, PCtx, Next, Rec);
@@ -1623,8 +1637,7 @@ namespace {
 				if (PCtx.ChainOn) {
 					Value* Sout = chainSoutIR(TB, PCtx, BB);
 					Value* Rec = TB.CreateXor(
-						Sout, ConstantInt::get(TB.getInt64Ty(),
-							chainFix(PCtx, BB, NormalDest)),
+						Sout, chainFixIR(TB, PCtx, BB, NormalDest),
 						"fla.chain.rec");
 					storeChain64(TB, PCtx.ChainSlot, Rec);
 					Next = coupleStateWithChain(TB, PCtx, Next, Rec);
@@ -1657,8 +1670,7 @@ namespace {
 				if (PCtx.ChainOn) {
 					Value* Sout = chainSoutIR(B, PCtx, BB);
 					Value* Rec = B.CreateXor(
-						Sout, ConstantInt::get(B.getInt64Ty(),
-							chainFix(PCtx, BB, Succ)),
+						Sout, chainFixIR(B, PCtx, BB, Succ),
 						"fla.chain.rec");
 					storeChain64(B, PCtx.ChainSlot, Rec);
 					Next = coupleStateWithChain(B, PCtx, Next, Rec);
@@ -1684,9 +1696,9 @@ namespace {
 				if (PCtx.ChainOn) {
 					Value* Sout = chainSoutIR(B, PCtx, BB);
 					Value* RecT = B.CreateXor(
-						Sout, ConstantInt::get(B.getInt64Ty(), chainFix(PCtx, BB, T)));
+						Sout, chainFixIR(B, PCtx, BB, T));
 					Value* RecF = B.CreateXor(
-						Sout, ConstantInt::get(B.getInt64Ty(), chainFix(PCtx, BB, FBB)));
+						Sout, chainFixIR(B, PCtx, BB, FBB));
 					Value* Rec = B.CreateSelect(Cond, RecT, RecF, "fla.chain.rec");
 					storeChain64(B, PCtx.ChainSlot, Rec);
 					Next = coupleStateWithChain(B, PCtx, Next, Rec);
@@ -1725,6 +1737,8 @@ namespace {
 		buildRouter(F, Ctx, PCtx);
 		buildDispatcherSwitchesEncoded(F, Ctx, PCtx);
 		rewriteFlattenedBlocksRouter(F, Ctx, PCtx);
+		if (PCtx.ChainOn)
+			PCtx.ChainKeys.finalize(PCtx.ChainKeyRng);
 
 		// Restore SSA to avoid leaving reg2mem artifacts and reduce detectability.
 		llvm::obf::promoteDemotedAllocas(F, DemotedAllocas);

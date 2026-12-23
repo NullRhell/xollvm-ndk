@@ -674,6 +674,9 @@ struct ChainState {
   AllocaInst *Slot = nullptr;
   GlobalVariable *SeedGV = nullptr;
   llvm::obf::ChainMixKeys Mix;
+  llvm::obf::HardenedSeedBundle Seed;
+  llvm::obf::ObfKey64Table Keys;
+  llvm::obf::Rng KeyRng;
   DenseMap<BasicBlock *, uint64_t> Expected;
   DenseMap<BasicBlock *, uint64_t> Key;
   DenseMap<BasicBlock *, uint64_t> Sout;
@@ -721,12 +724,14 @@ static ChainState buildChainState(Function &F, llvm::obf::Rng &Rng) {
   }
 
   Module &M = *F.getParent();
-  IntegerType *I64 = Type::getInt64Ty(F.getContext());
   std::string Id = utohexstr(Rng.fork("indbr.seed.id").u64());
-  CS.SeedGV = new GlobalVariable(M, I64, /*isConstant=*/false,
-                                 GlobalValue::PrivateLinkage,
-                                 ConstantInt::get(I64, 0), ".obf.indbr.s." + Id);
+  uint64_t EntryExpected = CS.Expected.lookup(&F.getEntryBlock());
+  llvm::obf::Rng SeedR = Rng.fork("indbr.seed.shares");
+  CS.Seed = llvm::obf::makeHardenedSeedBundle(
+      M, EntryExpected, SeedR, ".obf.indbr.s." + Id, ".obf.indbr.sh." + Id);
+  CS.SeedGV = CS.Seed.SeedGV;
   markIndBrGlobal(CS.SeedGV);
+  markIndBrGlobal(CS.Seed.ShareGV);
 
   FunctionType *CtorTy = FunctionType::get(Type::getVoidTy(F.getContext()), false);
   Function *Ctor = Function::Create(CtorTy, GlobalValue::PrivateLinkage,
@@ -736,23 +741,26 @@ static ChainState buildChainState(Function &F, llvm::obf::Rng &Rng) {
   llvm::obf::markObfGenerated(*Ctor);
   BasicBlock *EB = BasicBlock::Create(F.getContext(), "entry", Ctor);
   IRBuilder<> CB(EB);
-  uint64_t EntryExpected = CS.Expected.lookup(&F.getEntryBlock());
-  volatileStoreI64(CB, ConstantInt::get(I64, EntryExpected), CS.SeedGV);
+  Value *Encoded = llvm::obf::emitReconstructEncodedSeed(CB, CS.Seed, "indbr.seed");
+  volatileStoreI64(CB, Encoded, CS.SeedGV);
   CB.CreateRetVoid();
   appendToGlobalCtors(M, Ctor, 0, nullptr);
+
+  CS.KeyRng = Rng.fork("indbr.keys");
+  CS.Keys.init(M, ".obf.indbr.k." + Id, CS.SeedGV, CS.Seed.EncodedSeed, CS.KeyRng);
 
   CS.Slot = createI64Slot(F, "indbr.chain.s");
   IRBuilder<> IB(llvm::obf::getAllocaIP(F));
   llvm::obf::Rng IR = Rng.fork("indbr.s0");
   Value *S0 = llvm::obf::emitOpaqueInitialState(IB, F, CS.SeedGV, EntryExpected,
-                                                IR, "indbr.s0");
+                                                IR, "indbr.s0", &CS.Seed.Poly);
   storeChain(IB, CS.Slot, S0);
   return CS;
 }
 
 static Value *emitSout(IRBuilder<> &B, ChainState &CS, BasicBlock *BB) {
   Value *Sin = loadChain(B, CS.Slot, "indbr.sin");
-  Value *Key = ConstantInt::get(B.getInt64Ty(), CS.Key.lookup(BB));
+  Value *Key = CS.Keys.materialize(B, CS.Key.lookup(BB), CS.KeyRng, "indbr.kb");
   return llvm::obf::chainMixIR(B, Sin, Key, CS.Mix);
 }
 
@@ -767,13 +775,15 @@ static uint64_t edgeFix(const ChainState &CS, BasicBlock *From, BasicBlock *To) 
 static void reconcileAndStore(IRBuilder<> &B, ChainState &CS, Value *Sout,
                               BasicBlock *From, BasicBlock *TrueDest,
                               BasicBlock *FalseDest, Value *Cond) {
-  IntegerType *I64 = B.getInt64Ty();
-  Value *FixT = ConstantInt::get(I64, edgeFix(CS, From, TrueDest));
+  Value *FixT = CS.Keys.materialize(B, edgeFix(CS, From, TrueDest), CS.KeyRng,
+                                    "indbr.fix.t");
   Value *Fix = FixT;
   if (FalseDest && Cond)
-    Fix = B.CreateSelect(Cond, FixT,
-                         ConstantInt::get(I64, edgeFix(CS, From, FalseDest)),
-                         "indbr.fix");
+    Fix = B.CreateSelect(
+        Cond, FixT,
+        CS.Keys.materialize(B, edgeFix(CS, From, FalseDest), CS.KeyRng,
+                            "indbr.fix.f"),
+        "indbr.fix");
   storeChain(B, CS.Slot, B.CreateXor(Sout, Fix, "indbr.srec"));
 }
 
@@ -793,13 +803,15 @@ static void instrumentPlainTerminator(ChainState &CS, BasicBlock *BB) {
   if (auto *SW = dyn_cast<SwitchInst>(Term)) {
     IRBuilder<> B(SW);
     Value *Sout = emitSout(B, CS, BB);
-    IntegerType *I64 = B.getInt64Ty();
-    Value *Fix = ConstantInt::get(I64, edgeFix(CS, BB, SW->getDefaultDest()));
+    Value *Fix = CS.Keys.materialize(B, edgeFix(CS, BB, SW->getDefaultDest()),
+                                     CS.KeyRng, "indbr.sw.fix0");
     Value *Cond = SW->getCondition();
     for (auto Case : SW->cases()) {
       Value *Hit = B.CreateICmpEQ(Cond, Case.getCaseValue(), "indbr.sw.hit");
       Fix = B.CreateSelect(
-          Hit, ConstantInt::get(I64, edgeFix(CS, BB, Case.getCaseSuccessor())),
+          Hit,
+          CS.Keys.materialize(B, edgeFix(CS, BB, Case.getCaseSuccessor()),
+                              CS.KeyRng, "indbr.sw.fixn"),
           Fix, "indbr.sw.fix");
     }
     storeChain(B, CS.Slot, B.CreateXor(Sout, Fix, "indbr.srec"));
@@ -818,8 +830,9 @@ static void instrumentPlainTerminator(ChainState &CS, BasicBlock *BB) {
     storeChain(B, CS.Slot, Sout);
     Value *Cur = loadChain(TB, CS.Slot, "indbr.sin");
     storeChain(TB, CS.Slot,
-               TB.CreateXor(Cur, ConstantInt::get(TB.getInt64Ty(),
-                                                  edgeFix(CS, BB, Norm))));
+               TB.CreateXor(Cur, CS.Keys.materialize(
+                                     TB, edgeFix(CS, BB, Norm), CS.KeyRng,
+                                     "indbr.inv.fix")));
     TB.CreateBr(Norm);
     retargetPhis(BB, Tramp, Norm);
     II->setNormalDest(Tramp);
@@ -1064,6 +1077,7 @@ PreservedAnalyses IndirectBranchPass::run(Function &F,
         continue;
       instrumentPlainTerminator(CS, BB);
     }
+    CS.Keys.finalize(CS.KeyRng);
   }
 
   if (ObfVerbose)

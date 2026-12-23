@@ -35,6 +35,7 @@
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringRef.h"
 #include "llvm/ADT/Twine.h"
+#include "llvm/IR/DerivedTypes.h"
 #include "llvm/IR/Function.h"
 #include "llvm/IR/GlobalVariable.h"
 #include "llvm/IR/IRBuilder.h"
@@ -341,7 +342,60 @@ namespace llvm::obf {
 	/// Opaque s_0: volatile .init_array seed mixed with a live opaque zero so
 	/// the value equals @p Expected at runtime and is not a compile-time
 	/// constant under -O2 / constant propagation.
+	/// When @p DecodePoly is set, SeedGV holds P(Expected) rather than the
+	/// raw expected word; the inverse permutation runs on the volatile loads.
 	Value* emitOpaqueInitialState(IRBuilder<>& B, Function& F,
-		GlobalVariable* SeedGV, uint64_t Expected, Rng& R, const Twine& Tag);
+		GlobalVariable* SeedGV, uint64_t Expected, Rng& R, const Twine& Tag,
+		const PermPoly* DecodePoly = nullptr);
+
+	/// noinline helper that inverts P on an encoded seed word. Kept out of the
+	/// caller so stateful indbr/flattening do not exhaust the IR budget.
+	Function* getOrCreateSeedDecoder(Module& M, const PermPoly& Poly,
+		StringRef Name);
+
+	/// Readable share words whose nonlinear mix reconstructs P(EntryExpected).
+	/// The raw expected 64-bit value is never stored in the share initializer.
+	struct HardenedSeedBundle {
+		GlobalVariable* SeedGV = nullptr;
+		GlobalVariable* ShareGV = nullptr;
+		PermPoly Poly;
+		uint64_t EntryExpected = 0;
+		uint64_t EncodedSeed = 0;
+		uint64_t AnchorDelta = 24;
+	};
+
+	HardenedSeedBundle makeHardenedSeedBundle(Module& M, uint64_t EntryExpected,
+		Rng& R, StringRef SeedName, StringRef ShareName);
+
+	/// Volatile-load shares from readable .data, mix with an ASLR-invariant
+	/// anchor delta, and return P(EntryExpected). Never reads .text.
+	Value* emitReconstructEncodedSeed(IRBuilder<>& B, HardenedSeedBundle& S,
+		const Twine& Tag);
+
+	/// Per-function table of 2-share encodings for K_B / fix[edge]. Decode
+	/// uses volatile loads plus a volatile pin (the encoded runtime seed).
+	struct ObfKey64Table {
+		static constexpr unsigned Capacity = 8192;
+
+		Module* M = nullptr;
+		GlobalVariable* GV = nullptr;
+		GlobalVariable* PinGV = nullptr;
+		ArrayType* Ty = nullptr;
+		Function* Decoder = nullptr;
+		SmallVector<uint64_t, 64> Words;
+		uint64_t PinPost = 0;
+		unsigned Rot = 17;
+		uint64_t MixMul = 0x9E3779B97F4A7C15ull;
+		bool Finalized = false;
+
+		void init(Module& Mod, StringRef Name, GlobalVariable* Pin,
+			uint64_t PinAfterCtor, Rng& R);
+		Value* materialize(IRBuilder<>& B, uint64_t C, Rng& R, const Twine& Tag);
+		void finalize(Rng& R);
+	};
+
+	uint64_t mixRuntimePin64(uint64_t Pin, unsigned Rot, uint64_t MixMul);
+	Value* mixRuntimePin64IR(IRBuilder<>& B, Value* Pin, unsigned Rot,
+		uint64_t MixMul, const Twine& Tag);
 
 } // namespace llvm::obf

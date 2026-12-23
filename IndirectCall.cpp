@@ -205,6 +205,9 @@ static bool isEligibleCallee(Function *Callee, bool AllowDSOLocal,
                              bool IncludeExternal) {
   if (!Callee || Callee->isIntrinsic() || isICallHelper(*Callee))
     return false;
+  if (Callee->getName().starts_with(".obf.sdec.") ||
+      Callee->getName().starts_with(".obf.kdec."))
+    return false;
   if (Callee->hasAvailableExternallyLinkage() || Callee->isVarArg())
     return false;
   if (Callee->getAddressSpace() != 0)

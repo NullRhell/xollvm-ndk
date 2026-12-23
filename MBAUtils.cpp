@@ -15,6 +15,7 @@
 #include "llvm/ADT/Statistic.h"
 #include "llvm/ADT/StringRef.h"
 #include "llvm/Analysis/ValueTracking.h"
+#include "llvm/IR/Attributes.h"
 #include "llvm/IR/Constants.h"
 #include "llvm/IR/DerivedTypes.h"
 #include "llvm/IR/Function.h"
@@ -22,6 +23,7 @@
 #include "llvm/IR/Instructions.h"
 #include "llvm/IR/Module.h"
 #include "llvm/Support/Alignment.h"
+#include "llvm/Support/Casting.h"
 #include "llvm/Support/LineIterator.h"
 #include "llvm/Support/MemoryBuffer.h"
 #include "llvm/Support/raw_ostream.h"
@@ -1386,11 +1388,13 @@ Value* llvm::obf::stateKeyIR(IRBuilder<>& B, Value* SOut, const ChainMixKeys& K)
 }
 
 Value* llvm::obf::emitOpaqueInitialState(IRBuilder<>& B, Function& F,
-	GlobalVariable* SeedGV, uint64_t Expected, Rng& R, const Twine& Tag) {
+	GlobalVariable* SeedGV, uint64_t Expected, Rng& R, const Twine& Tag,
+	const PermPoly* DecodePoly) {
 	IntegerType* I64 = B.getInt64Ty();
-	// Convention: the .init_array constructor volatile-stores `Expected` into
-	// SeedGV. The function body never materializes Expected as a naked
-	// immediate; it rebuilds s_0 from two volatile loads plus live zeros.
+	// Convention: the .init_array constructor reconstructs P(Expected) from
+	// readable share words and volatile-stores that encoding into SeedGV.
+	// The function body never materializes Expected as a naked immediate; it
+	// inverts the permutation on two volatile loads and mixes live zeros.
 	Value* Seed = ConstantInt::get(I64, R.u64());
 	Value* Seed2 = Seed;
 	if (SeedGV) {
@@ -1402,6 +1406,13 @@ Value* llvm::obf::emitOpaqueInitialState(IRBuilder<>& B, Function& F,
 		L2->setVolatile(true);
 		L2->setAlignment(Align(8));
 		Seed2 = L2;
+		if (DecodePoly) {
+			Function* Dec = getOrCreateSeedDecoder(
+				*F.getParent(), *DecodePoly,
+				(Twine(".obf.sdec.") + SeedGV->getName()).str());
+			Seed = B.CreateCall(Dec, Seed, (Tag + ".dec").str());
+			Seed2 = B.CreateCall(Dec, Seed2, (Tag + ".dec2").str());
+		}
 	}
 	Value* Z = liveNonlinearZeroIR(B, Seed, Seed2);
 	if (!Z)
@@ -1480,4 +1491,212 @@ Value* MbaUtils::hardenLiveNonlinear(IRBuilder<>& B, Value* V, Value* LiveA,
 		}
 	}
 	return Out;
+}
+
+static uint64_t rotl64Const(uint64_t X, unsigned R) {
+	R &= 63u;
+	if (!R)
+		return X;
+	return (X << R) | (X >> (64u - R));
+}
+
+uint64_t llvm::obf::mixRuntimePin64(uint64_t Pin, unsigned Rot, uint64_t MixMul) {
+	unsigned R = Rot & 63u;
+	if (!R)
+		R = 17;
+	uint64_t X = Pin ^ rotl64Const(Pin, R);
+	X *= (MixMul | 1ull);
+	X ^= X >> 29;
+	return X;
+}
+
+Value* llvm::obf::mixRuntimePin64IR(IRBuilder<>& B, Value* Pin, unsigned Rot,
+	uint64_t MixMul, const Twine& Tag) {
+	IntegerType* I64 = B.getInt64Ty();
+	unsigned R = Rot & 63u;
+	if (!R)
+		R = 17;
+	Value* RotL = B.CreateOr(
+		B.CreateShl(Pin, ConstantInt::get(I64, R), (Tag + ".shl").str()),
+		B.CreateLShr(Pin, ConstantInt::get(I64, 64u - R), (Tag + ".shr").str()),
+		(Tag + ".rot").str());
+	Value* X = B.CreateXor(Pin, RotL, (Tag + ".xr").str());
+	X = B.CreateMul(X, ConstantInt::get(I64, MixMul | 1ull), (Tag + ".mul").str());
+	return B.CreateXor(X, B.CreateLShr(X, ConstantInt::get(I64, 29),
+		(Tag + ".s29").str()), (Tag + ".mix").str());
+}
+
+static void markHardenedGlobal(GlobalVariable* G) {
+	G->setAlignment(Align(8));
+	G->setUnnamedAddr(GlobalValue::UnnamedAddr::None);
+	G->setDSOLocal(true);
+}
+
+Function* llvm::obf::getOrCreateSeedDecoder(Module& M, const PermPoly& Poly,
+	StringRef Name) {
+	if (Function* Existing = M.getFunction(Name))
+		return Existing;
+	LLVMContext& C = M.getContext();
+	IntegerType* I64 = Type::getInt64Ty(C);
+	Function* Dec = Function::Create(FunctionType::get(I64, {I64}, false),
+		GlobalValue::PrivateLinkage, Name, M);
+	Dec->addFnAttr(Attribute::NoUnwind);
+	Dec->addFnAttr(Attribute::NoInline);
+	Dec->setDSOLocal(true);
+	markObfGenerated(*Dec);
+	BasicBlock* EB = BasicBlock::Create(C, "entry", Dec);
+	IRBuilder<> B(EB);
+	Value* Out = invertPermPolyIR(B, Dec->getArg(0), Poly);
+	B.CreateRet(Out);
+	return Dec;
+}
+
+HardenedSeedBundle llvm::obf::makeHardenedSeedBundle(Module& M,
+	uint64_t EntryExpected, Rng& R, StringRef SeedName, StringRef ShareName) {
+	HardenedSeedBundle S;
+	LLVMContext& C = M.getContext();
+	IntegerType* I64 = Type::getInt64Ty(C);
+	S.EntryExpected = EntryExpected;
+	S.Poly = makePermPoly(R, 64);
+	S.EncodedSeed = evalPermPoly(EntryExpected, S.Poly);
+	S.AnchorDelta = 24; // &Share[3] - &Share[0] on i64 elements
+
+	ArrayType* ShareTy = ArrayType::get(I64, 4);
+	uint64_t Sh0 = R.u64();
+	uint64_t Sh1 = R.u64();
+	// mix = Sh0 ^ Sh1 ^ Sh2 ^ delta  == EncodedSeed
+	uint64_t Sh2 = S.EncodedSeed ^ Sh0 ^ Sh1 ^ S.AnchorDelta;
+	uint64_t AnchorB = R.u64() | 1ull;
+	Constant* ShareInit = ConstantArray::get(ShareTy, {
+		ConstantInt::get(I64, Sh0),
+		ConstantInt::get(I64, Sh1),
+		ConstantInt::get(I64, Sh2),
+		ConstantInt::get(I64, AnchorB),
+	});
+	S.ShareGV = new GlobalVariable(M, ShareTy, /*isConstant=*/false,
+		GlobalValue::PrivateLinkage, ShareInit, ShareName);
+	markHardenedGlobal(S.ShareGV);
+
+	S.SeedGV = new GlobalVariable(M, I64, /*isConstant=*/false,
+		GlobalValue::PrivateLinkage, ConstantInt::get(I64, 0), SeedName);
+	markHardenedGlobal(S.SeedGV);
+	return S;
+}
+
+Value* llvm::obf::emitReconstructEncodedSeed(IRBuilder<>& B,
+	HardenedSeedBundle& S, const Twine& Tag) {
+	IntegerType* I64 = B.getInt64Ty();
+	ArrayType* ShareTy = cast<ArrayType>(S.ShareGV->getValueType());
+	Value* Zero = ConstantInt::get(I64, 0);
+	auto gep = [&](unsigned Idx, const Twine& Name) {
+		return B.CreateInBoundsGEP(ShareTy, S.ShareGV,
+			{Zero, ConstantInt::get(I64, Idx)}, Name.str());
+	};
+	auto vload = [&](Value* Ptr, const Twine& Name) {
+		LoadInst* L = B.CreateLoad(I64, Ptr, Name.str());
+		L->setVolatile(true);
+		L->setAlignment(Align(8));
+		return L;
+	};
+	Value* P0 = gep(0, Tag + ".p0");
+	Value* P3 = gep(3, Tag + ".p3");
+	Value* Delta = B.CreateSub(B.CreatePtrToInt(P3, I64, (Tag + ".a3").str()),
+		B.CreatePtrToInt(P0, I64, (Tag + ".a0").str()), (Tag + ".delta").str());
+	Value* V0 = vload(P0, Tag + ".s0");
+	Value* V1 = vload(gep(1, Tag + ".p1"), Tag + ".s1");
+	Value* V2 = vload(gep(2, Tag + ".p2"), Tag + ".s2");
+	Value* Mix = B.CreateXor(V0, V1, (Tag + ".x01").str());
+	Mix = B.CreateXor(Mix, V2, (Tag + ".x2").str());
+	return B.CreateXor(Mix, Delta, (Tag + ".enc").str());
+}
+
+void llvm::obf::ObfKey64Table::init(Module& Mod, StringRef Name,
+	GlobalVariable* Pin, uint64_t PinAfterCtor, Rng& R) {
+	M = &Mod;
+	PinGV = Pin;
+	PinPost = PinAfterCtor;
+	Rot = 1u + static_cast<unsigned>(R.range(63));
+	MixMul = R.u64() | 1ull;
+	IntegerType* I64 = Type::getInt64Ty(Mod.getContext());
+	Ty = ArrayType::get(I64, Capacity);
+	// Keep the placeholder initializer compact: a zeroinitializer is enough
+	// until finalize() writes the real share words.
+	GV = new GlobalVariable(Mod, Ty, /*isConstant=*/false,
+		GlobalValue::PrivateLinkage, Constant::getNullValue(Ty), Name);
+	markHardenedGlobal(GV);
+	Words.clear();
+	Finalized = false;
+
+	IntegerType* I32 = Type::getInt32Ty(Mod.getContext());
+	Decoder = Function::Create(FunctionType::get(I64, {I32}, false),
+		GlobalValue::PrivateLinkage, (Twine(".obf.kdec.") + Name).str(), Mod);
+	Decoder->addFnAttr(Attribute::NoUnwind);
+	Decoder->addFnAttr(Attribute::NoInline);
+	Decoder->setDSOLocal(true);
+	markObfGenerated(*Decoder);
+	BasicBlock* EB = BasicBlock::Create(Mod.getContext(), "entry", Decoder);
+	IRBuilder<> DB(EB);
+	Value* Slot = Decoder->getArg(0);
+	Value* Slot64 = DB.CreateZExt(Slot, I64, "kdec.slot");
+	Value* IdxA = DB.CreateShl(Slot64, ConstantInt::get(I64, 1), "kdec.ia");
+	Value* IdxB = DB.CreateAdd(IdxA, ConstantInt::get(I64, 1), "kdec.ib");
+	Value* Zero = ConstantInt::get(I64, 0);
+	auto loadIdx = [&](Value* Idx, const Twine& LoadName) {
+		Value* Ptr = DB.CreateInBoundsGEP(Ty, GV, {Zero, Idx},
+			(LoadName + ".p").str());
+		LoadInst* L = DB.CreateLoad(I64, Ptr, LoadName.str());
+		L->setVolatile(true);
+		L->setAlignment(Align(8));
+		return L;
+	};
+	Value* A = loadIdx(IdxA, "kdec.a");
+	Value* Bv = loadIdx(IdxB, "kdec.b");
+	LoadInst* PinL = DB.CreateLoad(I64, PinGV, "kdec.pin");
+	PinL->setVolatile(true);
+	PinL->setAlignment(Align(8));
+	LoadInst* PinL2 = DB.CreateLoad(I64, PinGV, "kdec.pin2");
+	PinL2->setVolatile(true);
+	PinL2->setAlignment(Align(8));
+	Value* MixV = mixRuntimePin64IR(DB, PinL, Rot, MixMul, "kdec.pm");
+	Value* Out = DB.CreateXor(A, Bv, "kdec.ab");
+	Out = DB.CreateXor(Out, MixV, "kdec.unmix");
+	Value* Z = liveNonlinearZeroIR(DB, PinL, PinL2);
+	if (Z)
+		Out = DB.CreateXor(Out, Z, "kdec.z");
+	DB.CreateRet(DB.CreateFreeze(Out, "kdec.k"));
+}
+
+Value* llvm::obf::ObfKey64Table::materialize(IRBuilder<>& B, uint64_t C, Rng& R,
+	const Twine& Tag) {
+	IntegerType* I64 = B.getInt64Ty();
+	if (!GV || !PinGV)
+		return ConstantInt::get(I64, C);
+	unsigned Slot = static_cast<unsigned>(Words.size() / 2);
+	if ((Slot + 1u) * 2u > Capacity)
+		return ConstantInt::get(I64, C);
+
+	uint64_t ShareA = R.u64();
+	uint64_t Mix = mixRuntimePin64(PinPost, Rot, MixMul);
+	uint64_t ShareB = C ^ ShareA ^ Mix;
+	Words.push_back(ShareA);
+	Words.push_back(ShareB);
+
+	if (!Decoder)
+		return ConstantInt::get(I64, C);
+	Value* SlotV = ConstantInt::get(Type::getInt32Ty(B.getContext()), Slot);
+	return B.CreateCall(Decoder, SlotV, (Tag + ".k").str());
+}
+
+void llvm::obf::ObfKey64Table::finalize(Rng& R) {
+	if (!GV || Finalized)
+		return;
+	IntegerType* I64 = Type::getInt64Ty(M->getContext());
+	SmallVector<Constant*, 64> Init;
+	Init.reserve(Capacity);
+	for (uint64_t W : Words)
+		Init.push_back(ConstantInt::get(I64, W));
+	while (Init.size() < Capacity)
+		Init.push_back(ConstantInt::get(I64, R.u64()));
+	GV->setInitializer(ConstantArray::get(Ty, Init));
+	Finalized = true;
 }
