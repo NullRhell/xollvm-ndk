@@ -170,6 +170,10 @@ def aarch64_checks(clang: str, opt: str, plugin: str, objdump: str,
                 ".obf.indbr.t." in line
                 or ".obf.indbr.m." in line
                 or ".obf.indbr.s." in line
+                or ".obf.indbr.sh." in line
+                or ".obf.indbr.k." in line
+                or ".obf.sdec." in line
+                or ".obf.kdec." in line
                 or re.search(r"\bmulti_branch\b", line)
             )
             if not allowed:
