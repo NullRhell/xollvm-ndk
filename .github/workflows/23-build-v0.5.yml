@@ -1,0 +1,303 @@
+name: "Build • v0.5 • LLVM 21 / NDK r30"
+
+# Release the current Archaic branch state as v0.5.0.
+# A push whose commit message contains [release-0.5] publishes after all
+# toolchain jobs, the Windows NDK r30 build, and the full Android Studio NDK
+# package succeed. Manual runs build artifacts only.
+on:
+  push:
+    branches: [Archaic]
+  workflow_dispatch:
+
+concurrency:
+  group: build-0-5-toolchains-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+env:
+  # Official stable Android NDK r30 Windows zip, verified against
+  # https://dl.google.com/android/repository/repository2-3.xml (ndk;30.0.16248370)
+  # and HTTP 200 from dl.google.com. Ships LLVM 21 (clang-r574158c).
+  ANDROID_NDK_R30_WINDOWS_URL: https://dl.google.com/android/repository/android-ndk-r30-windows.zip
+  ANDROID_NDK_R30_REVISION: "30.0.16248370"
+
+jobs:
+  build21:
+    uses: ./.github/workflows/10-build-reusable.yml
+    with:
+      llvm_major: '21'
+      llvm_ref: 'llvmorg-21.1.8'
+
+  build-ndk:
+    uses: ./.github/workflows/11-build-windows-ndk-r30.yml
+
+  package-full-windows-ndk:
+    name: package / full Windows Android NDK r30
+    needs: build-ndk
+    runs-on: windows-2022
+    timeout-minutes: 120
+    steps:
+      - name: Download official Android NDK r30 for Windows
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $url = '${{ env.ANDROID_NDK_R30_WINDOWS_URL }}'
+          Write-Host "Downloading $url"
+          curl.exe -fL --retry 4 --retry-delay 4 -o android-ndk-r30-windows.zip $url
+          if ($LASTEXITCODE -ne 0) { throw "Failed to download official NDK r30 Windows zip" }
+          if (-not (Test-Path android-ndk-r30-windows.zip)) {
+            throw "Official NDK zip was not downloaded"
+          }
+          $zip = Get-Item android-ndk-r30-windows.zip
+          Write-Host ("NDK zip size: {0:N0} bytes" -f $zip.Length)
+          if ($zip.Length -lt 500MB) {
+            throw "Official NDK zip is unexpectedly small: $($zip.Length) bytes"
+          }
+
+      - name: Download xOLLVM Windows NDK GNU-triple toolchain
+        uses: actions/download-artifact@v4
+        with:
+          name: xollvm-windows-llvm21-ndk-gnu-triple
+          path: xollvm-artifact
+
+      - name: Assemble complete NDK with xOLLVM overlay
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+
+          $sevenZip = '7z'
+          if (-not (Get-Command $sevenZip -ErrorAction SilentlyContinue)) {
+            $sevenZip = 'C:\Program Files\7-Zip\7z.exe'
+          }
+
+          New-Item -ItemType Directory -Force -Path ndk-extract, xollvm-install | Out-Null
+          & $sevenZip x -y -ondk-extract android-ndk-r30-windows.zip | Out-Host
+          if ($LASTEXITCODE -ne 0) { throw "Failed to extract official NDK zip" }
+
+          $artifact = Get-ChildItem xollvm-artifact -Filter '*.7z' | Select-Object -First 1
+          if (-not $artifact) { throw "xOLLVM NDK GNU-triple artifact .7z is missing" }
+          & $sevenZip x -y -oxollvm-install $artifact.FullName | Out-Host
+          if ($LASTEXITCODE -ne 0) { throw "Failed to extract xOLLVM toolchain artifact" }
+
+          $ndkRoot = Join-Path (Get-Location) 'ndk-extract\android-ndk-r30'
+          if (-not (Test-Path $ndkRoot)) {
+            $found = Get-ChildItem ndk-extract -Directory | Select-Object -First 1
+            if (-not $found) { throw "Extracted NDK root folder is missing" }
+            $ndkRoot = $found.FullName
+          }
+
+          $prebuilt = Join-Path $ndkRoot 'toolchains\llvm\prebuilt\windows-x86_64'
+          $ndkBin = Join-Path $prebuilt 'bin'
+          $ndkClang = Join-Path $prebuilt 'lib\clang\21'
+          $srcBin = Join-Path (Get-Location) 'xollvm-install\bin'
+          $srcClang = Join-Path (Get-Location) 'xollvm-install\lib\clang\21'
+
+          foreach ($required in @(
+              (Join-Path $ndkRoot 'source.properties'),
+              (Join-Path $ndkRoot 'build\cmake\android.toolchain.cmake'),
+              (Join-Path $ndkBin 'clang.exe'),
+              (Join-Path $ndkBin 'clang++.exe'),
+              (Join-Path $ndkBin 'ld.lld.exe'),
+              (Join-Path $ndkBin 'llvm-ar.exe'),
+              (Join-Path $ndkBin 'llvm-strip.exe'),
+              (Join-Path $ndkClang 'lib\linux'),
+              (Join-Path $srcBin 'clang.exe'),
+              (Join-Path $srcBin 'clang++.exe'),
+              (Join-Path $srcBin 'opt.exe'),
+              (Join-Path $srcBin 'llvm-objcopy.exe'),
+              (Join-Path $srcClang 'include')
+            )) {
+            if (-not (Test-Path $required)) { throw "Required path missing before overlay: $required" }
+          }
+
+          $runtimeBefore = @(Get-ChildItem (Join-Path $ndkClang 'lib\linux') -Recurse -File)
+          if ($runtimeBefore.Count -lt 20) {
+            throw "Android runtime libs under lib/clang/21/lib/linux look incomplete before overlay"
+          }
+          Write-Host "Android runtime libs before overlay: $($runtimeBefore.Count)"
+
+          foreach ($exe in @('clang.exe', 'clang++.exe', 'clang-cl.exe', 'opt.exe', 'llvm-objcopy.exe')) {
+            $src = Join-Path $srcBin $exe
+            if (Test-Path $src) {
+              Copy-Item $src (Join-Path $ndkBin $exe) -Force
+              Write-Host "Overlaid $exe"
+            } elseif ($exe -in @('clang.exe', 'clang++.exe', 'opt.exe', 'llvm-objcopy.exe')) {
+              throw "Built toolchain is missing $exe"
+            }
+          }
+
+          # Overlay Clang resource headers only. Never replace or delete
+          # compiler-rt / Android runtime libraries under lib/clang/21/lib/.
+          $srcInclude = Join-Path $srcClang 'include'
+          $dstInclude = Join-Path $ndkClang 'include'
+          New-Item -ItemType Directory -Force -Path $dstInclude | Out-Null
+          Copy-Item (Join-Path $srcInclude '*') $dstInclude -Recurse -Force
+          Write-Host "Overlaid Clang 21 resource headers"
+
+          $runtimeAfter = @(Get-ChildItem (Join-Path $ndkClang 'lib\linux') -Recurse -File)
+          if ($runtimeAfter.Count -ne $runtimeBefore.Count) {
+            throw "Android runtime lib count changed during overlay: $($runtimeBefore.Count) -> $($runtimeAfter.Count)"
+          }
+          Write-Host "Android runtime libs after overlay: $($runtimeAfter.Count)"
+
+          $builtMd5 = (Get-FileHash (Join-Path $srcBin 'clang++.exe') -Algorithm MD5).Hash
+          $assembledMd5 = (Get-FileHash (Join-Path $ndkBin 'clang++.exe') -Algorithm MD5).Hash
+          Write-Host "built clang++.exe MD5: $builtMd5"
+          Write-Host "assembled clang++.exe MD5: $assembledMd5"
+          if ($builtMd5 -ne $assembledMd5) {
+            throw "Assembled NDK clang++.exe MD5 does not match the xOLLVM build"
+          }
+
+          $props = Get-Content (Join-Path $ndkRoot 'source.properties') -Raw
+          Write-Host $props
+          if ($props -notmatch 'Pkg.ReleaseName\s*=\s*r30') {
+            throw "source.properties does not identify NDK r30"
+          }
+          if ($props -notmatch [regex]::Escape('${{ env.ANDROID_NDK_R30_REVISION }}')) {
+            throw "source.properties revision is not ${{ env.ANDROID_NDK_R30_REVISION }}"
+          }
+
+          foreach ($keep in @(
+              (Join-Path $ndkRoot 'source.properties'),
+              (Join-Path $ndkRoot 'build\cmake\android.toolchain.cmake'),
+              (Join-Path $prebuilt 'sysroot'),
+              (Join-Path $ndkBin 'ld.lld.exe'),
+              (Join-Path $ndkBin 'llvm-ar.exe'),
+              (Join-Path $ndkBin 'llvm-strip.exe'),
+              (Join-Path $ndkBin 'clang++.exe'),
+              (Join-Path $ndkClang 'lib\linux\aarch64')
+            )) {
+            if (-not (Test-Path $keep)) { throw "Assembled NDK is missing $keep" }
+          }
+
+          Write-Host "=== clang++.exe --version ==="
+          $version = & (Join-Path $ndkBin 'clang++.exe') --version 2>&1 | Out-String
+          Write-Host $version
+          if ($version -notmatch 'clang version 21\.') {
+            throw "Assembled clang++.exe is not Clang 21.x"
+          }
+          if ($version -notmatch 'Target:\s*x86_64-w64-windows-gnu') {
+            throw "Assembled clang++.exe default target is not x86_64-w64-windows-gnu"
+          }
+
+          $smokeDir = Join-Path (Get-Location) 'ndk-smoke'
+          New-Item -ItemType Directory -Force -Path $smokeDir | Out-Null
+          @'
+          int add(int a, int b) { return a + b; }
+          '@ | Set-Content -Path (Join-Path $smokeDir 'smoke.c') -Encoding ascii
+
+          $clang = Join-Path $ndkBin 'clang.exe'
+          $obj = Join-Path $smokeDir 'smoke.o'
+          $lib = Join-Path $smokeDir 'libsmoke.so'
+          & $clang --target=aarch64-linux-android24 -fPIC -c (Join-Path $smokeDir 'smoke.c') -o $obj
+          if ($LASTEXITCODE -ne 0) { throw "Assembled NDK failed to compile aarch64-linux-android24 smoke test" }
+          & $clang --target=aarch64-linux-android24 -shared $obj -o $lib
+          if ($LASTEXITCODE -ne 0) { throw "Assembled NDK failed to link aarch64-linux-android24 smoke test" }
+          if (-not (Test-Path $lib)) { throw "Android smoke-test shared library was not produced" }
+          Write-Host "Android aarch64-linux-android24 smoke test succeeded"
+
+          "NDK_ROOT=$ndkRoot" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Compress complete NDK
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $sevenZip = '7z'
+          if (-not (Get-Command $sevenZip -ErrorAction SilentlyContinue)) {
+            $sevenZip = 'C:\Program Files\7-Zip\7z.exe'
+          }
+
+          $archiveName = 'xollvm-android-ndk-r30-windows-x86_64-v0.5.0.7z'
+          $workspace = (Get-Location).Path
+          $archive = Join-Path $workspace $archiveName
+          $ndkParent = Join-Path $workspace 'ndk-extract'
+          if (-not (Test-Path (Join-Path $ndkParent 'android-ndk-r30'))) {
+            throw "Assembled NDK folder is missing under $ndkParent"
+          }
+
+          Push-Location $ndkParent
+          try {
+            & $sevenZip a -t7z -m0=lzma2 -mx=5 -mmt=on $archive 'android-ndk-r30'
+            if ($LASTEXITCODE -ne 0) { throw "7z compression of the complete NDK failed" }
+          } finally {
+            Pop-Location
+          }
+
+          $item = Get-Item $archive
+          $limitBytes = 2000 * 1MB
+          Write-Host ("Archive size: {0:N0} bytes ({1:N2} MiB)" -f $item.Length, ($item.Length / 1MB))
+          if ($item.Length -ge $limitBytes) {
+            Write-Host "Archive exceeds 2000 MiB; splitting into 1900 MiB volumes"
+            Remove-Item $archive -Force
+            Push-Location $ndkParent
+            try {
+              & $sevenZip a -t7z -m0=lzma2 -mx=5 -mmt=on -v1900m $archive 'android-ndk-r30'
+              if ($LASTEXITCODE -ne 0) { throw "7z split compression of the complete NDK failed" }
+            } finally {
+              Pop-Location
+            }
+            $parts = @(Get-ChildItem -Path $workspace -Filter "$archiveName*")
+            if ($parts.Count -lt 2) { throw "Expected split NDK archive volumes" }
+            foreach ($part in $parts) {
+              if ($part.Length -ge (2GB)) {
+                throw "Split volume $($part.Name) is still >= 2 GiB"
+              }
+            }
+          } else {
+            & $sevenZip t $archive | Out-Host
+            if ($LASTEXITCODE -ne 0) { throw "7z integrity test of the complete NDK failed" }
+          }
+
+          Get-ChildItem -Path $workspace -Filter "$archiveName*" |
+            Select-Object Name, Length | Format-Table -AutoSize
+
+      - name: Upload complete Windows NDK package
+        uses: actions/upload-artifact@v4
+        with:
+          name: xollvm-android-ndk-r30-windows-x86_64-v0.5.0
+          path: xollvm-android-ndk-r30-windows-x86_64-v0.5.0.7z*
+          retention-days: 14
+          if-no-files-found: error
+
+  publish:
+    name: Publish Build 0.5 release
+    if: github.event_name == 'push' && contains(github.event.head_commit.message, '[release-0.5]')
+    needs: [build21, build-ndk, package-full-windows-ndk]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout release notes
+        uses: actions/checkout@v4
+
+      - name: Download all build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Generate SHA-256 manifest
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$(find artifacts -maxdepth 1 -type f -print -quit)"
+          cd artifacts
+          find . -maxdepth 1 -type f ! -name SHA256SUMS.txt -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          ls -lh
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v0.5.0
+          target_commitish: ${{ github.sha }}
+          name: "xOLLVM Build 0.5 — LLVM 21.1.8 / NDK r30"
+          body_path: .github/RELEASE_NOTES_v0.5.md
+          draft: false
+          prerelease: false
+          files: artifacts/*
+          fail_on_unmatched_files: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

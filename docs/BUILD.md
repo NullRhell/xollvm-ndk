@@ -2,25 +2,25 @@
 
 Este guia cobre a linha **LLVM 21.1.8** da branch `Archaic`, incluindo builds de host, integração com Android NDK r30 e execução no Termux.
 
-## 1. Matriz de toolchains — Build 0.4
+## 1. Matriz de toolchains — Build 0.5
 
-A Build 0.4 compila o commit de lançamento da branch `Archaic`, usando LLVM 21.1.8 e a configuração Windows/Android NDK r30. Além dos toolchains host e plugins, o workflow monta o Android NDK r30 completo para Windows, pronto para o Android Studio.
+A Build 0.5 compila o commit de lançamento da branch `Archaic`, usando LLVM 21.1.8 e a configuração Windows/Android NDK r30. Além dos toolchains host e plugins, o workflow monta o Android NDK r30 completo para Windows, pronto para o Android Studio.
 
 | Plataforma | Workflow | Artefato |
 |---|---|---|
-| Windows x64 | [Build 0.4](../.github/workflows/22-build-v0.4.yml) | Clang + opt + llvm-objcopy com xOLLVM integrado |
-| Linux x86_64 | [Build 0.4](../.github/workflows/22-build-v0.4.yml) | Clang + opt + llvm-objcopy com xOLLVM integrado |
-| Linux ARM64 | [Build 0.4](../.github/workflows/22-build-v0.4.yml) | Clang + opt + llvm-objcopy com xOLLVM integrado |
-| macOS ARM64 | [Build 0.4](../.github/workflows/22-build-v0.4.yml) | Clang + opt + llvm-objcopy com xOLLVM integrado |
-| Windows / Android NDK r30 | [Build 0.4 — Windows NDK](../.github/workflows/11-build-windows-ndk-r30.yml) | Toolchain Windows com triple padrão GNU |
-| Android NDK r30 completo (Windows) | [Build 0.4](../.github/workflows/22-build-v0.4.yml) | `xollvm-android-ndk-r30-windows-x86_64-v0.4.0.7z` |
-| Plugins carregáveis | [Build 0.4](../.github/workflows/22-build-v0.4.yml) | Linux x86_64 e macOS ARM64 |
+| Windows x64 | [Build 0.5](../.github/workflows/23-build-v0.5.yml) | Clang + opt + llvm-objcopy com xOLLVM integrado |
+| Linux x86_64 | [Build 0.5](../.github/workflows/23-build-v0.5.yml) | Clang + opt + llvm-objcopy com xOLLVM integrado |
+| Linux ARM64 | [Build 0.5](../.github/workflows/23-build-v0.5.yml) | Clang + opt + llvm-objcopy com xOLLVM integrado |
+| macOS ARM64 | [Build 0.5](../.github/workflows/23-build-v0.5.yml) | Clang + opt + llvm-objcopy com xOLLVM integrado |
+| Windows / Android NDK r30 | [Build 0.5 — Windows NDK](../.github/workflows/11-build-windows-ndk-r30.yml) | Toolchain Windows com triple padrão GNU |
+| Android NDK r30 completo (Windows) | [Build 0.5](../.github/workflows/23-build-v0.5.yml) | `xollvm-android-ndk-r30-windows-x86_64-v0.5.0.7z` |
+| Plugins carregáveis | [Build 0.5](../.github/workflows/23-build-v0.5.yml) | Linux x86_64 e macOS ARM64 |
 
-### Release v0.4.0
+### Release v0.5.0
 
-A release é publicada quando o commit enviado à branch `Archaic` contém `[release-0.4]` e todos os jobs de toolchain, NDK e empacotamento terminam com sucesso. Ela reúne os pacotes, plugins, o NDK completo e `SHA256SUMS.txt`. As builds 0.2/0.3 e as releases `v0.2.0`/`v0.3.0` permanecem preservadas.
+A release é publicada quando o commit enviado à branch `Archaic` contém `[release-0.5]` e todos os jobs de toolchain, NDK e empacotamento terminam com sucesso. Ela reúne os pacotes, plugins, o NDK completo e `SHA256SUMS.txt`. As builds 0.2/0.3/0.4 e as releases `v0.2.0`/`v0.3.0`/`v0.4.0` permanecem preservadas.
 
-No Android Studio, extraia o `.7z` e aponte `android { ndkPath = "..." }` ou `ndk.dir` em `local.properties` para a pasta `android-ndk-r30`. Consulte `.github/RELEASE_NOTES_v0.4.md`.
+No Android Studio, extraia o `.7z` e aponte `android { ndkPath = "..." }` ou `ndk.dir` em `local.properties` para a pasta `android-ndk-r30`. Consulte `.github/RELEASE_NOTES_v0.5.md`.
 
 ## Matriz anterior — Build 0.2
 

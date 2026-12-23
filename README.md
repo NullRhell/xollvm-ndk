@@ -31,7 +31,8 @@ A linha de desenvolvimento documentada nesta página está na branch **[Archaic]
 | Android NDK de referência | `r30` |
 | Build 0.2 | [Release `v0.2.0`](https://github.com/YanRhell/xollvm-ndk/releases/tag/v0.2.0) |
 | Build 0.3 | [Release `v0.3.0`](https://github.com/YanRhell/xollvm-ndk/releases/tag/v0.3.0) |
-| Build 0.4 | [Workflow de compilação](https://github.com/YanRhell/xollvm-ndk/actions/workflows/22-build-v0.4.yml) |
+| Build 0.4 | [Release `v0.4.0`](https://github.com/YanRhell/xollvm-ndk/releases/tag/v0.4.0) |
+| Build 0.5 | [Workflow de compilação](https://github.com/YanRhell/xollvm-ndk/actions/workflows/23-build-v0.5.yml) |
 
 O projeto distribui toolchains integradas e plugins carregáveis. A disponibilidade de cada pacote, plataforma e arquitetura deve ser conferida nos artefatos da execução correspondente.
 
@@ -137,14 +138,21 @@ para os detalhes de elegibilidade, limitações, compatibilidade e custos.
 
 ## Builds e releases
 
-### Build 0.4 — LLVM 21 / Android NDK r30
+### Build 0.5 — LLVM 21 / Android NDK r30
 
-A Build 0.4 compila LLVM 21.1.8 com os passes endurecidos da linha `Archaic` e publica o Android NDK r30 completo para Windows, pronto para o Android Studio. A publicação de `v0.4.0` ocorre somente quando o commit em `Archaic` contém `[release-0.4]` e os jobs de toolchain, NDK e empacotamento terminam com sucesso.
+A Build 0.5 compila LLVM 21.1.8 com o `indbr` PIC, os passes novos da linha `Archaic` e publica o Android NDK r30 completo para Windows, pronto para o Android Studio. A publicação de `v0.5.0` ocorre somente quando o commit em `Archaic` contém `[release-0.5]` e os jobs de toolchain, NDK e empacotamento terminam com sucesso.
 
-- [Abrir workflow Build 0.4](https://github.com/YanRhell/xollvm-ndk/actions/workflows/22-build-v0.4.yml)
+- [Abrir workflow Build 0.5](https://github.com/YanRhell/xollvm-ndk/actions/workflows/23-build-v0.5.yml)
 - [Ver execuções do GitHub Actions](https://github.com/YanRhell/xollvm-ndk/actions?query=branch%3AArchaic)
 
 Uma execução manual do workflow compila os artefatos, mas não solicita por si só a publicação da release.
+
+### Build 0.4 — LLVM 21 / Android NDK r30
+
+A Build 0.4 permanece publicada em [`v0.4.0`](https://github.com/YanRhell/xollvm-ndk/releases/tag/v0.4.0). O workflow correspondente aceita execução manual.
+
+- [Release `v0.4.0`](https://github.com/YanRhell/xollvm-ndk/releases/tag/v0.4.0)
+- [Abrir workflow Build 0.4](https://github.com/YanRhell/xollvm-ndk/actions/workflows/22-build-v0.4.yml)
 
 ### Build 0.3 — LLVM 21 / Android NDK r30
 
