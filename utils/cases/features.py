@@ -8,6 +8,44 @@ from ._common import Registry, ann_extra
 
 
 def register(reg: Registry, **_opts) -> None:
+    _STACKOBF = "obf: stackobf(prob=100,dynamic_shift=1,scatter=1,sp_perturb=0)"
+    reg.add(
+        name="rt_stackobf", passes=["stackobf"],
+        ann_override=_STACKOBF,
+        src_override=programs.render(
+            "stackobf.locals", annotation=_STACKOBF),
+        category="feature",
+    )
+    _STACKOBF_SP = (
+        "obf: stackobf(prob=100,dynamic_shift=1,scatter=1,sp_perturb=1)"
+    )
+    reg.add(
+        name="rt_stackobf_sp_perturb", passes=["stackobf"],
+        ann_override=_STACKOBF_SP,
+        src_override=programs.render(
+            "stackobf.locals", annotation=_STACKOBF_SP),
+        category="feature",
+    )
+    # strenc is covered by utils/test_stackobf.py; the runtime harness
+    # compiles obfuscated IR without the AES key-split objects.
+    _STACKOBF_COMBO = (
+        "obf: stackobf,indbr(level=3,scope=function),"
+        "icall(level=2,scope=function),indgv(level=3,scope=function),"
+        "flattening(level=2,dispatchers=2,mba_state=1),mba,bcf,cmpobf,"
+        "vcall,fpart,outline"
+    )
+    reg.add(
+        name="rt_stackobf_combo",
+        passes=["stackobf", "indbr", "icall", "indgv", "flattening", "mba",
+                "bcf", "cmpobf", "vcall", "fpart", "outline"],
+        ann_override=_STACKOBF_COMBO,
+        src_override=programs.render(
+            "stackobf.locals", annotation=_STACKOBF_COMBO),
+        extra_opts=["--obf-ir-budget-multiplier=500"],
+        expect_no_skips=False,
+        category="feature",
+    )
+
     _FOUTLINE = "obf: foutline(prob=100,maxSites=1,minInsts=5,maxInsts=40)"
     reg.add(
         name="rt_foutline_scalar_block", passes=["foutline"],

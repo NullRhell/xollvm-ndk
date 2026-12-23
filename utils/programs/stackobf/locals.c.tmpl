@@ -1,0 +1,34 @@
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+struct Pair {{
+    int a;
+    int b;
+}};
+
+__attribute__((noinline, annotate("{annotation}")))
+int obf_target(int input, int key) {{
+    int local = input ^ key;
+    int *ptr = &local;
+    struct Pair p;
+    p.a = local + 3;
+    p.b = key - 5;
+    *ptr += p.a - p.b;
+    return *ptr + p.a;
+}}
+
+static int recurse(int n, int acc) {{
+    int slot = acc + n;
+    if (n <= 0)
+        return slot;
+    return recurse(n - 1, slot ^ 0x5a);
+}}
+
+int main(int argc, char **argv) {{
+    int input = argc > 1 ? (int)strtol(argv[1], 0, 0) : 11;
+    int key = argc > 2 ? (int)strtol(argv[2], 0, 0) : 4;
+    int result = obf_target(input, key) + recurse(5, input);
+    printf("R=%d\n", result);
+    return result & 0xFF;
+}}

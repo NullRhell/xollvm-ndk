@@ -14,6 +14,7 @@
 #include "llvm/Transforms/Obfuscator/BogusFuncs.h"
 #include "llvm/Transforms/Obfuscator/CmpObf.h"
 #include "llvm/Transforms/Obfuscator/VarSplit.h"
+#include "llvm/Transforms/Obfuscator/StackObf.h"
 #include "llvm/Transforms/Obfuscator/RodataSplit.h"
 #include "llvm/Transforms/Obfuscator/ExportStub.h"
 #include "llvm/Transforms/Obfuscator/Substitution.h"
@@ -55,7 +56,7 @@ ObfuscationPipeline::getOrderingRules() {
 		{},
 		{"constenc", "mba", "substitution", "shuffle", "structaccess",
 		 "aliasaccess", "split", "sdiff", "bbdup", "fpart", "foutline",
-		 "outline", "bogusfuncs", "cmpobf", "varsplit",
+		 "outline", "bogusfuncs", "cmpobf", "varsplit", "stackobf",
 		 "bcf", "flattening", "fw", "vcall", "icall", "indbr", "indgv",
 		 "vm", "shield", "adec", "strenc", "rodatasplit", "watermark"},
 		{}
@@ -197,7 +198,15 @@ ObfuscationPipeline::getOrderingRules() {
 	// rewrite stack slots.
 	rules["varsplit"] = PassOrderingRules{
 		{"stub", "outline"},
-		{"aliasaccess", "flattening", "shield", "adec", "watermark"},
+		{"aliasaccess", "stackobf", "flattening", "shield", "adec", "watermark"},
+		{}
+	};
+
+	// stackobf rebuilds the stack frame after local/CFG preparation so the
+	// scattered arena and dynamic SP shift survive later hardening.
+	rules["stackobf"] = PassOrderingRules{
+		{"stub", "outline", "varsplit", "aliasaccess", "bcf", "flattening"},
+		{"shield", "adec", "watermark"},
 		{}
 	};
 
@@ -278,7 +287,7 @@ ObfuscationPipeline::getOrderingRules() {
 		 "aliasaccess", "split", "sdiff", "bbdup", "fpart", "foutline",
 		 "outline", "bogusfuncs", "fw",
 		 "bcf", "flattening", "vcall", "icall", "indbr", "indgv", "vm",
-		 "shield", "adec", "strenc", "stub"},
+		 "shield", "adec", "strenc", "stub", "stackobf"},
 		{},
 		{}
 	};
@@ -629,6 +638,9 @@ void ObfuscationPipeline::buildPipeline(FunctionPassManager& FPM,
 		else if (passName == "varsplit") {
 			add(VarSplitPass(), passName, false);
 		}
+		else if (passName == "stackobf") {
+			add(StackObfPass(), passName, false);
+		}
 		else if (passName == "sdiff")
 		{
 			add(SemanticDiffusionPass(), passName, false);
@@ -783,6 +795,11 @@ std::vector<ObfPassEntry> ObfuscationPipeline::getPassEntries(
 		else if (passName == "varsplit") {
 			E.Run = [](Function& F, FunctionAnalysisManager& AM) {
 				return VarSplitPass().run(F, AM);
+				};
+		}
+		else if (passName == "stackobf") {
+			E.Run = [](Function& F, FunctionAnalysisManager& AM) {
+				return StackObfPass().run(F, AM);
 				};
 		}
 		else if (passName == "sdiff") {

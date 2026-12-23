@@ -14,7 +14,7 @@ namespace llvm::obf {
 			"strenc", "aes_stub", "sdiff", "adec", "shield", "vm", "constenc",
 			 "fmerge", "indbr", "icall", "indgv", "shuffle", "structaccess", "aliasaccess", "bbdup", "foutline",
 			 "watermark", "stub", "outline", "bogusfuncs",
-			 "cmpobf", "rodatasplit", "varsplit", "dataobf"
+			 "cmpobf", "rodatasplit", "varsplit", "dataobf", "stackobf"
 		};
 		return Ids;
 	}
@@ -91,6 +91,8 @@ namespace llvm::obf {
 			return "varsplit";
 		if (S == "dataobf" || S == "data-obf" || S == "data_obf")
 			return "dataobf";
+		if (S == "stackobf" || S == "stack-obf" || S == "stackframe")
+			return "stackobf";
 		// Unknown stays unknown (validator will reject)
 		return S;
 	}

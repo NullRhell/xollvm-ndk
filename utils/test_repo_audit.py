@@ -154,6 +154,8 @@ def check_docs(cl_opts: set[str], errors: list[str]) -> None:
         errors.append("docs/USER.md is missing the cmpobf section")
     if "### rodatasplit" not in user or "### varsplit" not in user:
         errors.append("docs/USER.md is missing rodatasplit/varsplit sections")
+    if "### stackobf" not in user:
+        errors.append("docs/USER.md is missing the stackobf section")
 
 
 def check_python(errors: list[str]) -> None:
@@ -233,6 +235,7 @@ def check_pass_ids(errors: list[str]) -> None:
         "rodatasplit",
         "varsplit",
         "dataobf",
+        "stackobf",
     ):
         if needed not in ids:
             errors.append(f"PassIds.h missing canonical id {needed}")

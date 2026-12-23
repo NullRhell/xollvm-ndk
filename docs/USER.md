@@ -60,6 +60,7 @@ O pass `aliasaccess` adiciona um slot de ponteiro local para redirecionar loads/
   - [cmpobf](#cmpobf)
   - [rodatasplit](#rodatasplit)
   - [varsplit](#varsplit)
+  - [stackobf](#stackobf)
   - [stub](#stub)
   - [fw](#fw)
   - [indbr](#indbr)
@@ -140,6 +141,7 @@ In C++ you can also use the attribute syntax:
 | Data | `rodatasplit` | `rodata-split`, `rodata_split` |
 | Data | `varsplit` | `var-split`, `var_split` |
 | Data | `dataobf` | `data-obf`, `data_obf` (enables `rodatasplit` + `varsplit`) |
+| Data | `stackobf` | `stack-obf`, `stackframe` |
 | Function structure | `fpart` | `function-partitioning`, `functionpartitioning`, `partition` |
 | Function structure | `bbdup` | `bb-dup`, `blockdup` |
 | Function structure | `stub` | `exportstub`, `export-stub`, `export_stub` |
@@ -951,6 +953,35 @@ unchanged.
 
 ```c
 __attribute__((annotate("obf: dataobf(chunks=4,prob=100,level=2)")))
+```
+
+---
+
+### stackobf
+
+Aliases: `stack-obf`, `stackframe`.
+
+Rebuilds the stack frame of eligible functions so Hex-Rays / IDA recover
+`&STACK[0x…]` slots, a dynamic SP, and scattered locals instead of a compact
+frame. A 16-byte-aligned arena (`frame_size`, default 4096) holds relocated
+entry-block allocas; each slot address is a byte GEP with a volatile-anchored
+opaque offset. `dynamic_shift=1` emits a runtime-sized `alloca` so AArch64
+lowers `sub sp, sp, xN` and keeps `x29`. `sp_perturb=1` is opt-in and only
+runs on non-EH functions without `musttail`; it stamps `"frame-pointer"="all"`.
+Naked, `available_externally`, coroutine, `va_start`, and `musttail` functions
+are skipped. Lifetime markers on relocated allocas are stripped.
+
+| Key | Default | Range | Meaning |
+|---|---:|---:|---|
+| `prob` | 100 | 0–100 | Probability (%) of applying to an eligible function. |
+| `frame_size` | 4096 | 256–16384 | Arena size in bytes; clamped and rounded to 16. |
+| `dynamic_shift` | 1 | 0–1 | Emit a volatile-sized dynamic stack allocation. |
+| `scatter` | 1 | 0–1 | Relocate eligible static entry allocas into the arena. |
+| `decoys` | 6 | 0–16 | Volatile decoy stores into unused arena slots. |
+| `sp_perturb` | 0 | 0–1 | Opt-in SP subtract/add around the body (FP required). |
+
+```c
+__attribute__((annotate("obf: stackobf(prob=100,frame_size=4096,dynamic_shift=1,scatter=1)")))
 ```
 
 ---

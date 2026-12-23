@@ -236,6 +236,9 @@ static std::string canonicalParamKey(StringRef Input) {
 		{"maxoutlines", "maxOutlines"},
 		{"mba_state", "mba_state"}, {"mbastate", "mba_state"},
 		{"rodata_split", "rodatasplit"}, {"var_split", "varsplit"},
+		{"frame_size", "framesize"}, {"framesize", "framesize"},
+		{"dynamic_shift", "dynamicshift"}, {"dynamicshift", "dynamicshift"},
+		{"sp_perturb", "spperturb"}, {"spperturb", "spperturb"},
 		{"asmprob", "asmProb"}, {"ibrprob", "ibrProb"}, {"decoyprob", "decoyProb"},
 		{"callprob", "callProb"}, {"aliasprob", "aliasProb"},
 		{"fakeloopprob", "fakeLoopProb"}, {"rdtscprob", "rdtscProb"},
@@ -479,6 +482,10 @@ bool AnnotationParser::validatePassConfig(const PassConfig& config) {
 			              "budgetmultiplier"}},
 			{"dataobf", {"chunks", "prob", "level", "budget", "budgetmax",
 			             "budgetmultiplier"}},
+			{"stackobf", {"prob", "framesize", "frame_size", "dynamicshift",
+			              "dynamic_shift", "scatter", "decoys", "spperturb",
+			              "sp_perturb", "budget", "budgetmax",
+			              "budgetmultiplier"}},
 			{"shuffle", {"prob", "maxsites", "budget", "budgetmax", "budgetmultiplier"}},
 			{"structaccess", {"prob", "maxsites", "budget", "budgetmax", "budgetmultiplier"}},
 			{"aliasaccess", {"prob", "maxsites", "budget", "budgetmax", "budgetmultiplier"}},
@@ -2085,6 +2092,95 @@ bool VarSplitConfig::validate() const {
 	}
 	if (level < 1 || level > 2) {
 		errs() << "varsplit: level must be in range 1..2\n";
+		return false;
+	}
+	return true;
+}
+
+static unsigned clampFrameSize(unsigned long Value) {
+	if (Value < 256)
+		Value = 256;
+	if (Value > 16384)
+		Value = 16384;
+	Value = (Value + 15ul) & ~15ul;
+	if (Value < 256)
+		Value = 256;
+	if (Value > 16384)
+		Value = 16384;
+	return static_cast<unsigned>(Value);
+}
+
+StackObfConfig StackObfConfig::fromPassConfig(const PassConfig& pc) {
+	StackObfConfig cfg;
+	cfg.enable = pc.enabled;
+
+	std::unordered_map<std::string, std::string> P;
+	P.reserve(pc.params.size());
+	for (const auto& KV : pc.params)
+		P[toLowerCopy(KV.first)] = KV.second;
+
+	try {
+		auto parseInt = [&](const char* Key, int& Dst) {
+			auto It = P.find(Key);
+			if (It == P.end())
+				return;
+			size_t Consumed = 0;
+			Dst = std::stoi(It->second, &Consumed, 10);
+			if (Consumed != It->second.size())
+				throw std::invalid_argument(std::string(Key) + " must be an integer");
+		};
+		auto parseU = [&](std::initializer_list<const char*> Keys, unsigned& Dst) {
+			for (const char* Key : Keys) {
+				auto It = P.find(Key);
+				if (It == P.end())
+					continue;
+				size_t Consumed = 0;
+				unsigned long Value = std::stoul(It->second, &Consumed, 10);
+				if (Consumed != It->second.size())
+					throw std::invalid_argument(std::string(Key) + " must be an integer");
+				Dst = static_cast<unsigned>(Value);
+			}
+		};
+		auto parseB = [&](std::initializer_list<const char*> Keys, bool& Dst) {
+			for (const char* Key : Keys) {
+				auto It = P.find(Key);
+				if (It == P.end())
+					continue;
+				bool V = false;
+				if (!parseBoolLoose(It->second, V))
+					throw std::invalid_argument(std::string(Key) + " must be 0 or 1");
+				Dst = V;
+			}
+		};
+
+		parseInt("prob", cfg.prob);
+		unsigned Frame = cfg.frameSize;
+		parseU({"framesize", "frame_size"}, Frame);
+		cfg.frameSize = clampFrameSize(Frame);
+		parseB({"dynamicshift", "dynamic_shift"}, cfg.dynamicShift);
+		parseB({"scatter"}, cfg.scatter);
+		parseU({"decoys"}, cfg.decoys);
+		parseB({"spperturb", "sp_perturb"}, cfg.spPerturb);
+	} catch (const std::exception& E) {
+		errs() << "stackobf: invalid parameter: " << E.what()
+		       << "; disabling pass for this function\n";
+		cfg.enable = false;
+	}
+	return cfg;
+}
+
+bool StackObfConfig::validate() const {
+	if (!enable) return true;
+	if (prob < 0 || prob > 100) {
+		errs() << "stackobf: prob must be between 0 and 100\n";
+		return false;
+	}
+	if (frameSize < 256 || frameSize > 16384 || (frameSize % 16) != 0) {
+		errs() << "stackobf: frame_size must be a 16-byte multiple in [256, 16384]\n";
+		return false;
+	}
+	if (decoys > 16) {
+		errs() << "stackobf: decoys must be in range 0..16\n";
 		return false;
 	}
 	return true;

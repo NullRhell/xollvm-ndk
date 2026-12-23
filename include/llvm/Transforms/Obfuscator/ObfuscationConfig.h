@@ -364,6 +364,19 @@ namespace llvm {
 		bool validate() const;
 	};
 
+	struct StackObfConfig {
+		bool enable = false;
+		int prob = 100;
+		unsigned frameSize = 4096;
+		bool dynamicShift = true;
+		bool scatter = true;
+		unsigned decoys = 6;
+		bool spPerturb = false;
+
+		static StackObfConfig fromPassConfig(const PassConfig& pc);
+		bool validate() const;
+	};
+
 	struct FunctionMergingConfig {
 		bool enable = false;
 		std::string group;            // bucket label ("" -> "_auto")

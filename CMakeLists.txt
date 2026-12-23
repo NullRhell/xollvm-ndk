@@ -174,6 +174,7 @@ set(OBF_SOURCES
   BogusFuncs.cpp
   CmpObf.cpp
   VarSplit.cpp
+  StackObf.cpp
   RodataSplit.cpp
   ExportStub.cpp
   Flattening.cpp

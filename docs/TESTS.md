@@ -28,6 +28,8 @@ All scripts live under `utils/`:
   report).
 - `test_indbr_pic.py` — host runtime plus AArch64 Android relocation checks
   for the `indbr` PIC relative-offset table.
+- `test_stackobf.py` — `stackobf` runtime checks at `-O0`/`-O2`, `sp_perturb`,
+  combined passes, and AArch64 Android dynamic SP / large-frame disassembly.
 
 The runner is now a Python package — see [Layout](#layout) below.
 
