@@ -19,7 +19,7 @@ Opções: `prob=0..100` (padrão 35) e `maxSites=0..10000` (padrão 32; 0 = sem 
 
 ## Struct Access
 
-O pass `structaccess` converte GEPs diretos e constantes de campos de structs em GEPs de byte-offset calculados pelo `DataLayout`. Exemplo de configuração: `structaccess(prob=70,maxSites=24)`. A primeira versão só altera GEPs `inbounds` com índices `{0, field}` constantes em address space 0; não altera layout ou ABI. Consulte [o guia completo](STRUCT_ACCESS.md).
+O pass `structaccess` converte GEPs constantes de campos de structs, arrays e GEPs `i8`/`ptr` de offset constante em GEPs de byte-offset opacos. Exemplo de configuração: `structaccess(prob=70,maxSites=24)`. O offset deixa de aparecer como imediato (`+0x30` em vtables JNI). Consulte [o guia completo](STRUCT_ACCESS.md).
 
 ## Basic Block Duplication
 
@@ -1214,6 +1214,7 @@ injects fake edges into the CFG to confuse decompilers and CFG analysis tools.
 | `prob` | 30 | 0–100 | Site probability (%). |
 | `loop` | 1 | 1–10 | Number of application rounds. |
 | `maxBlocks` / `max` | 5000 | 0–100000 | Hard maximum block count (safety valve). |
+| `twin_clone` / `real_alt` | 1 | 0–1 | Clone the real block onto the alternate path and diversify it. |
 
 Example:
 

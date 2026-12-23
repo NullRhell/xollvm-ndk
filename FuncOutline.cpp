@@ -157,7 +157,7 @@ static void finalizeOutlinedHelper(Function &Outlined, StringRef Name) {
   Outlined.setDSOLocal(true);
   Outlined.setUnnamedAddr(GlobalValue::UnnamedAddr::Global);
   llvm::obf::markObfNoInline(Outlined);
-  llvm::obf::markObfGenerated(Outlined);
+  llvm::obf::markObfExtracted(Outlined);
   // Extracted helpers must not keep the parent's DISubprogram: the verifier
   // rejects mismatched !dbg attachments, especially at -O0 -g.
   Outlined.setSubprogram(nullptr);
@@ -165,7 +165,7 @@ static void finalizeOutlinedHelper(Function &Outlined, StringRef Name) {
 }
 
 static bool outlineBlock(Function &F, BasicBlock &BB, uint64_t Seed,
-                         unsigned Index) {
+                         unsigned Index, FunctionAnalysisManager &AM) {
   SmallVector<BasicBlock *, 1> Region{&BB};
   CodeExtractor Extractor(Region);
   if (!Extractor.isEligible())
@@ -178,6 +178,7 @@ static bool outlineBlock(Function &F, BasicBlock &BB, uint64_t Seed,
 
   finalizeOutlinedHelper(*Outlined,
                          makeOutlineName(*F.getParent(), F, Seed, Index));
+  llvm::obf::obfuscateExtractedHelper(F, *Outlined, AM);
   return true;
 }
 
@@ -219,7 +220,7 @@ PreservedAnalyses FuncOutlinePass::run(Function &F,
       continue;
     if (Ctx.R.range(100) >= static_cast<uint32_t>(Cfg.prob))
       continue;
-    if (!outlineBlock(F, *BB, Ctx.FnSeed, Outlined))
+    if (!outlineBlock(F, *BB, Ctx.FnSeed, Outlined, AM))
       continue;
     ++Outlined;
     ++FuncOutlineBlocks;

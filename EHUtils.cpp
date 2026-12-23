@@ -58,6 +58,12 @@ namespace llvm::obf {
 			}
 		}
 
+		// A disconnected block (no remaining predecessor path to entry) is not
+		// an EH region. Returning true here previously made twin-clone BCF
+		// reject every split block after the original terminator was erased.
+		if (!BB->isEHPad() && pred_empty(BB))
+			return false;
+
 		// All paths from entry go through EH pads
 		return true;
 	}

@@ -155,6 +155,7 @@ add_compile_definitions(OBF_ENABLE_RDTSC_STRETCH=$<BOOL:${OBF_ENABLE_RDTSC_STRET
 # ---------------------------------------------------------------------------
 set(OBF_SOURCES
   Utils.cpp
+  ExtractedHelper.cpp
   OpaqueUtils.cpp
   ObfDebug.cpp
   ObfMetrics.cpp

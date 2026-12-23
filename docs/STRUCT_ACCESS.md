@@ -24,15 +24,13 @@ Também pode ser ativado no perfil global:
 
 ## Escopo da primeira versão
 
-Para limitar risco de ABI e proveniência de ponteiros, somente são reescritos GEPs que atendem a todos os critérios:
+São reescritos GEPs em address space 0 com offset constante conhecido pelo `DataLayout`:
 
-- Struct não opaca e com layout conhecido pelo `DataLayout`.
-- Exatamente dois índices constantes: `{0, field}`.
-- GEP `inbounds`.
-- Address space 0.
-- Campo dentro dos limites da struct.
+- Struct não opaca com índices `{0, field}`.
+- Array com índices `{0, N}`.
+- GEP de um único índice constante `N != 0`, inclusive `getelementptr i8, ptr %p, i64 48` gerado por `-O2` para vtables JNI.
 
-A transformação não altera o layout, o alinhamento, os offsets, o tamanho da struct, nem os tipos dos loads/stores. Ela altera apenas a forma de calcular o endereço do campo. GEPs dinâmicos, structs opacas, address spaces especiais e acessos aninhados não são tocados.
+O offset em bytes é reconstruído com MBA/constantes partidas misturadas a loads voláteis, fixado num slot volátil e somado ao ponteiro via `ptrtoint`/`inttoptr`, de modo que imediatos como `+0x30` não permanecem no disassembly nem voltam a ser dobrados pelo backend AArch64 em `ldr [base, #imm]`. A transformação não altera layout, alinhamento nem ABI. GEPs dinâmicos, structs opacas e address spaces especiais não são tocados.
 
 ## Validação pendente
 

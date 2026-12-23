@@ -122,6 +122,8 @@ static bool isObfHelperOrCompilerFn(const Function& F) {
 	if (F.isIntrinsic() || llvm::obf::isObfGenerated(F))
 		return true;
 	StringRef N = F.getName();
+	if (N.starts_with(".obf.out.") || llvm::obf::isObfExtracted(F))
+		return false;
 	return N.starts_with("llvm.") || N.starts_with("__obf_") ||
 	       N.starts_with("__strenc") || N.starts_with("__decrypt") ||
 	       N.starts_with("__vcall") || N.starts_with("__vm_") ||

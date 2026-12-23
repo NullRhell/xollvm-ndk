@@ -165,7 +165,7 @@ namespace {
 
 		// Fixed non-zero constant: avoids shifting RNG streams, avoids constant-folding.
 		auto* I32 = Type::getInt32Ty(B.getContext());
-		Value* K = ConstantInt::get(I32, 0x9e3779b1u);
+		Value* K = ConstantInt::get(I32, Ctx.ConstRng.u32() | 1u);
 		Value* X = B.CreateXor(E32, K, "sub.xor");
 		(void)B.CreateFreeze(X, "sub.xor.fr");
 

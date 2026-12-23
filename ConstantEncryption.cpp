@@ -177,12 +177,13 @@ namespace {
 			Out = B.CreateAdd(A, BV, "constenc.split");
 		} else {
 			uint64_t K = (UseW == 32) ? (MatRng.u32() | 1u) : (MatRng.u64() | 1ull);
-			uint64_t Enc = (C ^ (K * 0x9E3779B97F4A7C15ull)) * K;
+			uint64_t Mix = (UseW == 32) ? (MatRng.u32() | 1u) : (MatRng.u64() | 1ull);
+			uint64_t Enc = (C ^ (K * Mix)) * K;
 			uint64_t Inv = (UseW == 32) ? modInverseOdd32((uint32_t)K)
 				: modInverseOdd64(K);
 			Value* EncV = B.CreateAdd(ConstantInt::get(Ty, Enc), Anchor);
 			Value* T = B.CreateMul(EncV, ConstantInt::get(Ty, Inv), "constenc.mx.m");
-			Out = B.CreateXor(T, ConstantInt::get(Ty, K * 0x9E3779B97F4A7C15ull),
+			Out = B.CreateXor(T, ConstantInt::get(Ty, K * Mix),
 				"constenc.mx.x");
 		}
 		Out = B.CreateFreeze(Out, "constenc.mat");

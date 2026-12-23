@@ -1,4 +1,5 @@
 
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/Statistic.h"
 #include "llvm/IR/BasicBlock.h"
 #include "llvm/IR/Constants.h"
@@ -11,6 +12,8 @@
 #include "llvm/Support/raw_ostream.h"
 #include "llvm/Transforms/Utils/BasicBlockUtils.h"
 #include "llvm/Transforms/Utils/Cloning.h"
+#include "llvm/Transforms/Utils/ValueMapper.h"
+#include "llvm/IR/CFG.h"
 
 #include "llvm/Transforms/Obfuscator/IRBudget.h"
 #include "llvm/Transforms/Obfuscator/PassCtx.h"
@@ -65,6 +68,9 @@ namespace {
 		// ============================================================================
 		static void buildBogusLoop(Function& F, BasicBlock* InsertBefore,
 			BasicBlock* RealBB, BasicBlock*& BogusEntryOut, BcfCtx& Ctx);
+		static bool canTwinClone(BasicBlock* BB);
+		static void diversifyClone(BasicBlock* BB, BcfCtx& Ctx);
+		static BasicBlock* buildTwinClone(BasicBlock* RealBB, Function& F, BcfCtx& Ctx);
 		static void addBogusFlow(BasicBlock* BB, Function& F, BcfCtx& ctx);
 
 
@@ -270,8 +276,95 @@ namespace {
 		BogusEntryOut = Hdr;
 	}
 
+	bool BcfImpl::canTwinClone(BasicBlock* BB) {
+		if (!BB || BB->empty() || !canObfuscateBlock(BB))
+			return false;
+		if (!BB->phis().empty())
+			return false;
+		for (Instruction& I : *BB) {
+			if (I.isEHPad() || isa<InvokeInst, CallBrInst, IndirectBrInst,
+			                       CatchSwitchInst, CatchReturnInst,
+			                       CleanupReturnInst, ResumeInst>(I))
+				return false;
+			if (I.getType()->isTokenTy())
+				return false;
+			// Twin-clone adds a second predecessor to every successor, so
+			// RealBB no longer dominates blocks that were previously reached
+			// only through it. External uses must be PHIs on direct successors.
+			for (User* U : I.users()) {
+				auto* UI = dyn_cast<Instruction>(U);
+				if (!UI)
+					return false;
+				if (UI->getParent() == BB)
+					continue;
+				auto* PN = dyn_cast<PHINode>(UI);
+				if (!PN || !llvm::is_contained(successors(BB), PN->getParent()))
+					return false;
+			}
+		}
+		return true;
+	}
 
+	void BcfImpl::diversifyClone(BasicBlock* BB, BcfCtx& Ctx) {
+		SmallVector<Instruction*, 16> Work;
+		for (Instruction& I : *BB)
+			if (!I.isTerminator() && !isa<PHINode>(I))
+				Work.push_back(&I);
+		for (Instruction* I : Work) {
+			auto* BO = dyn_cast<BinaryOperator>(I);
+			if (!BO || !BO->getType()->isIntegerTy())
+				continue;
+			IRBuilder<> B(BO);
+			Value* L = BO->getOperand(0);
+			Value* R = BO->getOperand(1);
+			Value* Rep = nullptr;
+			switch (BO->getOpcode()) {
+			case Instruction::Add:
+				Rep = B.CreateSub(L, B.CreateNeg(R), "bcf.twin.add");
+				break;
+			case Instruction::Xor:
+				Rep = B.CreateOr(B.CreateAnd(L, B.CreateNot(R)),
+				                 B.CreateAnd(B.CreateNot(L), R), "bcf.twin.xor");
+				break;
+			case Instruction::Sub:
+				Rep = B.CreateAdd(L, B.CreateNeg(R), "bcf.twin.sub");
+				break;
+			default:
+				break;
+			}
+			if (!Rep)
+				continue;
+			if (auto* NI = dyn_cast<Instruction>(Rep))
+				NI->copyMetadata(*BO);
+			BO->replaceAllUsesWith(Rep);
+			BO->eraseFromParent();
+			(void)Ctx;
+		}
+	}
 
+	BasicBlock* BcfImpl::buildTwinClone(BasicBlock* RealBB, Function& F, BcfCtx& Ctx) {
+		if (!canTwinClone(RealBB))
+			return nullptr;
+		ValueToValueMapTy VMap;
+		BasicBlock* Twin = CloneBasicBlock(RealBB, VMap, ".bcf.twin", &F);
+		for (Instruction& I : *Twin) {
+			RemapInstruction(&I, VMap,
+			                 RF_NoModuleLevelChanges | RF_IgnoreMissingLocals);
+		}
+		for (BasicBlock* Succ : successors(RealBB)) {
+			for (PHINode& PN : Succ->phis()) {
+				int Idx = PN.getBasicBlockIndex(RealBB);
+				if (Idx < 0)
+					continue;
+				Value* In = PN.getIncomingValue(Idx);
+				if (Value* Mapped = VMap.lookup(In))
+					In = Mapped;
+				PN.addIncoming(In, Twin);
+			}
+		}
+		diversifyClone(Twin, Ctx);
+		return Twin;
+	}
 
 	void BcfImpl::addBogusFlow(BasicBlock* BB, Function& F, BcfCtx &ctx) {
 
@@ -296,25 +389,26 @@ namespace {
 		// Create a bogus block that is semantics-preserving even if executed.
 		BasicBlock* bogusBB =
 			BasicBlock::Create(F.getContext(), "bcf.bogus", &F, realBB);
+
+		BasicBlock* BogusEntry = nullptr;
+		bogusBB->eraseFromParent(); // remove unused placeholder
+		// Clone while BB still has the split terminator so predecessor walks
+		// used by EH checks can still reach the entry block.
+		if (ctx.Cfg.twinClone) {
+			if (BasicBlock* Twin = buildTwinClone(realBB, F, ctx))
+				BogusEntry = Twin;
+		}
+		if (!BogusEntry)
+			buildBogusLoop(F, realBB, realBB, BogusEntry, ctx);
+
 		// Remove the unconditional branch auto-inserted by splitBasicBlock().
 		if (llvm::obf::hasTerminatorCompat(BB))
 			BB->getTerminator()->eraseFromParent();
 
-
-
 		// Entry branch: unpredictable; bogus path is semantics-preserving and now loop-shaped.
 		IRBuilder<> entryB(BB);
-
 		Value* cond = ctx.Opaque.opaqueBool(entryB);
-		BasicBlock* BogusEntry = nullptr;
-
-		// Replace single bogus block with a bounded bogus loop (harder to pattern-match).
-		bogusBB->eraseFromParent(); // remove unused placeholder
-		buildBogusLoop(F, realBB, realBB, BogusEntry, ctx);
-
 		entryB.CreateCondBr(cond, realBB, BogusEntry);
-
-
 
 		++NumAddedBasicBlocks;
 	}

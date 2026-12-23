@@ -30,6 +30,9 @@ All scripts live under `utils/`:
   for the `indbr` PIC relative-offset table.
 - `test_stackobf.py` — `stackobf` runtime checks at `-O0`/`-O2`, `sp_perturb`,
   combined passes, and AArch64 Android dynamic SP / large-frame disassembly.
+- `test_v06_phase_a.py` — AArch64 Unity/JNI leak checks (`g_unityHandle`,
+  `dlclose`, GetEnv `+0x30`), opaque-signature scans, and twin-clone BCF
+  runtime at `-O0`/`-O2`.
 
 The runner is now a Python package — see [Layout](#layout) below.
 

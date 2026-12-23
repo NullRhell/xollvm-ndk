@@ -9,6 +9,7 @@
 #include "llvm/IR/BasicBlock.h"
 #include "llvm/IR/Function.h"
 #include "llvm/IR/IRBuilder.h"
+#include "llvm/IR/PassManager.h"
 #include "llvm/IR/Value.h"
 #include "llvm/IR/Instructions.h"
 #include <unordered_map>
@@ -40,6 +41,17 @@ namespace llvm::obf {
 	}
 	inline bool isObfGenerated(const llvm::Function& F) {
 		return F.hasFnAttribute(GeneratedFnAttr);
+	}
+
+	// Extracted user-code helpers (outline/fpart/foutline) keep this marker so
+	// later indirection passes can still rewrite their globals and calls.
+	constexpr const char* ExtractedFnAttr = "obf-extracted";
+
+	inline void markObfExtracted(llvm::Function& F) {
+		F.addFnAttr(ExtractedFnAttr);
+	}
+	inline bool isObfExtracted(const llvm::Function& F) {
+		return F.hasFnAttribute(ExtractedFnAttr);
 	}
 
 	// LLVM's verifier rejects a function that carries both alwaysinline and
@@ -124,6 +136,23 @@ namespace llvm::obf {
 		llvm::StringRef passId,
 		llvm::StringRef reason);
 
+	// Runtime-derived i64 key from a constructor/function stack alloca.
+	llvm::Value* deriveRuntimePtrKey(llvm::IRBuilder<>& B, llvm::obf::Rng& R,
+		llvm::StringRef Tag);
+
+	// Opaque i64 zero from >= 6 rotating identities (never a single x*(x+1)&1).
+	llvm::Value* opaqueZeroDiverse64(llvm::IRBuilder<>& B, llvm::obf::Rng& R,
+		llvm::StringRef Tag);
+
+	// MBA/opaque encoding of a constant integer so the raw immediate is gone.
+	llvm::Value* hideConstantInt(llvm::IRBuilder<>& B, llvm::obf::Rng& R,
+		llvm::Type* Ty, uint64_t Value, llvm::StringRef Tag);
+
+	// Copy the parent's obfuscation config onto an extracted helper, drop
+	// extraction passes, and immediately apply indirection/structaccess so
+	// globals and external calls cannot leak from unvisited helpers.
+	void obfuscateExtractedHelper(llvm::Function& Parent, llvm::Function& Helper,
+		llvm::FunctionAnalysisManager& AM);
 
 } // namespace llvm::obf
 

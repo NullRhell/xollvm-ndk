@@ -417,7 +417,8 @@ bool AnnotationParser::validatePassConfig(const PassConfig& config) {
 			         "layeredwindow", "layeredbudget", "enableinputzero", "inputzero",
 			         "inputzeroweight", "inputzeroreplace", "inputzerocount",
 			         "enablesle", "sle", "sleweight", "slecount", "slereplace"}},
-			{"bcf", {"prob", "loop", "maxblocks", "max", "budget", "budgetmax", "budgetmultiplier"}},
+			{"bcf", {"prob", "loop", "maxblocks", "max", "twin_clone", "twinclone",
+			         "real_alt", "realalt", "budget", "budgetmax", "budgetmultiplier"}},
 			{"flattening", {"minblocks", "maxblocks", "min", "max", "allowindirect",
 			                "indirect", "hybrid", "opaquestate", "opaque",
 			                "faketransitions", "fake", "fakecases", "fakecase",
@@ -855,6 +856,23 @@ BCFConfig BCFConfig::fromPassConfig(const PassConfig& pc) {
 		} else if (pc.params.count("max")) {
 			cfg.maxBlocks = std::stoi(pc.params.at("max"));
 		}
+		auto parseBool = [&](const char* Key, bool& Out) {
+			if (!pc.params.count(Key))
+				return;
+			std::string V = pc.params.at(Key);
+			for (char& C : V)
+				C = static_cast<char>(std::tolower(static_cast<unsigned char>(C)));
+			if (V == "1" || V == "true" || V == "yes" || V == "on")
+				Out = true;
+			else if (V == "0" || V == "false" || V == "no" || V == "off")
+				Out = false;
+			else
+				throw std::invalid_argument(std::string(Key) + " must be a boolean");
+		};
+		parseBool("twin_clone", cfg.twinClone);
+		parseBool("twinclone", cfg.twinClone);
+		parseBool("real_alt", cfg.twinClone);
+		parseBool("realalt", cfg.twinClone);
 	}
 	catch (const std::exception& e) {
 		errs() << "Error parsing BCF parameters: " << e.what() << "\n";

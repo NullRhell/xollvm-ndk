@@ -153,7 +153,10 @@ def icall_external_include(obf_ir: str) -> Optional[str]:
         obf_ir, re.MULTILINE | re.DOTALL)
     if not ctor or "ptrtoint" not in ctor.group(0):
         return "constructor does not materialize runtime function addresses"
-    if "@atoi" not in (ctor.group(0) if ctor else ""):
+    raw_has_atoi = bool(re.search(
+        r"@\.obf\.icall\.raw\.[0-9A-Fa-f]+ = private constant .*@atoi",
+        obf_ir))
+    if "@atoi" not in (ctor.group(0) if ctor else "") and not raw_has_atoi:
         return "constructor does not take the runtime address of @atoi"
     return None
 

@@ -508,7 +508,7 @@ namespace {
 		llvm::obf::Rng KLocal(llvm::obf::deriveSeed(Ctx.MasterSeed, KeyDomain));
 		uint64_t K = ((uint64_t)KLocal.u32() << 32) | KLocal.u32();
 		if (K == 0)
-			K = 0x9e3779b97f4a7c15ull;
+			K = KLocal.u64() | 1ull;
 		KeyOut = K;
 
 		// Split the table key into two runtime shares so the callsite never

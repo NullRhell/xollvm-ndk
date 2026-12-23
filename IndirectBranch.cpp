@@ -248,9 +248,7 @@ static AllocaInst *getOpaqueSlot(Function &F, llvm::obf::Rng &R) {
 
 static Value *opaqueZero64(IRBuilder<> &B, Function &F, llvm::obf::Rng &R) {
   IntegerType *I64 = B.getInt64Ty();
-  Value *X = volatileLoadI64(B, getOpaqueSlot(F, R), "indbr.op.x");
-  Value *Prod = B.CreateMul(X, B.CreateAdd(X, ConstantInt::get(I64, 1)));
-  return B.CreateAnd(Prod, ConstantInt::get(I64, 1), "indbr.op.z");
+  return llvm::obf::opaqueZeroDiverse64(B, R, "indbr.op");
 }
 
 static Value *obfuscateIndex(IRBuilder<> &B, Function &F, unsigned Slot,
@@ -392,6 +390,9 @@ static RelTable buildRelativeTable(Function &F, ArrayRef<BranchSite> Sites,
     Mask = CB.CreateAdd(Mask, TabAddr);
     Mask = CB.CreateXor(Mask, rotl64(CB, Mask, 13));
     Mask = CB.CreateXor(Mask, ConstantInt::get(I64, MR.u64()));
+    llvm::obf::Rng CtorRng = Rng.fork("indbr.ctorhide");
+    Mask = CB.CreateXor(Mask, llvm::obf::deriveRuntimePtrKey(CB, CtorRng, "indbr.ctor"),
+                        "indbr.mask.rt");
     volatileStoreI64(CB, Mask, RT.MaskGV);
   }
 
@@ -453,7 +454,8 @@ static Value *decodeBlockAddress(IRBuilder<> &B, Function &F,
                                  unsigned Level, unsigned Kind,
                                  GlobalVariable *RuntimeMask, StringRef Tag) {
   if (!Salt)
-    Salt = 0x9e3779b97f4a7c15ull;
+    Salt = 0xA24BAED4963EE407ull ^ (static_cast<uint64_t>(Level) << 17) ^
+           static_cast<uint64_t>(Kind + 1);
 
   LLVMContext &C = F.getContext();
   Type *I64 = Type::getInt64Ty(C);
@@ -490,7 +492,7 @@ static Value *decodeBlockAddress(IRBuilder<> &B, Function &F,
     Decoded = rotr64(B, B.CreateXor(Loaded, Mask, (Tag + ".rx").str()), Rot);
   } else if (Family == 2) {
     uint64_t Mul = Salt | 1ull;
-    uint64_t Add = Salt * 0x9e3779b97f4a7c15ull;
+    uint64_t Add = Salt * (Salt | 0x9E37ull) + 0x85EBCA6Bull;
     uint64_t Inv = modInverseOdd64(Mul);
     Encoded = B.CreateXor(
         B.CreateAdd(B.CreateMul(Raw, ConstantInt::get(I64, Mul)),
@@ -568,7 +570,8 @@ static GlobalVariable *getOrCreateFallbackMask(Function &F,
 
 PreservedAnalyses IndirectBranchPass::run(Function &F,
                                           FunctionAnalysisManager &AM) {
-  if (F.isDeclaration() || llvm::obf::isObfGenerated(F) ||
+  if (F.isDeclaration() ||
+      (llvm::obf::isObfGenerated(F) && !llvm::obf::isObfExtracted(F)) ||
       F.hasFnAttribute(Attribute::Naked))
     return PreservedAnalyses::all();
 

@@ -16,7 +16,65 @@ using namespace llvm;
 
 #define DEBUG_TYPE "obf-struct-access"
 
-STATISTIC(NumStructAccessRewrites, "Number of struct field GEPs rewritten as byte offsets");
+STATISTIC(NumStructAccessRewrites, "Number of constant-offset GEPs rewritten as opaque byte offsets");
+
+namespace {
+
+static bool constantIndex(const GetElementPtrInst *GEP, unsigned Op, uint64_t &Out) {
+  auto *CI = dyn_cast<ConstantInt>(GEP->getOperand(Op));
+  if (!CI || CI->isNegative())
+    return false;
+  Out = CI->getZExtValue();
+  return true;
+}
+
+static bool computeByteOffset(const GetElementPtrInst *GEP, const DataLayout &DL,
+                              uint64_t &ByteOffset) {
+  Type *SrcTy = GEP->getSourceElementType();
+  if (!SrcTy || !SrcTy->isSized() || DL.getTypeAllocSize(SrcTy).isScalable())
+    return false;
+
+  // Clang -O2 lowers JNI vtable GEPs to `getelementptr i8, ptr %p, i64 48`.
+  if (GEP->getNumIndices() == 1) {
+    uint64_t Idx = 0;
+    if (!constantIndex(GEP, 1, Idx) || Idx == 0)
+      return false;
+    TypeSize Sz = DL.getTypeAllocSize(SrcTy);
+    if (Sz.isScalable())
+      return false;
+    ByteOffset = Idx * Sz.getFixedValue();
+    return ByteOffset != 0;
+  }
+
+  if (GEP->getNumIndices() != 2)
+    return false;
+
+  uint64_t First = 0, Second = 0;
+  if (!constantIndex(GEP, 1, First) || !constantIndex(GEP, 2, Second))
+    return false;
+  if (First != 0)
+    return false;
+
+  if (auto *ST = dyn_cast<StructType>(SrcTy)) {
+    if (ST->isOpaque() || !ST->isSized() || Second >= ST->getNumElements())
+      return false;
+    ByteOffset = DL.getStructLayout(ST)->getElementOffset(
+        static_cast<unsigned>(Second));
+    return true;
+  }
+
+  if (auto *AT = dyn_cast<ArrayType>(SrcTy)) {
+    TypeSize Sz = DL.getTypeAllocSize(AT->getElementType());
+    if (Sz.isScalable())
+      return false;
+    ByteOffset = Second * Sz.getFixedValue();
+    return ByteOffset != 0;
+  }
+
+  return false;
+}
+
+} // namespace
 
 PreservedAnalyses StructAccessPass::run(Function &F,
                                          FunctionAnalysisManager &AM) {
@@ -48,26 +106,11 @@ PreservedAnalyses StructAccessPass::run(Function &F,
   for (BasicBlock &BB : F) {
     for (Instruction &I : BB) {
       auto *GEP = dyn_cast<GetElementPtrInst>(&I);
-      if (!GEP || !GEP->isInBounds() || GEP->getPointerAddressSpace() != 0 ||
-          GEP->getNumIndices() != 2)
+      if (!GEP || GEP->getPointerAddressSpace() != 0)
         continue;
-
-      auto *ST = dyn_cast<StructType>(GEP->getSourceElementType());
-      if (!ST || ST->isOpaque() || !ST->isSized() ||
-          DL.getTypeAllocSize(ST).isScalable() || ST->getNumElements() == 0)
+      uint64_t ByteOffset = 0;
+      if (!computeByteOffset(GEP, DL, ByteOffset))
         continue;
-
-      auto *ZeroIndex = dyn_cast<ConstantInt>(GEP->getOperand(1));
-      auto *FieldIndex = dyn_cast<ConstantInt>(GEP->getOperand(2));
-      if (!ZeroIndex || !ZeroIndex->isZero() || !FieldIndex)
-        continue;
-
-      uint64_t Field = FieldIndex->getValue().getLimitedValue();
-      if (Field >= ST->getNumElements())
-        continue;
-
-      // Keep the first version deliberately narrow: only ordinary AS0,
-      // inbounds, direct struct-field GEPs with constant {0, field} indices.
       Candidates.push_back(GEP);
     }
   }
@@ -79,12 +122,9 @@ PreservedAnalyses StructAccessPass::run(Function &F,
     if (SelectRng.range(100) >= Cfg.prob)
       continue;
 
-    auto *ST = cast<StructType>(GEP->getSourceElementType());
-    auto *FieldIndex = cast<ConstantInt>(GEP->getOperand(2));
-    unsigned Field = static_cast<unsigned>(
-        FieldIndex->getValue().getLimitedValue(ST->getNumElements()));
-    const StructLayout *Layout = DL.getStructLayout(ST);
-    uint64_t ByteOffset = Layout->getElementOffset(Field);
+    uint64_t ByteOffset = 0;
+    if (!computeByteOffset(GEP, DL, ByteOffset))
+      continue;
 
     IntegerType *IndexTy = DL.getIndexType(F.getContext(), GEP->getPointerAddressSpace());
     if (!IndexTy)
@@ -94,14 +134,27 @@ PreservedAnalyses StructAccessPass::run(Function &F,
       continue;
 
     IRBuilder<> B(GEP);
-    Value *Offset = ConstantInt::get(IndexTy, ByteOffset);
-    auto *ByteGEP = cast<GetElementPtrInst>(B.CreateInBoundsGEP(
-        Type::getInt8Ty(F.getContext()), GEP->getPointerOperand(), Offset,
-        GEP->getName() + ".field"));
-
-    ByteGEP->setDebugLoc(GEP->getDebugLoc());
-    ByteGEP->copyMetadata(*GEP);
-    GEP->replaceAllUsesWith(ByteGEP);
+    // hideConstantInt already pins a non-constant byte offset. Rebuild the
+    // address in the integer domain so AArch64 cannot sink a recovered
+    // immediate into `ldr [base, #0x30]`.
+    std::string OffTag = ("sa.off." + Twine(Rewritten)).str();
+    Value *Offset = llvm::obf::hideConstantInt(B, SelectRng, IndexTy, ByteOffset,
+                                               OffTag);
+    Value *BaseInt = B.CreatePtrToInt(GEP->getPointerOperand(), IndexTy,
+                                      GEP->getName() + ".base");
+    Value *AddrInt = B.CreateAdd(BaseInt, Offset, GEP->getName() + ".addr");
+    Value *Key = llvm::obf::deriveRuntimePtrKey(B, SelectRng, "sa.ptr");
+    if (Key->getType() != IndexTy)
+      Key = B.CreateZExtOrTrunc(Key, IndexTy, "sa.ptr.tr");
+    AddrInt = B.CreateXor(AddrInt, Key, GEP->getName() + ".msk");
+    AddrInt = B.CreateXor(AddrInt, Key, GEP->getName() + ".unmsk");
+    Value *FieldPtr = B.CreateIntToPtr(AddrInt, GEP->getType(),
+                                       GEP->getName() + ".field");
+    if (auto *FI = dyn_cast<Instruction>(FieldPtr)) {
+      FI->setDebugLoc(GEP->getDebugLoc());
+      FI->copyMetadata(*GEP);
+    }
+    GEP->replaceAllUsesWith(FieldPtr);
     GEP->eraseFromParent();
 
     ++NumStructAccessRewrites;

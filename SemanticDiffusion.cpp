@@ -22,7 +22,7 @@ namespace {
 		static SemanticDiffusionConfig getSDiffConfig(Function& F, FunctionAnalysisManager& AM);
 		static AllocaInst* createVolatileI32Slot(SDiffCtx& Ctx, Function& F, StringRef Name);
 		static Value* loadVolatileI32(IRBuilder<>& B, AllocaInst* Slot, StringRef N);
-		static Value* buildKey(IRBuilder<>& B, ArrayRef<AllocaInst*> Slots, unsigned BitWidth, unsigned Tag);
+		static Value* buildKey(IRBuilder<>& B, ArrayRef<AllocaInst*> Slots, unsigned BitWidth, unsigned Tag, llvm::obf::Rng& R);
 		static bool isGoodICmpOperand(Value* V);
 		static ICmpInst::Predicate toUnsignedRelPred(ICmpInst::Predicate P);
 		static bool tryDiffuseICmp(SDiffCtx& Ctx, ICmpInst& Cmp, ArrayRef<AllocaInst*> Slots);
@@ -91,16 +91,16 @@ namespace {
 		return L;
 	}
 
-	Value* SdiffImpl::buildKey(IRBuilder<>& B, ArrayRef<AllocaInst*> Slots, unsigned BitWidth, unsigned Tag) {
+	Value* SdiffImpl::buildKey(IRBuilder<>& B, ArrayRef<AllocaInst*> Slots, unsigned BitWidth, unsigned Tag, llvm::obf::Rng& R) {
 		LLVMContext& C = B.getContext();
 		Type* I32 = Type::getInt32Ty(C);
 
 		// Fresh loads each call (critical): keys must be *not provably equal* between calls.
-		Value* Acc = ConstantInt::get(I32, 0x13579BDFu ^ (Tag * 0x9e3779b1u));
+		Value* Acc = ConstantInt::get(I32, R.u32() ^ (Tag * (R.u32() | 1u)));
 		for (unsigned i = 0; i < Slots.size(); ++i) {
 			Value* L = loadVolatileI32(B, Slots[i], "sdiff.l");
 			// Mix: Acc = (Acc + L*C) ^ (Acc >> r)
-			uint32_t Cc = 0x9e3779b1u + (i * 0x85ebca6bu);
+			uint32_t Cc = (R.u32() | 1u) + (i * (R.u32() | 1u));
 			unsigned r = 5 + ((i + Tag) % 11); // 5..15
 			Value* M = B.CreateMul(L, ConstantInt::get(I32, Cc), "sdiff.m");
 			Acc = B.CreateAdd(Acc, M, "sdiff.a");
@@ -171,8 +171,8 @@ namespace {
 
 		// EQ / NE: preserve semantics by transforming both sides with the same reversible mapping.
 		if (Pred == ICmpInst::ICMP_EQ || Pred == ICmpInst::ICMP_NE) {
-			Value* K1 = buildKey(B, Slots, BW, /*Tag=*/1);
-			Value* K2 = buildKey(B, Slots, BW, /*Tag=*/2);
+			Value* K1 = buildKey(B, Slots, BW, /*Tag=*/1, Ctx.InitRng);
+			Value* K2 = buildKey(B, Slots, BW, /*Tag=*/2, Ctx.InitRng);
 
 			Value* L1 = B.CreateXor(LHS, K1, "sdiff.x1");
 			Value* L2 = B.CreateXor(L1, K2, "sdiff.x2");
@@ -216,7 +216,7 @@ namespace {
 		}
 
 		// Order-preserving mask: add same constant in BW+1 (no overflow).
-		Value* K = buildKey(B, Slots, BW, /*Tag=*/(unsigned)Pred);
+		Value* K = buildKey(B, Slots, BW, /*Tag=*/(unsigned)Pred, Ctx.InitRng);
 		Type* WideTy = IntegerType::get(Cmp.getContext(), BW + 1);
 		Value* Az = B.CreateZExt(A, WideTy, "sdiff.zlhs");
 		Value* Cz = B.CreateZExt(C, WideTy, "sdiff.zrhs");

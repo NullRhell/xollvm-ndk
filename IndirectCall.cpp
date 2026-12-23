@@ -352,9 +352,7 @@ static AllocaInst *getOpaqueSlot(Function &F, llvm::obf::Rng &R) {
 
 static Value *opaqueZero64(IRBuilder<> &B, Function &F, llvm::obf::Rng &R) {
   IntegerType *I64 = B.getInt64Ty();
-  Value *X = volatileLoadI64(B, getOpaqueSlot(F, R), "icall.op.x");
-  Value *Prod = B.CreateMul(X, B.CreateAdd(X, ConstantInt::get(I64, 1)));
-  return B.CreateAnd(Prod, ConstantInt::get(I64, 1), "icall.op.z");
+  return llvm::obf::opaqueZeroDiverse64(B, R, "icall.op");
 }
 
 static Value *obfuscateIndex(IRBuilder<> &B, Function &F, unsigned Slot,
@@ -802,6 +800,19 @@ static TableState buildTable(Module &M, Function &Owner, bool ModuleScope,
     BasicBlock *BB = BasicBlock::Create(M.getContext(), "entry", TS.Ctor);
     IRBuilder<> B(BB);
 
+    llvm::obf::Rng CtorRng(llvm::obf::deriveSeed(
+        MasterSeed, (Twine("icall.ctorhide.") + TS.Id).str()));
+    Value *RtKey = llvm::obf::deriveRuntimePtrKey(B, CtorRng, "icall.ctor");
+    Type *PtrTy = PointerType::getUnqual(M.getContext());
+    ArrayType *RawTy = ArrayType::get(PtrTy, TS.Slots.size());
+    SmallVector<Constant *, 32> RawInit;
+    for (const SlotInfo &S : TS.Slots)
+      RawInit.push_back(S.Target);
+    auto *RawGV = new GlobalVariable(
+        M, RawTy, /*isConstant=*/true, GlobalValue::PrivateLinkage,
+        ConstantArray::get(RawTy, RawInit), ".obf.icall.raw." + TS.Id);
+    RawGV->setAlignment(Align(8));
+
     Value *Mask = ConstantInt::get(I64, 0);
     if (RuntimeMask) {
       TS.MaskGV = new GlobalVariable(
@@ -821,12 +832,18 @@ static TableState buildTable(Module &M, Function &Owner, bool ModuleScope,
       Mask = B.CreateAdd(Mask, TabAddr);
       Mask = B.CreateXor(Mask, rotlIR(B, Mask, 13));
       Mask = B.CreateXor(Mask, ConstantInt::get(I64, MR.u64()));
+      Mask = B.CreateXor(Mask, RtKey, "icall.mask.rt");
       volatileStoreI64(B, Mask, TS.MaskGV);
     }
 
     for (unsigned I = 0, E = TS.Slots.size(); I != E; ++I) {
       const SlotInfo &S = TS.Slots[I];
-      Value *P = B.CreatePtrToInt(S.Target, I64);
+      Value *RawSlot = B.CreateConstInBoundsGEP2_64(RawTy, RawGV, 0, I);
+      LoadInst *RawLd = B.CreateLoad(PtrTy, RawSlot, "icall.ctor.raw");
+      RawLd->setVolatile(true);
+      Value *P = B.CreatePtrToInt(RawLd, I64, "icall.ctor.p");
+      P = B.CreateAdd(P, llvm::obf::opaqueZeroDiverse64(B, CtorRng, "icall.pz"),
+                      "icall.ctor.pz");
       Value *Enc = encodeWordIR(B, P, S);
       if (RuntimeMask)
         Enc = B.CreateXor(Enc, Mask);
@@ -1042,8 +1059,9 @@ static bool lowerCallSite(CallBase &CB, Function &Callee, TableState &TS,
 
 PreservedAnalyses IndirectCallPass::run(Function &F,
                                         FunctionAnalysisManager &AM) {
-  if (F.isDeclaration() || llvm::obf::isObfGenerated(F) ||
-      F.hasFnAttribute(Attribute::Naked) || isGeneratedHelper(F))
+  if (F.isDeclaration() ||
+      (llvm::obf::isObfGenerated(F) && !llvm::obf::isObfExtracted(F)) ||
+      F.hasFnAttribute(Attribute::Naked) || isICallHelper(F))
     return PreservedAnalyses::all();
 
   llvm::obf::FuncPassCtx Ctx(F, AM, "icall");

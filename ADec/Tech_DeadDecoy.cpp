@@ -9,6 +9,7 @@
 #include "llvm/IR/IRBuilder.h"
 #include "llvm/IR/Instructions.h"
 #include "llvm/Transforms/Obfuscator/EHUtils.h"
+#include "llvm/Transforms/Obfuscator/Utils.h"
 
 #define DEBUG_TYPE "adec"
 STATISTIC(ADecDeadDecoys, "Opaque-predicate dead-code decoy blocks");
@@ -25,13 +26,10 @@ static void buildDecoyBlock(ADecCtx& Ctx, llvm::BasicBlock* DeadBB,
 
 	llvm::Type* I32 = llvm::Type::getInt32Ty(C);
 	llvm::Type* I64 = llvm::Type::getInt64Ty(C);
-	llvm::Type* DblTy = llvm::Type::getDoubleTy(C);
-	llvm::Type* FltTy = llvm::Type::getFloatTy(C);
 	llvm::Type* I8Ty = llvm::Type::getInt8Ty(C);
 	llvm::Type* I8ArrTy = llvm::ArrayType::get(I8Ty, 24);
 
 	llvm::AllocaInst* FakeI32 = B.CreateAlloca(I32, nullptr, Ctx.prefixed("dk.i"));
-	llvm::AllocaInst* FakeDbl = B.CreateAlloca(DblTy, nullptr, Ctx.prefixed("dk.d"));
 	llvm::AllocaInst* FakeArr = B.CreateAlloca(I8ArrTy, nullptr, Ctx.prefixed("dk.a"));
 
 	uint32_t K0 = Ctx.DecoyRng.u32();
@@ -43,24 +41,48 @@ static void buildDecoyBlock(ADecCtx& Ctx, llvm::BasicBlock* DeadBB,
 
 	llvm::Value* Mix1 =
 	    B.CreateXor(Ld1, llvm::ConstantInt::get(I32, K1), Ctx.prefixed("dk.x1"));
-	uint32_t MulConst = 0x9e3779b1u;
-	if (Ctx.RandomizeConsts)
-		MulConst = Ctx.DecoyRng.u32() | 1u; // keep odd
+	uint32_t MulConst = Ctx.DecoyRng.u32() | 1u;
 	llvm::Value* Mix2 = B.CreateMul(
 	    Mix1, llvm::ConstantInt::get(I32, MulConst), Ctx.prefixed("dk.m1"));
 	llvm::Value* Mix3 = B.CreateLShr(
 	    Mix2, llvm::ConstantInt::get(I32, 7), Ctx.prefixed("dk.s1"));
 	llvm::Value* Mix4 = B.CreateXor(Mix2, Mix3, Ctx.prefixed("dk.x2"));
 
-	llvm::Value* AsFloat = B.CreateSIToFP(Mix4, DblTy, Ctx.prefixed("dk.f1"));
-	auto* StD = B.CreateStore(AsFloat, FakeDbl);
-	StD->setVolatile(true);
-
-	llvm::Value* LdD = B.CreateLoad(DblTy, FakeDbl, Ctx.prefixed("dk.df"));
-	llvm::cast<llvm::LoadInst>(LdD)->setVolatile(true);
-
-	llvm::Value* FTrunc = B.CreateFPToUI(LdD, I32, Ctx.prefixed("dk.fti"));
-	auto* StI2 = B.CreateStore(FTrunc, FakeI32);
+	// Rotate among integer junk families so decoys are not a single
+	// scvtf/fcvtzu or golden-ratio signature.
+	unsigned Family = Ctx.DecoyRng.range(6);
+	llvm::Value* Junk = Mix4;
+	switch (Family) {
+	case 0:
+		Junk = B.CreateXor(Mix4, B.CreateMul(Mix4, llvm::ConstantInt::get(I32, Ctx.DecoyRng.u32() | 1u)),
+		                   Ctx.prefixed("dk.f0"));
+		break;
+	case 1: {
+		llvm::Value* Odd = B.CreateOr(Mix4, llvm::ConstantInt::get(I32, 1));
+		Junk = B.CreateAnd(B.CreateMul(Odd, Odd), llvm::ConstantInt::get(I32, 7),
+		                   Ctx.prefixed("dk.f1"));
+		break;
+	}
+	case 2:
+		Junk = B.CreateAdd(B.CreateAnd(Mix4, Ld1), B.CreateOr(Mix4, Ld1),
+		                   Ctx.prefixed("dk.f2"));
+		break;
+	case 3:
+		Junk = B.CreateMul(Mix4, B.CreateAdd(Mix4, llvm::ConstantInt::get(I32, 1)),
+		                   Ctx.prefixed("dk.f3"));
+		break;
+	case 4: {
+		unsigned Rot = 1u + Ctx.DecoyRng.range(15);
+		llvm::Value* L = B.CreateShl(Mix4, llvm::ConstantInt::get(I32, Rot));
+		llvm::Value* R = B.CreateLShr(Mix4, llvm::ConstantInt::get(I32, 32u - Rot));
+		Junk = B.CreateOr(L, R, Ctx.prefixed("dk.f4"));
+		break;
+	}
+	default:
+		Junk = B.CreateXor(Mix4, llvm::obf::getObfEntropyI32(B), Ctx.prefixed("dk.f5"));
+		break;
+	}
+	auto* StI2 = B.CreateStore(Junk, FakeI32);
 	StI2->setVolatile(true);
 
 	llvm::Value* ArrGEP0 = B.CreateConstInBoundsGEP2_32(I8ArrTy, FakeArr, 0, 0,
@@ -76,18 +98,6 @@ static void buildDecoyBlock(ADecCtx& Ctx, llvm::BasicBlock* DeadBB,
 	}
 
 	if (EffStrength >= 2) {
-		llvm::Value* FConv = B.CreateUIToFP(Mix4, FltTy, Ctx.prefixed("dk.fc"));
-		double FpA = 3.14159, FpB = 2.71828;
-		if (Ctx.RandomizeConsts) {
-			FpA = (double)(Ctx.DecoyRng.u32() & 0xFFFFu) / 1000.0 + 0.5;
-			FpB = (double)(Ctx.DecoyRng.u32() & 0xFFFFu) / 1000.0 + 0.5;
-		}
-		llvm::Value* FMul = B.CreateFMul(
-		    FConv, llvm::ConstantFP::get(FltTy, FpA), Ctx.prefixed("dk.fm"));
-		llvm::Value* FAdd = B.CreateFAdd(
-		    FMul, llvm::ConstantFP::get(FltTy, FpB), Ctx.prefixed("dk.fa"));
-		(void)FAdd;
-
 		llvm::Value* Wide = B.CreateZExt(Mix4, I64, Ctx.prefixed("dk.w"));
 		llvm::Value* Shl = B.CreateShl(
 		    Wide, llvm::ConstantInt::get(I64, 32), Ctx.prefixed("dk.wsh"));

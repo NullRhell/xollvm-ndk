@@ -257,7 +257,7 @@ static DecodeRecipe makeRecipe(llvm::obf::Rng &Rng, unsigned Level) {
   else if (R.Kind == kDecMulXor)
     R.Inv = modInverseOdd64(R.K1 | 1ull);
   if (!R.K0)
-    R.K0 = 0x9e3779b97f4a7c15ull;
+    R.K0 = Rng.u64() | 1ull;
   return R;
 }
 
@@ -470,9 +470,24 @@ static IndGvTable buildPointerTable(Module &M, ArrayRef<GlobalVariable *> Reals,
       TableRecipe.K0 = Out.AffineMul;
       TableRecipe.K1 = Out.AffineAdd;
       TableRecipe.Inv = Out.AffineInv;
-      uint64_t MaskImm = Rng.u64() | 1ull;
+      // Stage raw pointers in a private table so the constructor loads them
+      // instead of emitting a direct ADRP/ADD to each target. Cross-section
+      // ptrtoint differences are not legal with -ffunction-sections.
+      ArrayType *RawTy = ArrayType::get(PtrTy, Entries.size());
+      SmallVector<Constant *, 32> RawInit;
+      for (GlobalVariable *GV : Entries)
+        RawInit.push_back(GV);
+      auto *RawGV = new GlobalVariable(
+          M, RawTy, /*isConstant=*/true, GlobalValue::PrivateLinkage,
+          ConstantArray::get(RawTy, RawInit), (TableName + ".raw").str());
+      RawGV->setAlignment(Align(8));
+
+      Value *RtKey = llvm::obf::deriveRuntimePtrKey(B, Rng, "indgv.ctor");
       for (unsigned I = 0; I < Entries.size(); ++I) {
-        Value *Pi = B.CreatePtrToInt(Entries[I], I64, "indgv.init.p2i");
+        Value *RawPtr = B.CreateConstInBoundsGEP2_64(RawTy, RawGV, 0, I);
+        LoadInst *RawLd = B.CreateLoad(PtrTy, RawPtr, "indgv.init.raw");
+        RawLd->setVolatile(true);
+        Value *Pi = B.CreatePtrToInt(RawLd, I64, "indgv.init.p2i");
         Value *Enc = Pi;
         if (TableRecipe.Kind == kDecAffine) {
           Enc = B.CreateAdd(
@@ -482,11 +497,11 @@ static IndGvTable buildPointerTable(Module &M, ArrayRef<GlobalVariable *> Reals,
           Enc = B.CreateXor(Pi, ConstantInt::get(I64, Out.TableKey),
                             "indgv.init.xor");
         }
-        Enc = B.CreateXor(Enc, ConstantInt::get(I64, MaskImm), "indgv.init.mask");
+        Enc = B.CreateXor(Enc, RtKey, "indgv.init.mask");
         Value *Slot = B.CreateConstInBoundsGEP2_64(Ty, Out.GV, 0, I);
         B.CreateStore(Enc, Slot)->setVolatile(true);
       }
-      B.CreateStore(ConstantInt::get(I64, MaskImm), Out.MaskGV)->setVolatile(true);
+      B.CreateStore(RtKey, Out.MaskGV)->setVolatile(true);
       B.CreateRetVoid();
       appendToGlobalCtors(M, CtorFn, /*Priority=*/0, nullptr);
     }
@@ -689,7 +704,8 @@ static void collectInstructionUses(Value *Root, Function &F,
 
 PreservedAnalyses IndirectGlobalPass::run(Function &F,
                                           FunctionAnalysisManager &AM) {
-  if (F.isDeclaration() || llvm::obf::isObfGenerated(F) ||
+  if (F.isDeclaration() ||
+      (llvm::obf::isObfGenerated(F) && !llvm::obf::isObfExtracted(F)) ||
       F.hasFnAttribute(Attribute::Naked))
     return PreservedAnalyses::all();
 

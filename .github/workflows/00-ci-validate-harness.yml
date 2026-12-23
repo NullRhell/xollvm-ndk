@@ -103,6 +103,8 @@ jobs:
         run: python3 utils/test_stackobf.py --plugin "$PWD/build/Obfuscator.so"
       - name: indbr PIC relative offsets on x86_64 and AArch64 Android
         run: python3 utils/test_indbr_pic.py --plugin "$PWD/build/Obfuscator.so"
+      - name: v0.6 Phase A leak and opaque-predicate checks
+        run: python3 utils/test_v06_phase_a.py --plugin "$PWD/build/Obfuscator.so"
 
       - name: Smoke test do Binary Watermarking em ELF
         run: |

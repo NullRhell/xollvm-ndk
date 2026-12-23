@@ -150,6 +150,7 @@ FunctionPartitioningPass::run(Function &F, FunctionAnalysisManager &AM) {
 
     // Keep the helper as an observable call boundary after extraction.
     llvm::obf::markObfNoInline(*Outlined);
+    llvm::obf::obfuscateExtractedHelper(F, *Outlined, AM);
 
     if (ObfVerbose)
       errs() << "[fpart] " << F.getName() << " -> " << Outlined->getName()

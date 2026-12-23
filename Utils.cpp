@@ -16,6 +16,7 @@
 #include "llvm/Transforms/Utils/Local.h"
 #include "llvm/Transforms/Utils/PromoteMemToReg.h"
 
+#include <algorithm>
 #include <sstream>
 #include <regex>
 #include <unordered_map>
@@ -560,6 +561,220 @@ namespace llvm::obf {
 		if (reason.empty())
 			return;
 		FOC.PassSkipReasons[passId.str()] = reason.str();
+	}
+
+	llvm::Value* deriveRuntimePtrKey(llvm::IRBuilder<>& B, llvm::obf::Rng& R,
+		llvm::StringRef Tag) {
+		LLVMContext& C = B.getContext();
+		Type* I64 = Type::getInt64Ty(C);
+		Function* F = B.GetInsertBlock() ? B.GetInsertBlock()->getParent() : nullptr;
+		if (!F)
+			return ConstantInt::get(I64, R.u64() | 1ull);
+
+		BasicBlock& Entry = F->getEntryBlock();
+		IRBuilder<> EB(&Entry, Entry.getFirstInsertionPt());
+		EB.SetCurrentDebugLocation(DebugLoc());
+		AllocaInst* Slot = nullptr;
+		std::string SlotName = (Tag + ".kslot").str();
+		for (Instruction& I : Entry) {
+			if (auto* AI = dyn_cast<AllocaInst>(&I))
+				if (AI->getName() == SlotName)
+					Slot = AI;
+		}
+		if (!Slot) {
+			Slot = EB.CreateAlloca(I64, nullptr, SlotName);
+			Slot->setAlignment(Align(8));
+			Slot->setDebugLoc(DebugLoc());
+			Value* Seed = ConstantInt::get(I64, R.u64() | 1ull);
+			auto* St = EB.CreateStore(Seed, Slot);
+			St->setVolatile(true);
+			St->setDebugLoc(DebugLoc());
+		}
+
+		Value* Stk = B.CreatePtrToInt(Slot, I64, (Tag + ".stk").str());
+		auto* Ld = B.CreateLoad(I64, Slot, (Tag + ".ld").str());
+		Ld->setVolatile(true);
+		Ld->setAlignment(Align(8));
+		Value* Mix = B.CreateXor(Stk, Ld, (Tag + ".x").str());
+		uint64_t C1 = R.u64() | 1ull;
+		uint64_t C2 = R.u64() | 1ull;
+		Mix = B.CreateMul(B.CreateXor(Mix, ConstantInt::get(I64, C1),
+		                             (Tag + ".x1").str()),
+		                  ConstantInt::get(I64, C2), (Tag + ".m").str());
+		Mix = B.CreateXor(Mix, B.CreateLShr(Mix, ConstantInt::get(I64, 17)),
+		                  (Tag + ".s").str());
+		return B.CreateFreeze(Mix, (Tag + ".fr").str());
+	}
+
+	llvm::Value* opaqueZeroDiverse64(llvm::IRBuilder<>& B, llvm::obf::Rng& R,
+		llvm::StringRef Tag) {
+		LLVMContext& C = B.getContext();
+		Type* I64 = Type::getInt64Ty(C);
+		Function* F = B.GetInsertBlock() ? B.GetInsertBlock()->getParent() : nullptr;
+		AllocaInst* Slot = F ? getOrCreateVolatileI32Slot(*F, (Tag + ".zslot").str(), R)
+		                     : nullptr;
+		Value* X32 = ConstantInt::get(Type::getInt32Ty(C), R.u32() | 1u);
+		Value* Delta32 = ConstantInt::get(Type::getInt32Ty(C), 0);
+		if (Slot) {
+			auto* L1 = B.CreateLoad(Type::getInt32Ty(C), Slot, (Tag + ".l1").str());
+			auto* L2 = B.CreateLoad(Type::getInt32Ty(C), Slot, (Tag + ".l2").str());
+			L1->setVolatile(true);
+			L2->setVolatile(true);
+			// Two volatile loads of the same slot are equal at runtime, but the
+			// optimizer cannot prove it, so the delta cannot fold to zero.
+			Delta32 = B.CreateSub(L1, L2, (Tag + ".delta").str());
+			X32 = B.CreateXor(L1, ConstantInt::get(Type::getInt32Ty(C), R.u32()),
+			                  (Tag + ".seed").str());
+		}
+		Value* X = B.CreateZExt(X32, I64, (Tag + ".x").str());
+		Value* Y = B.CreateXor(X, ConstantInt::get(I64, R.u64() | 1ull),
+		                       (Tag + ".y").str());
+		Value* Pred = nullptr;
+		switch (R.range(6)) {
+		case 0: {
+			// (x * (x + 1)) is always even.
+			Value* P = B.CreateMul(X, B.CreateAdd(X, ConstantInt::get(I64, 1)));
+			Pred = B.CreateAnd(P, ConstantInt::get(I64, 1));
+			break;
+		}
+		case 1: {
+			// ((x | 1)^2) % 8 == 1, so that residue minus 1 is 0.
+			Value* Odd = B.CreateOr(X, ConstantInt::get(I64, 1));
+			Value* Sq = B.CreateMul(Odd, Odd);
+			Pred = B.CreateSub(B.CreateAnd(Sq, ConstantInt::get(I64, 7)),
+			                   ConstantInt::get(I64, 1));
+			break;
+		}
+		case 2: {
+			// (x & y) + (x | y) == x + y
+			Value* L = B.CreateAdd(B.CreateAnd(X, Y), B.CreateOr(X, Y));
+			Value* Rhs = B.CreateAdd(X, Y);
+			Pred = B.CreateXor(L, Rhs);
+			break;
+		}
+		case 3: {
+			// (x ^ y) + 2*(x & y) == x + y
+			Value* L = B.CreateAdd(B.CreateXor(X, Y),
+			                       B.CreateShl(B.CreateAnd(X, Y),
+			                                   ConstantInt::get(I64, 1)));
+			Pred = B.CreateXor(L, B.CreateAdd(X, Y));
+			break;
+		}
+		case 4: {
+			// x*(x+1)*(x+2) is divisible by 2; take the low bit of the product
+			// after dividing evenness into a 0/1 that we then cancel with itself.
+			Value* P = B.CreateMul(X, B.CreateAdd(X, ConstantInt::get(I64, 1)));
+			P = B.CreateMul(P, B.CreateAdd(X, ConstantInt::get(I64, 2)));
+			Pred = B.CreateAnd(P, ConstantInt::get(I64, 1));
+			break;
+		}
+		default: {
+			// rotl(x, r) ror r == x, difference is 0.
+			unsigned Rot = 1u + R.range(31);
+			Value* L = B.CreateOr(B.CreateShl(X, ConstantInt::get(I64, Rot)),
+			                      B.CreateLShr(X, ConstantInt::get(I64, 64u - Rot)));
+			Value* Back = B.CreateOr(B.CreateLShr(L, ConstantInt::get(I64, Rot)),
+			                         B.CreateShl(L, ConstantInt::get(I64, 64u - Rot)));
+			Pred = B.CreateXor(Back, X);
+			break;
+		}
+		}
+		Value* Delta = B.CreateZExt(Delta32, I64, (Tag + ".d64").str());
+		Pred = B.CreateAdd(Pred, Delta, (Tag + ".zd").str());
+		return B.CreateFreeze(Pred, (Tag + ".z").str());
+	}
+
+	llvm::Value* hideConstantInt(llvm::IRBuilder<>& B, llvm::obf::Rng& R,
+		llvm::Type* Ty, uint64_t Value, llvm::StringRef Tag) {
+		auto* IT = dyn_cast<IntegerType>(Ty);
+		if (!IT)
+			return ConstantInt::get(Ty, Value);
+		unsigned BW = IT->getBitWidth();
+		uint64_t Mask = BW >= 64 ? ~0ull : ((1ull << BW) - 1ull);
+		uint64_t V = Value & Mask;
+		uint64_t A = R.u64() & Mask;
+		if (A == 0 || A == V)
+			A = (A + 0x9E37u) & Mask;
+		if (A == 0 || A == V)
+			A = (V ^ 0xA5A5A5A5u) & Mask;
+		if (A == 0 || A == V)
+			A = 1;
+
+		// InstCombine reassociates `(A op delta) op B` back into `V op delta`.
+		// Keep the two shares in distinct volatile slots so the original
+		// immediate, including JNI +0x30, cannot reform before codegen.
+		Function* F = B.GetInsertBlock() ? B.GetInsertBlock()->getParent() : nullptr;
+		auto PinImm = [&](uint64_t Imm, llvm::StringRef Suf) -> llvm::Value* {
+			if (!F)
+				return ConstantInt::get(Ty, Imm & Mask);
+			BasicBlock& Entry = F->getEntryBlock();
+			IRBuilder<> EB(&Entry, Entry.getFirstInsertionPt());
+			EB.SetCurrentDebugLocation(DebugLoc());
+			std::string SlotName = (Tag + Suf).str();
+			AllocaInst* Pin = nullptr;
+			for (Instruction& I : Entry) {
+				if (auto* AI = dyn_cast<AllocaInst>(&I))
+					if (AI->getName() == SlotName)
+						Pin = AI;
+			}
+			if (!Pin) {
+				Pin = EB.CreateAlloca(Ty, nullptr, SlotName);
+				Pin->setAlignment(Align(std::max(1u, BW / 8)));
+				Pin->setDebugLoc(DebugLoc());
+			}
+			auto* St = EB.CreateStore(ConstantInt::get(Ty, Imm & Mask), Pin);
+			St->setVolatile(true);
+			St->setDebugLoc(DebugLoc());
+			auto* Ld = B.CreateLoad(Ty, Pin, (Tag + Suf + ".ld").str());
+			Ld->setVolatile(true);
+			return Ld;
+		};
+
+		llvm::Value* SA = PinImm(A, ".sa");
+		llvm::Value* EncVal = nullptr;
+		unsigned Kind = R.range(3);
+		if (Kind == 0) {
+			llvm::Value* SB = PinImm((V - A) & Mask, ".sb");
+			EncVal = B.CreateAdd(SA, SB, (Tag + ".add").str());
+		} else if (Kind == 1) {
+			llvm::Value* SB = PinImm((V ^ A) & Mask, ".sb");
+			EncVal = B.CreateXor(SA, SB, (Tag + ".xor").str());
+		} else {
+			uint64_t Odd = (R.u64() | 1ull) & Mask;
+			if ((Odd & 1ull) == 0)
+				Odd |= 1ull;
+			uint64_t Inv = 1;
+			for (int I = 0; I < 6; ++I)
+				Inv *= 2 - Odd * Inv;
+			Inv &= Mask;
+			llvm::Value* SM = PinImm((V * Odd) & Mask, ".sm");
+			llvm::Value* SI = PinImm(Inv, ".si");
+			EncVal = B.CreateMul(SM, SI, (Tag + ".mul").str());
+		}
+
+		llvm::Value* ZVal = opaqueZeroDiverse64(B, R, Tag);
+		if (ZVal->getType() != Ty)
+			ZVal = B.CreateZExtOrTrunc(ZVal, Ty, (Tag + ".ztr").str());
+		EncVal = B.CreateAdd(EncVal, ZVal, (Tag + ".hid").str());
+
+		if (F) {
+			llvm::Value* Pinned = PinImm(0, ".pin");
+			(void)Pinned;
+			BasicBlock& Entry = F->getEntryBlock();
+			AllocaInst* Pin = nullptr;
+			std::string PinName = (Tag + ".pin").str();
+			for (Instruction& I : Entry) {
+				if (auto* AI = dyn_cast<AllocaInst>(&I))
+					if (AI->getName() == PinName)
+						Pin = AI;
+			}
+			auto* St = B.CreateStore(EncVal, Pin);
+			St->setVolatile(true);
+			auto* Ld = B.CreateLoad(Ty, Pin, (Tag + ".pld").str());
+			Ld->setVolatile(true);
+			EncVal = Ld;
+		}
+		return EncVal;
 	}
 
 }

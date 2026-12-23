@@ -124,6 +124,12 @@ Limitações intencionais:
   com opcode não suportado permanecem diretos.
 - Loads da tabela e da máscara runtime são `volatile`, para impedir que o
   otimizador reconstrua a referência direta.
+- Helpers extraídos por `outline`/`fpart`/`foutline` herdam a config do pai e
+  recebem `indgv`/`icall` imediatamente, para que loads/stores/comparações de
+  globais como `g_unityHandle` não permaneçam diretos no helper.
+- O construtor `.init_array` carrega alvos de uma tabela privada em vez de
+  materializar `@Target` com ADRP/ADD, e mistura a chave com um valor volátil
+  derivado da pilha.
 
 Exemplo: `indgv(prob=80,maxSites=24)`.
 

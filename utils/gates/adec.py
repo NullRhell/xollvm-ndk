@@ -25,10 +25,18 @@ def adec_patterns(ir: str) -> Optional[str]:
 
 @register("adec_type_confusion")
 def adec_type_confusion(ir: str) -> Optional[str]:
-    has_i2f = "sitofp" in ir or "uitofp" in ir
-    has_f2i = "fptoui" in ir or "fptosi" in ir
-    if not (has_i2f and has_f2i):
-        return "missing int↔float cross-casts in dead-code decoys"
+    families = (
+        "dk.f0" in ir,
+        "dk.f1" in ir,
+        "dk.f2" in ir,
+        "dk.f3" in ir,
+        "dk.f4" in ir,
+        "dk.f5" in ir,
+    )
+    if sum(1 for present in families if present) < 2 and "adec.dk" not in ir:
+        return "dead-code decoys are missing diversified integer junk families"
+    if "sitofp" in ir and "fptoui" in ir and ir.count("sitofp") > 2:
+        return "dead-code decoys still repeat sitofp/fptoui junk"
     return None
 
 

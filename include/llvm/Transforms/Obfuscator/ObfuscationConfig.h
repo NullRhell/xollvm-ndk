@@ -69,6 +69,9 @@ namespace llvm {
 		int prob = 30;
 		int loop = 1;
 		int maxBlocks = 0; // 0 = auto
+		// Clone the real block onto the alternate path and diversify it so
+		// both sides of the varying predicate perform equivalent work.
+		bool twinClone = true;
 
 		static BCFConfig fromPassConfig(const PassConfig& pc);
 		bool validate() const;
