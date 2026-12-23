@@ -123,7 +123,7 @@ namespace {
 	static bool isObfStateStore(StoreInst* SI) {
 		Value* Ptr = SI->getPointerOperand();
 		if (auto* AI = dyn_cast<AllocaInst>(Ptr))
-			return isObfArtifactName(AI->getName());
+			return llvm::obf::hasObfInstTag(*AI) || isObfArtifactName(AI->getName());
 		if (auto* GV = dyn_cast<GlobalVariable>(Ptr))
 			return isObfArtifactName(GV->getName());
 		return false;
@@ -172,7 +172,8 @@ namespace {
 							FeedsBranch = true;
 					}
 					// Only barrier icmps with obfuscation-related operands
-					if (FeedsBranch && isObfArtifactName(Cmp->getName()))
+					if (FeedsBranch && (llvm::obf::hasObfInstTag(*Cmp) ||
+					                    isObfArtifactName(Cmp->getName())))
 						Fragile.push_back(Cmp);
 				}
 			}
@@ -387,11 +388,19 @@ namespace {
 				continue;
 
 			// Only guard branches between obfuscation-named blocks
-			if (!isObfArtifactName(BB.getName()))
+			auto isObfBB = [](const BasicBlock& Block) {
+				if (llvm::obf::hasObfBBTag(Block) || isObfArtifactName(Block.getName()))
+					return true;
+				for (const Instruction& I : Block)
+					if (llvm::obf::hasObfInstTag(I))
+						return true;
+				return false;
+			};
+			if (!isObfBB(BB))
 				continue;
 
 			BasicBlock* Succ = BI->getSuccessor(0);
-			if (!isObfArtifactName(Succ->getName()))
+			if (!isObfBB(*Succ))
 				continue;
 
 			// Skip if successor has PHI nodes from multiple predecessors

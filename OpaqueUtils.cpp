@@ -74,15 +74,11 @@ namespace llvm::obf {
 
 		BasicBlock& Entry = F->getEntryBlock();
 
-		// Reuse if present in entry.
-		for (Instruction& I : Entry) {
-			if (auto* AI = dyn_cast<AllocaInst>(&I)) {
-				if (AI->getName() == SlotName && AI->getAllocatedType()->isIntegerTy(32)) {
-					CachedFn = F;
-					CachedSlot = AI;
-					return AI;
-				}
-			}
+		// Reuse if present. Identity is metadata, not getName().
+		if (AllocaInst* Existing = llvm::obf::findTaggedAlloca(*F, SlotName, I32)) {
+			CachedFn = F;
+			CachedSlot = Existing;
+			return Existing;
 		}
 
 		// Create per-function volatile anchor.
@@ -91,6 +87,7 @@ namespace llvm::obf {
 		IRBuilder<> EB(AllocaIP);
 
 		AllocaInst* Slot = EB.CreateAlloca(I32, nullptr, SlotName);
+		llvm::obf::tagObfInst(*Slot, SlotName);
 		Slot->setAlignment(Align(4));
 
 

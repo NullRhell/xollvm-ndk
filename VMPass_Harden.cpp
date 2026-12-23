@@ -57,7 +57,12 @@ using namespace llvm;
 // Note: MBA helpers previously defined above as mbaAdd/mbaSub/mbaXor/mbaAnd/mbaOr
 // are now provided by MbaUtils.  See hardenVMEngine below.
 
-static bool isHandlerBlock(const BasicBlock& BB) {
+static bool isHandlerBlock(const BasicBlock& BB,
+	const DenseMap<const BasicBlock*, uint8_t>& VariantOf) {
+	if (VariantOf.count(&BB))
+		return true;
+	// Debug builds keep names; Release Clang discards them, so VariantOf
+	// is the authoritative identity.
 	StringRef N = BB.getName();
 	return N.starts_with("vm.opc.") || N.starts_with("vm.bo.") ||
 		N.starts_with("vm.bo64.") || N.starts_with("vm.bof.") ||
@@ -85,7 +90,7 @@ void VMImpl::hardenVMEngine(Function* EF, VMEngine::SharedState* SS) {
 	// Collect candidates first (can't modify while iterating).
 	SmallVector<BinaryOperator*, 64> Candidates;
 	for (BasicBlock& BB : *EF) {
-		if (!isHandlerBlock(BB)) continue;
+		if (!isHandlerBlock(BB, VariantOf)) continue;
 		for (Instruction& I : BB) {
 			if (auto* BO = dyn_cast<BinaryOperator>(&I))
 			{
@@ -233,8 +238,11 @@ void VMImpl::hardenVMEngine(Function* EF, VMEngine::SharedState* SS) {
 		// Collect candidates FIRST to avoid iterator invalidation.
 		SmallVector<BasicBlock*, 16> TrapCandidates;
 		for (BasicBlock& BB : *EF) {
-			if (!isHandlerBlock(BB)) continue;
-			if (BB.getName().contains(".ad.") || BB.getName().contains(".guard")
+			if (!isHandlerBlock(BB, VariantOf)) continue;
+			if (llvm::obf::hasObfBBTag(BB, "vm.ad") ||
+			    llvm::obf::hasObfBBTag(BB, "vm.guard") ||
+			    llvm::obf::hasObfBBTag(BB, "vm.bogus") ||
+			    BB.getName().contains(".ad.") || BB.getName().contains(".guard")
 				|| BB.getName().contains(".bogus")) continue;
 			// Only variant-0 handler blocks: injecting a spot-check into all K
 			// duplicated variant copies (handlerVariants>1) multiplies the traps

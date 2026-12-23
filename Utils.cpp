@@ -2,6 +2,7 @@
 #include "llvm/Transforms/Obfuscator/Rng.h"
 
 #include "llvm/ADT/Twine.h"
+#include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/SmallPtrSet.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/IR/Constants.h"
@@ -9,6 +10,7 @@
 #include "llvm/IR/IntrinsicInst.h"
 
 #include "llvm/IR/Instructions.h"
+#include "llvm/IR/Metadata.h"
 #include "llvm/IR/Module.h"
 #include "llvm/IR/IRBuilder.h"
 #include "llvm/IR/Dominators.h"
@@ -90,16 +92,9 @@ namespace llvm::obf {
 		static constexpr const char* EntropyAllocName = "obf.entropy.i8";
 		BasicBlock& Entry = F.getEntryBlock();
 
-		// Find existing entropy alloca if any.
-		AllocaInst* Entropy = nullptr;
-		for (Instruction& I : Entry) {
-			if (auto* AI = dyn_cast<AllocaInst>(&I)) {
-				if (AI->getName() == EntropyAllocName) {
-					Entropy = AI;
-					break;
-				}
-			}
-		}
+		// Find existing entropy alloca if any. Identity is metadata, not
+		// getName(): Release Clang discards instruction names.
+		AllocaInst* Entropy = findTaggedAlloca(F, EntropyAllocName, I8);
 
 		// Earliest legal point in entry (after PHIs).
 		Instruction* InsertBefore = nullptr;
@@ -115,6 +110,7 @@ namespace llvm::obf {
 		if (!Entropy) {
 			IRBuilder<> B(InsertBefore);
 			Entropy = B.CreateAlloca(I8, nullptr, EntropyAllocName);
+			tagObfInst(*Entropy, EntropyAllocName);
 		}
 		else if (Entropy != InsertBefore) {
 			// Force it to dominate everything in entry, even if other passes reshuffle.
@@ -165,17 +161,13 @@ namespace llvm::obf {
 		LLVMContext& C = F.getContext();
 		Type* I32 = Type::getInt32Ty(C);
 
-		BasicBlock& Entry = F.getEntryBlock();
-		for (Instruction& I : Entry) {
-			if (auto* AI = dyn_cast<AllocaInst>(&I)) {
-				if (AI->getName() == Name && AI->getAllocatedType() == I32)
-					return AI;
-			}
-		}
+		if (AllocaInst* Existing = findTaggedAlloca(F, Name, I32))
+			return Existing;
 
 		// IMPORTANT: Pin entropy alloca first and insert *after it*.
 		AllocaInst* Entropy = llvm::obf::ensureEntropyAllocaAtEntryBegin(F);
 
+		BasicBlock& Entry = F.getEntryBlock();
 		Instruction* IP = Entropy->getNextNode();
 		if (!IP)
 			IP = Entry.getTerminator();
@@ -183,6 +175,7 @@ namespace llvm::obf {
 		IRBuilder<> EB(IP);
 
 		auto* Slot = EB.CreateAlloca(I32, nullptr, Name);
+		tagObfInst(*Slot, Name);
 		Slot->setAlignment(Align(4));
 
 		// Robust init: do NOT call getObfEntropyI32 here (avoids dominance issues entirely).
@@ -574,15 +567,11 @@ namespace llvm::obf {
 		BasicBlock& Entry = F->getEntryBlock();
 		IRBuilder<> EB(&Entry, Entry.getFirstInsertionPt());
 		EB.SetCurrentDebugLocation(DebugLoc());
-		AllocaInst* Slot = nullptr;
 		std::string SlotName = (Tag + ".kslot").str();
-		for (Instruction& I : Entry) {
-			if (auto* AI = dyn_cast<AllocaInst>(&I))
-				if (AI->getName() == SlotName)
-					Slot = AI;
-		}
+		AllocaInst* Slot = findTaggedAlloca(*F, SlotName, I64);
 		if (!Slot) {
 			Slot = EB.CreateAlloca(I64, nullptr, SlotName);
+			tagObfInst(*Slot, SlotName);
 			Slot->setAlignment(Align(8));
 			Slot->setDebugLoc(DebugLoc());
 			Value* Seed = ConstantInt::get(I64, R.u64() | 1ull);
@@ -704,24 +693,37 @@ namespace llvm::obf {
 		// Keep the two shares in distinct volatile slots so the original
 		// immediate, including JNI +0x30, cannot reform before codegen.
 		Function* F = B.GetInsertBlock() ? B.GetInsertBlock()->getParent() : nullptr;
-		auto PinImm = [&](uint64_t Imm, llvm::StringRef Suf) -> llvm::Value* {
+		// Keep pin identity inside this hideConstantInt invocation. Reusing a
+		// tagged slot from an earlier structaccess/outline cycle can overwrite
+		// shares that extracted helpers still reconstruct.
+		SmallDenseMap<StringRef, AllocaInst*> PinSlots;
+		auto GetOrCreatePinSlot = [&](llvm::StringRef Suf) -> llvm::AllocaInst* {
 			if (!F)
-				return ConstantInt::get(Ty, Imm & Mask);
+				return nullptr;
+			if (AllocaInst* Existing = PinSlots.lookup(Suf))
+				return Existing;
+			std::string SlotTag = (Tag + Suf).str();
 			BasicBlock& Entry = F->getEntryBlock();
 			IRBuilder<> EB(&Entry, Entry.getFirstInsertionPt());
 			EB.SetCurrentDebugLocation(DebugLoc());
-			std::string SlotName = (Tag + Suf).str();
-			AllocaInst* Pin = nullptr;
-			for (Instruction& I : Entry) {
-				if (auto* AI = dyn_cast<AllocaInst>(&I))
-					if (AI->getName() == SlotName)
-						Pin = AI;
-			}
-			if (!Pin) {
-				Pin = EB.CreateAlloca(Ty, nullptr, SlotName);
-				Pin->setAlignment(Align(std::max(1u, BW / 8)));
-				Pin->setDebugLoc(DebugLoc());
-			}
+			AllocaInst* Pin = EB.CreateAlloca(Ty, nullptr, SlotTag);
+			tagObfInst(*Pin, SlotTag);
+			Pin->setAlignment(Align(std::max(1u, BW / 8)));
+			Pin->setDebugLoc(DebugLoc());
+			PinSlots[Suf] = Pin;
+			return Pin;
+		};
+		auto PinImm = [&](uint64_t Imm, llvm::StringRef Suf) -> llvm::Value* {
+			if (!F)
+				return ConstantInt::get(Ty, Imm & Mask);
+			AllocaInst* Pin = GetOrCreatePinSlot(Suf);
+			if (!Pin)
+				return ConstantInt::get(Ty, Imm & Mask);
+			Instruction* AfterPin = Pin->getNextNode();
+			if (!AfterPin)
+				AfterPin = Pin->getParent()->getTerminator();
+			IRBuilder<> EB(AfterPin);
+			EB.SetCurrentDebugLocation(DebugLoc());
 			auto* St = EB.CreateStore(ConstantInt::get(Ty, Imm & Mask), Pin);
 			St->setVolatile(true);
 			St->setDebugLoc(DebugLoc());
@@ -760,19 +762,14 @@ namespace llvm::obf {
 		if (F) {
 			llvm::Value* Pinned = PinImm(0, ".pin");
 			(void)Pinned;
-			BasicBlock& Entry = F->getEntryBlock();
-			AllocaInst* Pin = nullptr;
-			std::string PinName = (Tag + ".pin").str();
-			for (Instruction& I : Entry) {
-				if (auto* AI = dyn_cast<AllocaInst>(&I))
-					if (AI->getName() == PinName)
-						Pin = AI;
+			AllocaInst* Pin = GetOrCreatePinSlot(".pin");
+			if (Pin) {
+				auto* St = B.CreateStore(EncVal, Pin);
+				St->setVolatile(true);
+				auto* Ld = B.CreateLoad(Ty, Pin, (Tag + ".pld").str());
+				Ld->setVolatile(true);
+				EncVal = Ld;
 			}
-			auto* St = B.CreateStore(EncVal, Pin);
-			St->setVolatile(true);
-			auto* Ld = B.CreateLoad(Ty, Pin, (Tag + ".pld").str());
-			Ld->setVolatile(true);
-			EncVal = Ld;
 		}
 		return EncVal;
 	}

@@ -148,7 +148,8 @@ static bool eligibleAlloca(AllocaInst &AI) {
   Type *Ty = AI.getAllocatedType();
   if (!Ty || !Ty->isSized())
     return false;
-  if (AI.getName().starts_with("stackobf."))
+  if (llvm::obf::hasObfInstTagPrefix(AI, "stackobf") ||
+      AI.getName().starts_with("stackobf."))
     return false;
   bool HasLifetime = false;
   if (allocaHasUnsafeUse(AI, HasLifetime))
@@ -170,6 +171,7 @@ static Value *opaqueAdd(IRBuilder<> &B, AllocaInst *Anchor, uint64_t Imm,
 static AllocaInst *createAnchor(Function &F, llvm::obf::Rng &R) {
   IRBuilder<> B(llvm::obf::getAllocaIP(F));
   auto *Slot = B.CreateAlloca(B.getInt32Ty(), nullptr, "stackobf.anchor");
+  llvm::obf::tagObfInst(*Slot, "stackobf.anchor");
   Slot->setAlignment(Align(4));
   uint32_t Seed = R.u32();
   if (Seed == 0)
@@ -306,6 +308,7 @@ PreservedAnalyses StackObfPass::run(Function &F, FunctionAnalysisManager &AM) {
   ArrayType *ArenaTy = ArrayType::get(EntryB.getInt8Ty(), Cfg.frameSize);
   AllocaInst *Arena =
       EntryB.CreateAlloca(ArenaTy, nullptr, "stackobf.arena");
+  llvm::obf::tagObfInst(*Arena, "stackobf.arena");
   Arena->setAlignment(Align(16));
 
   AllocaInst *Dyn = nullptr;
@@ -315,6 +318,7 @@ PreservedAnalyses StackObfPass::run(Function &F, FunctionAnalysisManager &AM) {
     Value *OpaqueSize =
         opaqueAdd(DynB, Anchor, DynBytes, OpaqueRng, "stackobf.dyn");
     Dyn = DynB.CreateAlloca(DynB.getInt8Ty(), OpaqueSize, "stackobf.dyn");
+    llvm::obf::tagObfInst(*Dyn, "stackobf.dyn");
     Dyn->setAlignment(Align(16));
     StoreInst *Keep = DynB.CreateStore(ConstantInt::get(DynB.getInt8Ty(), 0), Dyn);
     Keep->setVolatile(true);
@@ -327,6 +331,7 @@ PreservedAnalyses StackObfPass::run(Function &F, FunctionAnalysisManager &AM) {
   if (Cfg.spPerturb && canPerturbSp(F, FOC, TT)) {
     IRBuilder<> OffB(llvm::obf::getAllocaIP(F));
     OffSlot = OffB.CreateAlloca(OffB.getInt64Ty(), nullptr, "stackobf.spoff");
+    llvm::obf::tagObfInst(*OffSlot, "stackobf.spoff");
     OffSlot->setAlignment(Align(8));
   }
 

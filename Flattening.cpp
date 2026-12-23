@@ -287,12 +287,15 @@ namespace {
 
 		// Fake alias location (never used at runtime, but poisons AA/MemorySSA)
 		Ctx.AliasStateSlot = EB.CreateAlloca(I32, nullptr, "fla.state.alias.i32");
+		llvm::obf::tagObfInst(*Ctx.AliasStateSlot, "fla.state.alias.i32");
 		auto* AliasInit = EB.CreateStore(ConstantInt::get(I32, PCtx.PtrRng.u32()), Ctx.AliasStateSlot);
 		AliasInit->setVolatile(true);
 
 		// Pointer slots store opaque ptr values
 		Ctx.StatePtrSlot = EB.CreateAlloca(PtrTy, nullptr, "fla.state.ptr");
+		llvm::obf::tagObfInst(*Ctx.StatePtrSlot, "fla.state.ptr");
 		Ctx.StatePtrSlotFake = EB.CreateAlloca(PtrTy, nullptr, "fla.state.ptr.fake");
+		llvm::obf::tagObfInst(*Ctx.StatePtrSlotFake, "fla.state.ptr.fake");
 
 		// In opaque-ptr LLVM, allocas return "ptr" already.
 		Value* RealBase = Ctx.StatVar;        // ptr
@@ -434,6 +437,7 @@ namespace {
 
 		IRBuilder<> Entry(FlaImpl::getAllocaIP(F));
 		PCtx.ChainSlot = Entry.CreateAlloca(I64, nullptr, "fla.chain.s");
+		llvm::obf::tagObfInst(*PCtx.ChainSlot, "fla.chain.s");
 		PCtx.ChainSlot->setAlignment(Align(8));
 		IRBuilder<> Init(FlaImpl::getAllocaIP(F));
 		llvm::obf::Rng IR = PCtx.MbaRng.fork("chain.s0");
@@ -731,7 +735,9 @@ namespace {
 
 	AllocaInst* FlaImpl::createStateVariable(Function& F) {
 		IRBuilder<> B(getAllocaIP(F));
-		return B.CreateAlloca(Type::getInt32Ty(F.getContext()), nullptr, "fla.state");
+		AllocaInst* State = B.CreateAlloca(Type::getInt32Ty(F.getContext()), nullptr, "fla.state");
+		llvm::obf::tagObfInst(*State, "fla.state");
+		return State;
 	}
 
 	void FlaImpl::createDispatchers(Function& F, FunctionObfContext& Ctx) {
@@ -750,7 +756,8 @@ namespace {
 
 	BasicBlock* FlaImpl::getOrCreateExitTrampline(Function& F) {
 		for (BasicBlock& BB : F) {
-			if (BB.getName() == "fla.exit.trampoline")
+			if (llvm::obf::hasObfBBTag(BB, "fla.exit.trampoline") ||
+			    BB.getName() == "fla.exit.trampoline")
 				return &BB;
 		}
 
@@ -768,6 +775,7 @@ namespace {
 
 		// PRODUCTION VERSION:
 		B.CreateUnreachable();
+		llvm::obf::tagObfBB(*Exit, "fla.exit.trampoline");
 
 		return Exit;
 	}

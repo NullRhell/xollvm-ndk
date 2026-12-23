@@ -87,7 +87,8 @@ static Instruction *getAnchorInsertPoint(BasicBlock &Entry) {
 static bool functionAlreadyWatermarked(const Function &F) {
   for (const BasicBlock &BB : F) {
     for (const Instruction &I : BB) {
-      if (I.getName().starts_with("obf.wm."))
+      if (llvm::obf::hasObfInstTagPrefix(I, "obf.wm") ||
+          I.getName().starts_with("obf.wm."))
         return true;
     }
   }
@@ -236,12 +237,16 @@ PreservedAnalyses FunctionWatermarkPass::run(Function &F,
   IRBuilder<> B(InsertPt);
   Type *PtrTy = PointerType::getUnqual(F.getContext());
   AllocaInst *Slot = B.CreateAlloca(PtrTy, nullptr, "obf.wm.slot");
+  llvm::obf::tagObfInst(*Slot, "obf.wm.slot");
   Slot->setAlignment(Align(8));
 
   Value *Zero = B.getInt32(0);
   Value *Ptr = B.CreateInBoundsGEP(Watermark->getValueType(), Watermark,
                                    {Zero, Zero}, "obf.wm.ptr");
+  if (auto *PtrI = dyn_cast<Instruction>(Ptr))
+    llvm::obf::tagObfInst(*PtrI, "obf.wm.ptr");
   StoreInst *Anchor = B.CreateStore(Ptr, Slot);
+  llvm::obf::tagObfInst(*Anchor, "obf.wm.store");
   Anchor->setVolatile(true);
 
   return PreservedAnalyses::none();

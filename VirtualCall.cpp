@@ -173,6 +173,7 @@ namespace {
 			LLVMContext& C = F.getContext();
 			IRBuilder<> B(&*F.getEntryBlock().getFirstInsertionPt());
 			VolSlot = B.CreateAlloca(Type::getInt32Ty(C), nullptr, "vcall.slot");
+			llvm::obf::tagObfInst(*VolSlot, "vcall.slot");
 			VolSlot->setAlignment(Align(4));
 			Type* I32 = Type::getInt32Ty(C);
 			Type* I64 = Type::getInt64Ty(C);

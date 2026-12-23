@@ -707,6 +707,7 @@ void VMImpl::ensureCallFTyCases() {
 
 			auto* CaseBB = BasicBlock::Create(Ctx,
 				"vm.cl.fty" + Twine(TIdx), EF);
+			CallSubBlocks.insert(CaseBB);
 			CSW.SW->addCase(
 				cast<ConstantInt>(ConstantInt::get(I32Ty, TIdx)), CaseBB);
 			IRBuilder<> CB(CaseBB);

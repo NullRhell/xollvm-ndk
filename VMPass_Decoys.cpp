@@ -216,7 +216,8 @@ void VMImpl::wireLiveDecoys(Function* EF) {
 		if (VariantOf.count(&BB) == 0) continue;             // dispatch/fetch/exit/etc
 		if (DecoySet.count(&BB)) continue;                   // never nest into a decoy
 		if (CallHeadSet.count(&BB)) continue;                // CALL head (belt-and-braces)
-		if (BB.getName().starts_with("vm.cl.")) continue;    // CALL sub-blocks
+		if (CallSubBlocks.count(&BB) || BB.getName().starts_with("vm.cl."))
+			continue;    // CALL sub-blocks
 
 		Instruction* Term = BB.getTerminator();
 		auto* Br = obfBranch(Term);

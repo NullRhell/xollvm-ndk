@@ -7,6 +7,7 @@
 #include "llvm/Transforms/Obfuscator/FunctionObfContextAnalysis.h"
 #include "llvm/Transforms/Obfuscator/IRBudget.h"
 
+#include "llvm/ADT/SmallPtrSet.h"
 #include "llvm/ADT/Statistic.h"
 #include "llvm/IR/Constants.h"
 #include "llvm/IR/InstrTypes.h"
@@ -114,44 +115,7 @@ namespace {
 
 
 	AllocaInst* SubstImpl::ensureEntropyAllocaAtEntryBegin(Function& F) {
-		LLVMContext& C = F.getContext();
-		Type* I8 = Type::getInt8Ty(C);
-
-		static constexpr const char* EntropyAllocName = "obf.entropy.i8";
-		BasicBlock& Entry = F.getEntryBlock();
-
-		// Find existing entropy alloca if any.
-		AllocaInst* Entropy = nullptr;
-		for (Instruction& I : Entry) {
-			if (auto* AI = dyn_cast<AllocaInst>(&I)) {
-				if (AI->getName() == EntropyAllocName) {
-					Entropy = AI;
-					break;
-				}
-			}
-		}
-
-		// Insert/move it to the earliest legal point (after PHIs; entry usually has none).
-		Instruction* InsertBefore = nullptr;
-		for (Instruction& I : Entry) {
-			if (isa<PHINode>(&I))
-				continue;
-			InsertBefore = &I;
-			break;
-		}
-		if (!InsertBefore)
-			InsertBefore = Entry.getTerminator();
-
-		if (!Entropy) {
-			IRBuilder<> B(InsertBefore);
-			Entropy = B.CreateAlloca(I8, nullptr, EntropyAllocName);
-		}
-		else if (Entropy != InsertBefore) {
-			// Force it to dominate *everything* (including early entry instrumentation).
-			Entropy->moveBefore(InsertBefore->getIterator());
-		}
-
-		return Entropy;
+		return llvm::obf::ensureEntropyAllocaAtEntryBegin(F);
 	}
 
 
@@ -523,7 +487,8 @@ namespace {
 		auto* BO = dyn_cast<BinaryOperator>(&I);
 		if (!BO)
 			return false;
-		if (BO->hasName() && BO->getName().starts_with("sub."))
+		if (llvm::obf::hasObfInstTagPrefix(*BO, "sub") ||
+		    (BO->hasName() && BO->getName().starts_with("sub.")))
 			return false;
 
 		if (!BO->getType()->isIntegerTy())
@@ -695,11 +660,25 @@ namespace {
 				if (!BO || !BO->getParent())
 					continue;
 
+				SmallPtrSet<Instruction*, 32> Before;
+				for (BasicBlock& BB : F)
+					for (Instruction& I : BB)
+						Before.insert(&I);
+
 				applyRandomSubstitution(Ctx, BO);
 
 				// If we successfully produced *any* substitution, emit a stable marker
 				// once per function so tests can detect the pass in combos.
 				emitSubXorMarkerOnce(Ctx, BO);
+
+				// Tag newly created instructions so later loop=N iterations
+				// skip them even when Release Clang discarded "sub.*" names.
+				for (BasicBlock& BB : F) {
+					for (Instruction& I : BB) {
+						if (!Before.count(&I))
+							llvm::obf::tagObfInst(I, "sub");
+					}
+				}
 
 				// Defensive: never erase if uses remain (prevents hard abort).
 				// If this triggers, it means a transform returned early or failed to RAUW.

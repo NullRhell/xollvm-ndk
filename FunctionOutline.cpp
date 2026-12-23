@@ -130,7 +130,8 @@ static bool hasUnsafeOutlineInputs(const Function &F,
     if (const auto *AI = dyn_cast<AllocaInst>(V)) {
       if (!AI->isStaticAlloca() || AI->getParent() != &F.getEntryBlock() ||
           AI->isSwiftError() || AI->isUsedWithInAlloca() ||
-          AI->getAddressSpace() != DL.getAllocaAddrSpace())
+          AI->getAddressSpace() != DL.getAllocaAddrSpace() ||
+          llvm::obf::hasObfInstTag(*AI))
         return true;
       continue;
     }

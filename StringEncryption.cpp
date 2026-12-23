@@ -1506,6 +1506,7 @@ namespace {
 
                 // alloca [N x i8]  (stack buffer for in-place decryption)
                 AllocaInst* Buf = B.CreateAlloca(CtTy, nullptr, "strenc.buf");
+                llvm::obf::tagObfInst(*Buf, "strenc.buf");
                 Buf->setAlignment(Align(16));
 
                 // memcpy(Buf, CtGV, CtBytes)
@@ -1820,6 +1821,7 @@ namespace {
             // opaque constants.
             AllocaInst* Rk = B.CreateAlloca(ArrayType::get(I8Ty, 32),
                 nullptr, "strenc.rk");
+            llvm::obf::tagObfInst(*Rk, "strenc.rk");
             Rk->setAlignment(Align(16));
 
             Value* CkBasePtr = gepI8(B, KeyTy, Ctx.ChaChaKeyGV);
@@ -1874,6 +1876,7 @@ namespace {
             for (CandInj& ci : CandsForFn) {
                 // alloca [N x i8]  (stack buffer for in-place decryption)
                 AllocaInst* Buf = B.CreateAlloca(ci.CtTy, nullptr, "strenc.buf");
+                llvm::obf::tagObfInst(*Buf, "strenc.buf");
                 Buf->setAlignment(Align(16));
 
                 // Gather in-function use instructions of the plaintext global
@@ -2191,6 +2194,7 @@ namespace {
                 IRBuilder<> B(IP);
 
                 AllocaInst* Buf = B.CreateAlloca(ArrTy, nullptr, "strenc.buf");
+                llvm::obf::tagObfInst(*Buf, "strenc.buf");
                 Buf->setAlignment(Align(1));
                 Value* Dst = gepI8(B, ArrTy, Buf);
                 Value* Src = gepI8(B, ArrTy, EncGV);
