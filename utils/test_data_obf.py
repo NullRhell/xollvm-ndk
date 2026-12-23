@@ -135,6 +135,22 @@ def main():
                 raise AssertionError(
                     f"runtime mismatch at {optlvl}: {got!r} vs {base_out!r}")
 
+        o2_obj = root / "data-O2.o"
+        run([args.clang, "-O2", "-c", str(obf_ll), "-o", str(o2_obj)])
+        blob = o2_obj.read_bytes()
+        leaked = []
+        for word in (
+            0x11111111, 0x22222222, 0x33333333, 0x44444444,
+            0x55555555, 0x66666666, 0x77777777, 0x88888888,
+        ):
+            if word.to_bytes(4, "little") in blob:
+                leaked.append(hex(word))
+        if leaked:
+            raise AssertionError(
+                "-O2 object still contains original plaintext table words: "
+                + ", ".join(leaked)
+            )
+
         warn_ll = root / "warn.ll"
         proc = subprocess.run(
             [

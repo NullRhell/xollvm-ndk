@@ -128,7 +128,7 @@ static Function *createDecoy(Module &M, uint64_t Seed, unsigned Index,
                                   makeDecoyName(M, Seed, Index), &M);
   Fn->setDSOLocal(true);
   Fn->setUnnamedAddr(GlobalValue::UnnamedAddr::Global);
-  Fn->addFnAttr(Attribute::NoInline);
+  llvm::obf::markObfNoInline(*Fn);
   Fn->addFnAttr(Attribute::NoUnwind);
   llvm::obf::markObfGenerated(*Fn);
 

@@ -290,8 +290,10 @@ namespace {
 		// applicable to both its definition and its forwarding call.
 		Thunk->setAttributes(Callee->getAttributes());
 
-		// Make it unattractive to inline/merge
-		Thunk->addFnAttr(Attribute::NoInline);
+		// Make it unattractive to inline/merge. The callee may be always_inline
+		// (Android NDK syscall wrappers do this); copying those attributes and
+		// then adding NoInline used to trip the verifier.
+		llvm::obf::markObfNoInline(*Thunk);
 		Thunk->addFnAttr(Attribute::Cold);
 		// Only claim nounwind if the callee truly can't unwind; a nounwind thunk
 		// wrapping a throwing callee aborts the program on unwind.
@@ -339,7 +341,7 @@ namespace {
 		
 		// Match the ABI contract used by callsites targeting this signature.
 		Thunk->setAttributes(Callee->getAttributes());
-		Thunk->addFnAttr(Attribute::NoInline);
+		llvm::obf::markObfNoInline(*Thunk);
 		Thunk->addFnAttr(Attribute::Cold);
 		Thunk->addFnAttr(Attribute::NoUnwind);
 		Thunk->setCallingConv(Callee->getCallingConv());
@@ -592,7 +594,7 @@ namespace {
 		if (!CtorFn) {
 			FunctionType* CtorTy = FunctionType::get(Type::getVoidTy(C), /*isVarArg=*/false);
 			CtorFn = Function::Create(CtorTy, GlobalValue::PrivateLinkage, CtorName, M);
-			CtorFn->addFnAttr(Attribute::NoInline);
+			llvm::obf::markObfNoInline(*CtorFn);
 			CtorFn->addFnAttr(Attribute::NoUnwind);
 
 			BasicBlock* Entry = BasicBlock::Create(C, "entry", CtorFn);

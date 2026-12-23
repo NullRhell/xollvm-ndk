@@ -1149,9 +1149,12 @@ namespace {
         Type* I8Ty = Type::getInt8Ty(C);
         Type* I64Ty = Type::getInt64Ty(C);
         for (BasicBlock& BB : *F) {
-            auto* Ret = dyn_cast<ReturnInst>(BB.getTerminator());
-            if (!Ret) continue;
-            IRBuilder<> SB(Ret);
+            Instruction* Term = BB.getTerminator();
+            if (!Term) continue;
+            if (!isa<ReturnInst>(Term) && !isa<ResumeInst>(Term) &&
+                !isa<CleanupReturnInst>(Term))
+                continue;
+            IRBuilder<> SB(Term);
             for (uint64_t I = 0; I < Bytes; ++I) {
                 Value* Ptr = SB.CreateInBoundsGEP(
                     I8Ty, Buf, ConstantInt::get(I64Ty, I), "strenc.zw.ptr");
@@ -1312,7 +1315,7 @@ namespace {
                 GlobalValue::PrivateLinkage, ConstantArray::get(TableTy, Rows), "");
             auto* Init = Function::Create(FunctionType::get(Type::getVoidTy(C), false),
                 GlobalValue::InternalLinkage, "__strenc_globals", M);
-            Init->addFnAttr(Attribute::NoInline);
+            llvm::obf::markObfNoInline(*Init);
             auto* Entry = BasicBlock::Create(C, "entry", Init);
             auto* Loop = BasicBlock::Create(C, "loop", Init);
             auto* Exit = BasicBlock::Create(C, "exit", Init);
@@ -2000,6 +2003,11 @@ namespace {
                 ++DecryptCallsInserted;
                 Changed = true;
             }
+
+            StringEncryptionConfig FnCfg =
+                functionStrencCfg(Ctx.Ann, F, Ctx.Cfg);
+            if (FnCfg.zeroize)
+                emitVolatileZeroize(F, Rk, 32);
         }
 
         Changed |= Globals.emit(Ctx, ChaChaDecryptFn);
@@ -2062,7 +2070,7 @@ namespace {
                 PtrTy, { PtrTy, I8Ty, I32Ty }, false);
             Function* F = Function::Create(
                 FT, GlobalValue::PrivateLinkage, "__decrypt_string", M);
-            F->addFnAttr(Attribute::NoInline);
+            llvm::obf::markObfNoInline(*F);
             F->addFnAttr(Attribute::NoUnwind);
 
             Argument* strArg = F->getArg(0); strArg->setName("str");

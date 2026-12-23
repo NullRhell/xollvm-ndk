@@ -183,14 +183,11 @@ VMPassConfig VMPassConfig::fromPassConfig(const PassConfig& PC) {
 	if (!Cfg.encBytecode) {
 		if (Cfg.lazyDecrypt && Params.count("lazydecrypt"))
 			errs() << "[vm] lazyDecrypt requires encBytecode; disabling lazyDecrypt\n";
-		if (Cfg.hardened && Params.count("hardened"))
-			errs() << "[vm] hardened requires encBytecode; disabling hardened\n";
 		if (Cfg.constInStream && Params.count("constinstream"))
 			errs() << "[vm] constInStream requires encBytecode; disabling constInStream\n";
 		if (Cfg.strongBytecode && Params.count("strongbytecode"))
 			errs() << "[vm] strongBytecode requires encBytecode; disabling strongBytecode\n";
 		Cfg.lazyDecrypt = false;
-		Cfg.hardened = false;
 		Cfg.constInStream = false;
 		Cfg.strongBytecode = false;
 	}

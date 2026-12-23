@@ -160,7 +160,7 @@ bool llvm::addArchaicWatermark(Module &M) {
   FunctionType *SinkTy = FunctionType::get(Type::getVoidTy(C), {PointerType::getUnqual(C)}, false);
   Function *Sink = Function::Create(
       SinkTy, GlobalValue::InternalLinkage, SinkName, M);
-  Sink->addFnAttr(Attribute::NoInline);
+  llvm::obf::markObfNoInline(*Sink);
   Sink->addFnAttr(Attribute::OptimizeNone);
   {
     BasicBlock *Entry = BasicBlock::Create(C, "entry", Sink);
@@ -173,7 +173,7 @@ bool llvm::addArchaicWatermark(Module &M) {
   FunctionType *CtorTy = FunctionType::get(Type::getVoidTy(C), false);
   Function *Ctor = Function::Create(
       CtorTy, GlobalValue::InternalLinkage, CtorName, M);
-  Ctor->addFnAttr(Attribute::NoInline);
+  llvm::obf::markObfNoInline(*Ctor);
   {
     BasicBlock *Entry = BasicBlock::Create(C, "entry", Ctor);
     IRBuilder<> B(Entry);

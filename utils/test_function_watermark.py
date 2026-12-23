@@ -39,6 +39,11 @@ int marked_value(int x) {
     return x * 11 + 19;
 }
 
+__attribute__((noinline, annotate("obf: watermark(text=HelloMark,budgetmax=5)")))
+int marked_budget(int x) {
+    return x * 17 + 29;
+}
+
 __attribute__((noinline, annotate("obf: watermark(text=\"Combo Mark\"), mba, flattening(minBlocks=2), strenc, indgv")))
 int marked_combo(int x) {
     const char *s = "combo-secret-string";
@@ -52,7 +57,8 @@ int unmarked(int x) {
 
 int main(void) {
     int v = marked_quoted(1) + marked_plain(2) + marked_default(3) +
-            marked_msg(4) + marked_value(5) + marked_combo(6) + unmarked(7);
+            marked_msg(4) + marked_value(5) + marked_combo(6) + unmarked(7) +
+            marked_budget(8);
     printf("%d\n", v);
     return 0;
 }
@@ -143,12 +149,20 @@ def main() -> int:
         run([
             clang, "-O0", "-emit-llvm", "-S", str(src), "-o", str(ll),
         ])
-        run([
-            opt, f"-load-pass-plugin={plugin}", "-passes=obfuscation",
-            "-obf-verify", "-obf-seed=1", "-obf-deterministic",
-            f"-obf-watermark={default_text}",
-            "-S", str(ll), "-o", str(obf),
-        ])
+        proc = subprocess.run(
+            [
+                opt, f"-load-pass-plugin={plugin}", "-passes=obfuscation",
+                "-obf-verify", "-obf-seed=1", "-obf-deterministic",
+                f"-obf-watermark={default_text}",
+                "-S", str(ll), "-o", str(obf),
+            ],
+            check=True, text=True, capture_output=True,
+        )
+        warn = (proc.stderr or "") + (proc.stdout or "")
+        if "watermark accepts only one of text" in warn:
+            raise AssertionError(
+                "budgetmax was counted as a second watermark text key:\n" + warn
+            )
         ir = obf.read_text()
 
         if "Protected by Yan" not in ir:
@@ -161,6 +175,10 @@ def main() -> int:
             raise AssertionError("msg= alias text missing from IR")
         if "Alias_Value_Mark" not in ir:
             raise AssertionError("value= alias text missing from IR")
+        # budgetmax=5 is intentionally tiny: the validator must accept the
+        # annotation even if the later IR budget prevents planting a slot.
+        if "Error: watermark" in warn:
+            raise AssertionError("watermark(text=HelloMark,budgetmax=5) was rejected:\n" + warn)
         if "Combo Mark" not in ir:
             raise AssertionError("combo watermark text missing from IR")
         if "combo-secret-string" in ir:
@@ -173,6 +191,8 @@ def main() -> int:
             "marked_msg", "marked_value", "marked_combo",
         ):
             assert_anchor(extract_fn(ir, name), name)
+        budget_body = extract_fn(ir, "marked_budget")
+        budget_planted = "obf.wm.slot" in budget_body
 
         unmarked = extract_fn(ir, "unmarked")
         if "obf.wm.slot" in unmarked:
@@ -196,6 +216,8 @@ def main() -> int:
         ):
             if text not in strings_out:
                 raise AssertionError(f"-O2 binary lost plaintext {text!r}")
+        if budget_planted and "HelloMark" not in strings_out:
+            raise AssertionError("-O2 binary lost HelloMark watermark")
         if "combo-secret-string" in strings_out:
             raise AssertionError("-O2 binary still contains the strenc secret")
 

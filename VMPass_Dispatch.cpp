@@ -519,7 +519,7 @@ void VMImpl::populateVMEngine() {
 		for (Argument& A : EF->args()) A.setName(PNames[PIdx++]);
 	}
 	EF->addFnAttr(Attribute::NoUnwind);
-	EF->addFnAttr(Attribute::NoInline);
+	llvm::obf::markObfNoInline(*EF);
 	EF->addFnAttr(Attribute::OptimizeNone);
 	EF->setUnnamedAddr(GlobalValue::UnnamedAddr::None);
 	llvm::obf::markObfGenerated(*EF);

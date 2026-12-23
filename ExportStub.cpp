@@ -216,7 +216,7 @@ static Function *extractBodyToImpl(Function &F, uint64_t Seed) {
   if (F.hasGC())
     ImplF->setGC(F.getGC());
   stripInlineAttrs(*ImplF);
-  ImplF->addFnAttr(Attribute::NoInline);
+  llvm::obf::markObfNoInline(*ImplF);
   ImplF->addFnAttr(ImplAttr);
 
   if (F.hasPersonalityFn())

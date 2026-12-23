@@ -363,8 +363,16 @@ def vm_bindadeb_ctor_present(ir: str) -> Optional[str]:
     body = extract_fn_body(ir, m.group(1))
     if body is None:
         return "vm.adbind.ctor matched but function body extraction failed"
-    if "IsDebuggerPresent" not in body:
-        return "vm.adbind.ctor found but no IsDebuggerPresent call inside it"
+    # Windows emits IsDebuggerPresent; Linux emits a TracerPid /proc check.
+    # Accept either so the gate stays OS-aware without requiring Windows APIs
+    # on a Linux host.
+    has_win = "IsDebuggerPresent" in body
+    # Linux emits fopen("/proc/self/status") plus a TracerPid parse. The path
+    # and prefix strings live in globals, so the ctor body is matched on the
+    # distinctive slot/call names rather than the string contents.
+    has_linux = "vm.adbind.lindet" in body and "fopen" in body
+    if not has_win and not has_linux:
+        return "vm.adbind.ctor found but no OS debugger check inside it"
     if not re.search(r"vm\.adbind\.combine\b", body):
         return "vm.adbind.ctor found but no vm.adbind.combine (mask-XOR) block"
     return None
@@ -642,7 +650,10 @@ def vm_integrity_runtime_reads(ir: str) -> Optional[str]:
         return "VM integrity constructor is missing"
     if not re.search(r"load volatile i8, ptr [^\n]*vm\.hash\.ptr", ir):
         return "integrity hash does not perform a volatile byte read"
-    if not re.search(r"store volatile i8 [^\n]*, ptr [^\n]*vm\.hash\.tgt", ir):
+    if not re.search(
+        r"store volatile i8 [^\n]*, ptr [^\n]*(?:vm\.hash\.tgt|\.vm\.bytecode)",
+        ir,
+    ):
         return "integrity failure path does not perform a volatile corruption store"
     bytecode_global = re.search(
         r"@[^=\n]*\.vm\.bytecode = [^\n]*\b(global|constant)\b", ir

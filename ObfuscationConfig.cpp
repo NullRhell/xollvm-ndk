@@ -516,7 +516,8 @@ bool AnnotationParser::validatePassConfig(const PassConfig& config) {
 				       << "' for pass 'watermark'\n";
 				return false;
 			}
-			++TextKeys;
+			if (KV.first == "text" || KV.first == "msg" || KV.first == "value")
+				++TextKeys;
 		}
 		if (TextKeys > 1) {
 			errs() << "Error: watermark accepts only one of text, msg, or value\n";

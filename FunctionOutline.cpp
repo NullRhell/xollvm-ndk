@@ -230,7 +230,7 @@ PreservedAnalyses FunctionOutlinePass::run(Function &F,
     std::string HelperName =
         F.getName().str() + ".foutline." + std::to_string(Outlined + 1);
     OutlinedFn->setName(HelperName);
-    OutlinedFn->addFnAttr(Attribute::NoInline);
+    llvm::obf::markObfNoInline(*OutlinedFn);
 
     ++OutlinedBasicBlocks;
     ++Outlined;

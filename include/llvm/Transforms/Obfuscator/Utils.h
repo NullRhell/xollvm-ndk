@@ -5,6 +5,7 @@
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringRef.h"
+#include "llvm/IR/Attributes.h"
 #include "llvm/IR/BasicBlock.h"
 #include "llvm/IR/Function.h"
 #include "llvm/IR/IRBuilder.h"
@@ -39,6 +40,15 @@ namespace llvm::obf {
 	}
 	inline bool isObfGenerated(const llvm::Function& F) {
 		return F.hasFnAttribute(GeneratedFnAttr);
+	}
+
+	// LLVM's verifier rejects a function that carries both alwaysinline and
+	// noinline. Generated thunks/helpers copy or inherit caller attributes, so
+	// every site that stamps NoInline must first drop AlwaysInline/InlineHint.
+	inline void markObfNoInline(llvm::Function& F) {
+		F.removeFnAttr(llvm::Attribute::AlwaysInline);
+		F.removeFnAttr(llvm::Attribute::InlineHint);
+		F.addFnAttr(llvm::Attribute::NoInline);
 	}
 
 	// ----------------------------------------------------------------------

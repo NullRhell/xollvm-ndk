@@ -248,7 +248,7 @@ static void markICallGlobal(GlobalVariable *G) {
 static Function *makeHelper(Module &M, FunctionType *Ty, StringRef Name) {
   Function *F = Function::Create(Ty, GlobalValue::PrivateLinkage, Name, M);
   F->setDSOLocal(true);
-  F->addFnAttr(Attribute::NoInline);
+  llvm::obf::markObfNoInline(*F);
   F->addFnAttr(Attribute::NoUnwind);
   F->addFnAttr(Attribute::OptimizeNone);
   llvm::obf::markObfGenerated(*F);

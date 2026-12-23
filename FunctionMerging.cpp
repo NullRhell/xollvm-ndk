@@ -4,6 +4,7 @@
 #include "llvm/Transforms/Obfuscator/ObfuscationConfig.h"
 #include "llvm/Transforms/Obfuscator/ObfuscationOptions.h"
 #include "llvm/Transforms/Obfuscator/Rng.h"
+#include "llvm/Transforms/Obfuscator/Utils.h"
 
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallPtrSet.h"
@@ -398,7 +399,7 @@ namespace {
 		FunctionType* FT = FunctionType::get(I64Ty, { I64Ty, PtrTy, PtrTy }, /*isVarArg=*/false);
 		Function* Merged = Function::Create(FT, GlobalValue::InternalLinkage,
 			(Twine("__obf_merged_") + Label).str(), &M);
-		Merged->addFnAttr(Attribute::NoInline);
+		llvm::obf::markObfNoInline(*Merged);
 		Merged->getArg(0)->setName("selector");
 		Merged->getArg(1)->setName("argpack");
 		Merged->getArg(2)->setName("retslot");

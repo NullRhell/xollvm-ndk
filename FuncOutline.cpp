@@ -156,9 +156,7 @@ static void finalizeOutlinedHelper(Function &Outlined, StringRef Name) {
   Outlined.setVisibility(GlobalValue::DefaultVisibility);
   Outlined.setDSOLocal(true);
   Outlined.setUnnamedAddr(GlobalValue::UnnamedAddr::Global);
-  Outlined.removeFnAttr(Attribute::AlwaysInline);
-  Outlined.removeFnAttr(Attribute::InlineHint);
-  Outlined.addFnAttr(Attribute::NoInline);
+  llvm::obf::markObfNoInline(Outlined);
   llvm::obf::markObfGenerated(Outlined);
   // Extracted helpers must not keep the parent's DISubprogram: the verifier
   // rejects mismatched !dbg attachments, especially at -O0 -g.

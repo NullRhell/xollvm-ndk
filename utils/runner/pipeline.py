@@ -61,6 +61,8 @@ def compile_src_to_ll(tools: Tools, src: Path, out: Path, *, is_cpp: bool, v: bo
 def compile_ll_to_exe(tools: Tools, ll: Path, exe: Path, opt: str, *, is_cpp: bool, v: bool = False) -> None:
     compiler = clang_for_lang(tools, is_cpp)
     extra = ["-std=c++17"] if is_cpp else []
+    if platform.system() == "Linux":
+        extra.append("-lm")
     run_cmd([str(compiler), f"-{opt}", *extra, str(ll), "-o", str(exe)], verbose=v)
 
 

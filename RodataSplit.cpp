@@ -161,11 +161,15 @@ static void reconstructInto(IRBuilder<> &B, Value *Dst, ArrayType *ArrTy,
           Chunks[C]->getValueType(), Chunks[C],
           {ConstantInt::get(I64, 0), ConstantInt::get(I64, I)}, "rds.src");
       LoadInst *Enc = B.CreateLoad(I8, SrcPtr, "rds.enc");
+      // Volatile: Clang -O2 can otherwise constant-fold the XOR reconstruction
+      // and materialize the original plaintext table back into .rodata.
+      Enc->setVolatile(true);
       Value *Plain =
           B.CreateXor(Enc, ConstantInt::get(I8, Keys[C]), "rds.plain");
       Value *DstPtr = B.CreateInBoundsGEP(
           I8, DstI8, ConstantInt::get(I64, Offset + I), "rds.dst");
-      B.CreateStore(Plain, DstPtr);
+      StoreInst *St = B.CreateStore(Plain, DstPtr);
+      St->setVolatile(true);
     }
     Offset += Sizes[C];
   }

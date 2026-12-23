@@ -12,6 +12,7 @@
 #include "llvm/Transforms/Obfuscator/ObfuscationAnnotationAnalysis.h"
 #include "llvm/Transforms/Obfuscator/ObfuscationConfig.h"
 #include "llvm/Transforms/Obfuscator/ObfuscationOptions.h"
+#include "llvm/Transforms/Obfuscator/Utils.h"
 #include "llvm/Transforms/Utils/CodeExtractor.h"
 
 #include <algorithm>
@@ -148,7 +149,7 @@ FunctionPartitioningPass::run(Function &F, FunctionAnalysisManager &AM) {
       continue;
 
     // Keep the helper as an observable call boundary after extraction.
-    Outlined->addFnAttr(Attribute::NoInline);
+    llvm::obf::markObfNoInline(*Outlined);
 
     if (ObfVerbose)
       errs() << "[fpart] " << F.getName() << " -> " << Outlined->getName()

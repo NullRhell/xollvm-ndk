@@ -188,6 +188,9 @@ PreservedAnalyses VarSplitPass::run(Function &F, FunctionAnalysisManager &AM) {
       }
     }
 
+    if (Slot.Allocation->use_empty())
+      Slot.Allocation->eraseFromParent();
+
     ++VarSplitSlots;
     ++Rewritten;
   }

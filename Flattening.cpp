@@ -101,7 +101,7 @@ namespace {
 			const FlatteningConfig& Cfg);
 		static AllocaInst* createStateVariable(Function& F);
 		static void createDispatchers(Function& F, FunctionObfContext& Ctx);
-		static void assignBlockIDs(FlaCtx& PCtx);
+		static bool assignBlockIDs(FlaCtx& PCtx);
 		static void assignDispatcherGroupsFromEncodedState(FunctionObfContext& Ctx);
 		static void createRouter(Function& F, FunctionObfContext& Ctx);
 		static BasicBlock* getOrCreateExitTrampline(Function& F);
@@ -456,18 +456,33 @@ namespace {
 
 
 
-	void FlaImpl::assignBlockIDs(FlaCtx& PCtx) {
+	bool FlaImpl::assignBlockIDs(FlaCtx& PCtx) {
 		auto& Ctx = PCtx.FOC;
 
 		Ctx.BlockIDs.clear();
 		std::vector<uint32_t> IDs;
+		std::set<uint32_t> UsedRaw;
+		std::set<uint32_t> UsedEnc;
 
-		// generate unique-ish IDs: random 32-bit values
+		// generate strictly unique IDs: random 32-bit values, re-roll on collision
 		for (size_t i = 0; i < Ctx.FlattenedBlocks.size(); ++i) {
-			uint32_t v = PCtx.IdRng.u32();
-			// avoid 0 if you want (optional)
-			if (v == 0) v = 1;
-			IDs.push_back(v);
+			bool Found = false;
+			for (unsigned Tries = 0; Tries < 1024; ++Tries) {
+				uint32_t v = PCtx.IdRng.u32();
+				if (v == 0) v = 1;
+				uint32_t Enc = encodeStateConst(v, Ctx);
+				if (!UsedRaw.insert(v).second)
+					continue;
+				if (!UsedEnc.insert(Enc).second) {
+					UsedRaw.erase(v);
+					continue;
+				}
+				IDs.push_back(v);
+				Found = true;
+				break;
+			}
+			if (!Found)
+				return false;
 		}
 
 		// shuffle mapping so IDs don't correlate to block order
@@ -476,6 +491,7 @@ namespace {
 		for (size_t i = 0; i < Ctx.FlattenedBlocks.size(); ++i) {
 			Ctx.BlockIDs[Ctx.FlattenedBlocks[i]] = IDs[i];
 		}
+		return true;
 	}
 
 	bool FlaImpl::isFlattenEligible(const Function& F, const FunctionObfContext& Ctx,
@@ -1327,7 +1343,8 @@ namespace {
 				uint32_t Enc = encodeStateConst(Raw, Ctx);
 
 				uint32_t Key = PCtx.Cfg.PerDispatcherDomain ? dispatcherDomainConst(Enc, i, Ctx) : Enc;
-				UsedKeys.insert(Key);
+				if (!UsedKeys.insert(Key).second)
+					continue;
 
 				Sw->addCase(cast<ConstantInt>(ConstantInt::get(I32, Key)), BB);
 			}
@@ -1529,7 +1546,10 @@ namespace {
 			llvm::obf::promoteDemotedAllocas(F, DemotedAllocas);
 			return false;
 		}
-		assignBlockIDs(PCtx);
+		if (!assignBlockIDs(PCtx)) {
+			llvm::obf::promoteDemotedAllocas(F, DemotedAllocas);
+			return false;
+		}
 		assignDispatcherGroupsFromEncodedState(Ctx);
 		rewriteEntryBlockRouter(F, Ctx, PCtx);
 		buildRouter(F, Ctx, PCtx);

@@ -460,7 +460,7 @@ static IndGvTable buildPointerTable(Module &M, ArrayRef<GlobalVariable *> Reals,
       FunctionType *CtorTy =
           FunctionType::get(Type::getVoidTy(C), /*isVarArg=*/false);
       CtorFn = Function::Create(CtorTy, GlobalValue::PrivateLinkage, CtorName, M);
-      CtorFn->addFnAttr(Attribute::NoInline);
+      llvm::obf::markObfNoInline(*CtorFn);
       CtorFn->addFnAttr(Attribute::NoUnwind);
       llvm::obf::markObfGenerated(*CtorFn);
       BasicBlock *Entry = BasicBlock::Create(C, "entry", CtorFn);

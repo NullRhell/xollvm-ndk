@@ -106,7 +106,7 @@ static Function *createForwarder(Function &Owner, CallBase &Call, Value *Target,
       Function::Create(FT, GlobalValue::PrivateLinkage, Name, M);
   Wrapper->setCallingConv(Call.getCallingConv());
   Wrapper->setAttributes(getWrapperABIAttributes(Call));
-  Wrapper->addFnAttr(Attribute::NoInline);
+  llvm::obf::markObfNoInline(*Wrapper);
   Wrapper->addFnAttr(Attribute::OptimizeNone);
   Wrapper->addFnAttr("obf-fw-thunk");
   llvm::obf::markObfGenerated(*Wrapper);

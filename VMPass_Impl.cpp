@@ -186,6 +186,82 @@ bool VMImpl::run() {
 				continue;
 			}
 
+			//  Tier C: llvm.is.fpclass — Clang 21 lowers isnan() to this.
+			// The VM emitter cannot encode the intrinsic, so expand it to
+			// fcmp/select/integer ops the bytecode compiler already handles.
+			if (IID == Intrinsic::is_fpclass) {
+				Value* X = CI->getArgOperand(0);
+				auto* MaskC = dyn_cast<ConstantInt>(CI->getArgOperand(1));
+				Type* FT = X->getType();
+				if (!MaskC || (!FT->isFloatTy() && !FT->isDoubleTy()))
+					continue;
+				unsigned Mask = (unsigned)MaskC->getZExtValue();
+				Type* I32 = Type::getInt32Ty(Ctx);
+				Value* Acc = ConstantInt::get(I32, 0);
+				auto Bit = [&](Value* Cond) {
+					return B.CreateZExt(Cond, I32, "fpclass.bit");
+				};
+				auto OrBit = [&](Value* Cond) {
+					Acc = B.CreateOr(Acc, Bit(Cond), "fpclass.acc");
+				};
+				auto AndBit = [&](Value* A, Value* C) {
+					return B.CreateAnd(Bit(A), Bit(C), "fpclass.and");
+				};
+
+				// fcSNan | fcQNan. Distinguishing sNaN/qNaN needs a bitcast the
+				// VM cannot emit; either NaN bit therefore matches any NaN.
+				if (Mask & 3u)
+					OrBit(B.CreateFCmpUNO(X, X, "fpclass.nan"));
+
+				Value* NegInf = ConstantFP::getInfinity(FT, true);
+				Value* PosInf = ConstantFP::getInfinity(FT, false);
+				Value* Zero = ConstantFP::get(FT, 0.0);
+				Value* One = ConstantFP::get(FT, 1.0);
+				if (Mask & 4u) // fcNegInf
+					OrBit(B.CreateFCmpOEQ(X, NegInf, "fpclass.ninf"));
+				if (Mask & 512u) // fcPosInf
+					OrBit(B.CreateFCmpOEQ(X, PosInf, "fpclass.pinf"));
+
+				Value* IsZero = nullptr;
+				Value* Recip = nullptr;
+				if (Mask & (32u | 64u | 8u | 16u | 128u | 256u)) {
+					IsZero = B.CreateFCmpOEQ(X, Zero, "fpclass.zero");
+					Recip = B.CreateFDiv(One, X, "fpclass.rcp");
+				}
+				if (Mask & 32u) // fcNegZero: 1/x == -inf
+					Acc = B.CreateOr(Acc, AndBit(IsZero, B.CreateFCmpOEQ(Recip, NegInf, "fpclass.n0i")), "fpclass.acc");
+				if (Mask & 64u) // fcPosZero: 1/x == +inf
+					Acc = B.CreateOr(Acc, AndBit(IsZero, B.CreateFCmpOEQ(Recip, PosInf, "fpclass.p0i")), "fpclass.acc");
+
+				if (Mask & (8u | 16u | 128u | 256u)) {
+					Value* AbsNeg = B.CreateFNeg(X, "fpclass.an");
+					Value* Abs = B.CreateSelect(B.CreateFCmpOGE(X, Zero, "fpclass.ag"), X, AbsNeg, "fpclass.abs");
+					Value* MinNormal = ConstantFP::get(FT, FT->isFloatTy()
+						? 1.1754943508222875e-38 : 2.2250738585072014e-308);
+					Value* Finite = B.CreateFCmpORD(X, X, "fpclass.ord");
+					Value* NotInf = B.CreateFCmpONE(Abs, PosInf, "fpclass.ninfabs");
+					Value* NotZero = B.CreateFCmpONE(X, Zero, "fpclass.nz");
+					Value* FiniteNz = B.CreateAnd(AndBit(Finite, NotInf), Bit(NotZero), "fpclass.fnz");
+					Value* IsNormal = B.CreateAnd(FiniteNz, Bit(B.CreateFCmpOGE(Abs, MinNormal, "fpclass.normc")), "fpclass.norm");
+					Value* IsSub = B.CreateAnd(FiniteNz, Bit(B.CreateFCmpOLT(Abs, MinNormal, "fpclass.subc")), "fpclass.sub");
+					Value* IsNeg = Bit(B.CreateFCmpOLT(X, Zero, "fpclass.neg"));
+					Value* IsPos = Bit(B.CreateFCmpOGT(X, Zero, "fpclass.pos"));
+					if (Mask & 8u)
+						Acc = B.CreateOr(Acc, B.CreateAnd(IsNormal, IsNeg, "fpclass.nn"), "fpclass.acc");
+					if (Mask & 256u)
+						Acc = B.CreateOr(Acc, B.CreateAnd(IsNormal, IsPos, "fpclass.pn"), "fpclass.acc");
+					if (Mask & 16u)
+						Acc = B.CreateOr(Acc, B.CreateAnd(IsSub, IsNeg, "fpclass.ns"), "fpclass.acc");
+					if (Mask & 128u)
+						Acc = B.CreateOr(Acc, B.CreateAnd(IsSub, IsPos, "fpclass.ps"), "fpclass.acc");
+				}
+
+				Value* R = B.CreateICmpNE(Acc, ConstantInt::get(I32, 0), "fpclass.r");
+				CI->replaceAllUsesWith(R);
+				CI->eraseFromParent();
+				continue;
+			}
+
 			// Anything else: leave in place, isize() will markUnsupported.
 		}
 	}

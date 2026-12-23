@@ -373,8 +373,11 @@ namespace {
 				const bool suppressMem =
 					(PCtx.Cfg.enableInputZero && PCtx.Cfg.inputZeroReplace) ||
 					(PCtx.Cfg.enableSle && PCtx.Cfg.sleReplace);
+				const bool AdvancedMba =
+					PCtx.Cfg.enableNonLinear || PCtx.Cfg.enableLayered ||
+					PCtx.Cfg.enableInputZero || PCtx.Cfg.enableSle;
 
-				if (!suppressMem) {
+				if (!suppressMem && AdvancedMba) {
 					NewV = PCtx.MBA.inflateLinear(B, NewV, InflateDepthHint);
 
 					// Nonlinear addends (mul/urem): increase SMT hardness.
@@ -429,9 +432,14 @@ namespace {
 				}
 
 
-				AllocaInst* NSlot = PCtx.MBA.getOrCreateNoiseSlot(B);
-				NewV = llvm::obf::xorWithRuntimeZero(B, NewV, NSlot, PCtx.NoiseRng,
-					"mba.noise", /*Prob=*/15);
+				// mba.noise is advanced machinery. Honour an explicit all-off
+				// configuration (enableNonLinear/Layered/inputZero/sle) so the
+				// boolean-false regression does not see a leftover noise slot.
+				if (AdvancedMba) {
+					AllocaInst* NSlot = PCtx.MBA.getOrCreateNoiseSlot(B);
+					NewV = llvm::obf::xorWithRuntimeZero(B, NewV, NSlot, PCtx.NoiseRng,
+						"mba.noise", /*Prob=*/15);
+				}
 			}
 
 			BO->replaceAllUsesWith(NewV);

@@ -536,6 +536,7 @@ void VMImpl::buildAntiDebugKeyBindCtor() {
 	Value* HProc = nullptr;
 	Value* Proc = nullptr;
 	AllocaInst* Port = nullptr;
+	AllocaInst* LinuxDet = nullptr;
 
 	if (TI.IsWindows) {
 		// IsDebuggerPresent()
@@ -602,6 +603,69 @@ void VMImpl::buildAntiDebugKeyBindCtor() {
 			{ HProc, CB.getInt32(7), Port, CB.getInt32(8),
 			  ConstantPointerNull::get(cast<PointerType>(PtrTy)) });
 		CB.CreateBr(CombineBB);
+	} else if (TI.IsLinux) {
+		// Conservative Linux check: TracerPid in /proc/self/status. A missing
+		// procfs or parse failure leaves the AES key untouched.
+		LinuxDet = B.CreateAlloca(I32Ty, nullptr, "vm.adbind.lindet");
+		B.CreateStore(B.getInt32(0), LinuxDet)->setVolatile(true);
+		AllocaInst* Buf = B.CreateAlloca(ArrayType::get(I8Ty, 256), nullptr,
+			"vm.adbind.stbuf");
+
+		FunctionCallee FOpen = M.getOrInsertFunction(
+			"fopen", FunctionType::get(PtrTy, { PtrTy, PtrTy }, false));
+		FunctionCallee FGets = M.getOrInsertFunction(
+			"fgets", FunctionType::get(PtrTy, { PtrTy, I32Ty, PtrTy }, false));
+		FunctionCallee FClose = M.getOrInsertFunction(
+			"fclose", FunctionType::get(I32Ty, { PtrTy }, false));
+		FunctionCallee StrNCmp = M.getOrInsertFunction(
+			"strncmp", FunctionType::get(I32Ty, { PtrTy, PtrTy, I64Ty }, false));
+		FunctionCallee AToI = M.getOrInsertFunction(
+			"atoi", FunctionType::get(I32Ty, { PtrTy }, false));
+
+		Value* Path = B.CreateGlobalString("/proc/self/status", "vm.adbind.stpath");
+		Value* Mode = B.CreateGlobalString("r", "vm.adbind.stmode");
+		Value* Fp = B.CreateCall(FOpen, { Path, Mode }, "vm.adbind.stfp");
+		Value* HasFp = B.CreateICmpNE(
+			Fp, ConstantPointerNull::get(cast<PointerType>(PtrTy)),
+			"vm.adbind.stok");
+
+		BasicBlock* LoopBB = BasicBlock::Create(Ctx, "vm.adbind.stloop", Fn);
+		BasicBlock* LineBB = BasicBlock::Create(Ctx, "vm.adbind.stline", Fn);
+		BasicBlock* HitBB = BasicBlock::Create(Ctx, "vm.adbind.sthit", Fn);
+		BasicBlock* DoneBB = BasicBlock::Create(Ctx, "vm.adbind.stdone", Fn);
+		B.CreateCondBr(HasFp, LoopBB, CombineBB);
+
+		{
+			IRBuilder<> LB(LoopBB);
+			Value* Got = LB.CreateCall(FGets, { Buf, LB.getInt32(256), Fp },
+				"vm.adbind.stgot");
+			Value* HasLine = LB.CreateICmpNE(
+				Got, ConstantPointerNull::get(cast<PointerType>(PtrTy)),
+				"vm.adbind.stlinep");
+			LB.CreateCondBr(HasLine, LineBB, DoneBB);
+		}
+		{
+			IRBuilder<> LB(LineBB);
+			Value* Prefix = LB.CreateGlobalString("TracerPid:", "vm.adbind.stpfx");
+			Value* Cmp = LB.CreateCall(StrNCmp, { Buf, Prefix, LB.getInt64(10) },
+				"vm.adbind.stcmp");
+			Value* Hit = LB.CreateICmpEQ(Cmp, LB.getInt32(0), "vm.adbind.sthitc");
+			LB.CreateCondBr(Hit, HitBB, LoopBB);
+		}
+		{
+			IRBuilder<> LB(HitBB);
+			Value* PidPtr = LB.CreateInBoundsGEP(I8Ty, Buf, LB.getInt64(10),
+				"vm.adbind.stpidp");
+			Value* Pid = LB.CreateCall(AToI, { PidPtr }, "vm.adbind.stpid");
+			Value* Traced = LB.CreateICmpNE(Pid, LB.getInt32(0), "vm.adbind.sttr");
+			LB.CreateStore(LB.CreateZExt(Traced, I32Ty), LinuxDet)->setVolatile(true);
+			LB.CreateBr(DoneBB);
+		}
+		{
+			IRBuilder<> LB(DoneBB);
+			LB.CreateCall(FClose, { Fp });
+			LB.CreateBr(CombineBB);
+		}
 	} else {
 		B.CreateBr(CombineBB);
 	}
@@ -616,6 +680,12 @@ void VMImpl::buildAntiDebugKeyBindCtor() {
 		auto* PV = CB2.CreateLoad(I64Ty, Port, "vm.adbind.dport.v");
 		Value* HasPort = CB2.CreateICmpNE(PV, CB2.getInt64(0), "vm.adbind.dport.d");
 		CombinedDet = CB2.CreateOr(CombinedDet, HasPort, "vm.adbind.det.dport");
+	}
+	if (TI.IsLinux && LinuxDet) {
+		auto* LV = CB2.CreateLoad(I32Ty, LinuxDet, "vm.adbind.lindet.v");
+		cast<LoadInst>(LV)->setVolatile(true);
+		Value* HasTrace = CB2.CreateICmpNE(LV, CB2.getInt32(0), "vm.adbind.lindet.d");
+		CombinedDet = CB2.CreateOr(CombinedDet, HasTrace, "vm.adbind.det.linux");
 	}
 	// combined = (idp | crdp | ntq) & 1 -- zext of an i1 is already 0/1.
 	Value* Combined32 = CB2.CreateZExt(CombinedDet, I32Ty, "vm.adbind.c32");
