@@ -304,12 +304,23 @@ PreservedAnalyses StackObfPass::run(Function &F, FunctionAnalysisManager &AM) {
 
   AllocaInst *Anchor = createAnchor(F, OpaqueRng);
 
+  // The scatter loop below aligns each candidate's *offset* into the arena
+  // to max(16, its own required alignment) -- but that only yields a truly
+  // aligned address if the arena's own base is at least as aligned. A fixed
+  // 16-byte arena alignment with a candidate requiring e.g. 32-byte
+  // alignment (a SIMD/vector local, or one with an explicit `alignas`)
+  // silently produces an under-aligned address: faulting vector loads/
+  // stores, or silently wrong codegen on strict-alignment paths.
+  uint64_t ArenaAlign = 16;
+  for (AllocaInst *AI : Candidates)
+    ArenaAlign = std::max<uint64_t>(ArenaAlign, AI->getAlign().value());
+
   IRBuilder<> EntryB(llvm::obf::getAllocaIP(F));
   ArrayType *ArenaTy = ArrayType::get(EntryB.getInt8Ty(), Cfg.frameSize);
   AllocaInst *Arena =
       EntryB.CreateAlloca(ArenaTy, nullptr, "stackobf.arena");
   llvm::obf::tagObfInst(*Arena, "stackobf.arena");
-  Arena->setAlignment(Align(16));
+  Arena->setAlignment(Align(ArenaAlign));
 
   AllocaInst *Dyn = nullptr;
   if (Cfg.dynamicShift) {

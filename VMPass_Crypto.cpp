@@ -179,6 +179,20 @@ static void provideStubKeyProviderBodies(Module& M) {
 //  buildBytecodeGlobal 
 
 void VMImpl::buildBytecodeGlobal() {
+	// buildCall2() (VMPass_Handlers.cpp) always preloads MaxArgs argument
+	// slots at [CurIP+Base+2 .. CurIP+Base+2+MaxArgs-1], regardless of a
+	// given call site's real (possibly smaller) NArgs -- it has to, since the
+	// per-FTy case BBs pick the right register file for each argument
+	// statically, with no runtime branch per arg count. For a CALL located
+	// near the true end of the bytecode stream (worst case: the very last
+	// instruction, NArgs=0) that preload reads up to MaxArgs bytes past the
+	// end of this buffer via loadBC()'s unchecked GEP. Pad with that many
+	// zero bytes so every such read stays in-bounds; E.BC.size() is the
+	// single source of truth used below (and by the AES keystream, the
+	// runtime-decrypt ctor, and the dispatch loop's own IP>=BCLen bounds
+	// check), so this one append keeps all of them consistent.
+	E.BC.resize(E.BC.size() + MaxArgs, 0);
+
 	SmallVector<Constant*, 1024> Bytes;
 	Bytes.reserve(E.BC.size());
 

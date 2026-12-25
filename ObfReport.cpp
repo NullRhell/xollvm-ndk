@@ -139,6 +139,13 @@ namespace llvm::obf {
 		// MBA depth: marker-based SSA expression depth among instructions whose names
 		// start with "obf.mba.".
 		DenseMap<const Instruction*, unsigned> Memo;
+		// Sentinel marking a node currently on the recursion stack. A value
+		// reached again while still being computed means a cycle in the
+		// use-def chain among obf.mba-tagged instructions (e.g. a
+		// loop-carried PHI feeding back into its own MBA expression) --
+		// without this, that walk would recurse forever and crash the
+		// compiler via stack overflow instead of just reporting a depth.
+		constexpr unsigned kVisiting = ~0u;
 
 		auto Depth = [&](auto&& Self, const Instruction* I) -> unsigned {
 			if (!I)
@@ -148,7 +155,8 @@ namespace llvm::obf {
 
 			auto It = Memo.find(I);
 			if (It != Memo.end())
-				return It->second;
+				return It->second == kVisiting ? 1 : It->second;
+			Memo[I] = kVisiting;
 
 			unsigned D = 1;
 			for (const Use& U : I->operands()) {

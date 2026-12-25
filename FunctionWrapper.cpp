@@ -30,6 +30,13 @@ static bool hasUnsupportedABI(const CallBase &CB) {
     return true;
   if (CB.hasFnAttr(Attribute::ReturnsTwice))
     return true;
+  // createForwarder() builds a plain (non-convergent) wrapper function and
+  // call; thunking a convergent call site through it would silently drop the
+  // convergence attribute, which can change what's a legal transformation of
+  // that call on targets where convergence matters (e.g. GPU-style control
+  // flow).
+  if (CB.isConvergent())
+    return true;
 
   // These attributes describe caller-owned stack areas or special error
   // storage. Forwarding them through an extra frame is not generally safe.
@@ -64,6 +71,8 @@ static bool isEligibleSite(CallBase *CB) {
 
   if (Callee->hasFnAttribute(Attribute::Naked) ||
       Callee->hasFnAttribute(Attribute::ReturnsTwice))
+    return false;
+  if (Callee->isConvergent())
     return false;
 
   // Special stack/register ownership attributes cannot be forwarded through

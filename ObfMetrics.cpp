@@ -94,6 +94,10 @@ namespace {
 			}
 
 			Instruction* T = BB.getTerminator();
+			// A block with no terminator is malformed/in-progress IR (caught
+			// elsewhere by ObfVerify*Pass); this metrics pass must stay
+			// side-effect-free and report rather than crash on it.
+			if (!T) continue;
 			if (isa<ReturnInst>(T))
 				++M.Returns;
 			else if (llvm::obfIsBranch(T))

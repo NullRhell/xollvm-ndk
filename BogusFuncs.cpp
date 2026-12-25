@@ -160,7 +160,11 @@ static Function *createDecoy(Module &M, uint64_t Seed, unsigned Index,
   Cur->addIncoming(Acc, Entry);
   Value *Sh = LB.CreateLShr(Cur, ConstantInt::get(I32, 5), "sh");
   Value *X = LB.CreateXor(Cur, Sh, "x");
-  Value *MulC = ConstantInt::get(I32, 33u + (R.range(16) | 1u));
+  // R.range(16)|1u is always odd (1..15); 33+odd is always even, which is
+  // non-invertible and statistically distinguishable from the odd
+  // multipliers real hash/mix code uses -- undermining this decoy's goal of
+  // looking like a genuine function. 32+odd is always odd.
+  Value *MulC = ConstantInt::get(I32, 32u + (R.range(16) | 1u));
   Value *Mul = LB.CreateMul(X, MulC, "mul");
   Value *Add = LB.CreateAdd(Mul, B, "add");
   Value *Next = LB.CreateXor(Add, Iv, "next");
@@ -253,13 +257,25 @@ static bool anchorDecoys(Function &F, ArrayRef<Function *> Decoys,
   AllocaInst *Slot =
       SlotB.CreateAlloca(SlotB.getInt32Ty(), nullptr, "obf.aux.slot");
   Slot->setAlignment(Align(4));
-  // If the entry split left later allocas behind, hoist them now.
+  // If the entry split left later allocas behind, hoist them now. Only a
+  // constant-size alloca is safe to hoist unconditionally: Entry always
+  // precedes every other block here (it dominates but is never dominated by
+  // them), so an alloca whose array-size operand is a runtime value defined
+  // in the block it's being hoisted out of (e.g. a dynamic/VLA-style alloca
+  // inside a loop or conditional, or in the split-off tail of the original
+  // entry block) would end up using an operand that no longer dominates it
+  // -- invalid IR, or a silent miscompile (allocated once in the entry block
+  // from a stale/uninitialized value instead of per-iteration/per-branch). A
+  // constant array size has no such dependency, so moving its definition
+  // earlier is always safe.
   for (BasicBlock &BB : F) {
     if (&BB == Entry)
       continue;
     for (Instruction &I : llvm::make_early_inc_range(BB)) {
       auto *AI = dyn_cast<AllocaInst>(&I);
       if (!AI)
+        continue;
+      if (!isa<ConstantInt>(AI->getArraySize()))
         continue;
       AI->moveBefore(*Entry, Entry->getFirstInsertionPt());
     }
