@@ -1651,15 +1651,34 @@ ConstEncConfig ConstEncConfig::fromPassConfig(const PassConfig& pc) {
 	ConstEncConfig cfg;
 	cfg.enable = pc.enabled;
 
+	auto getI = [&](const char* Key, int& Dst) {
+		const std::string& S = pc.params.at(Key);
+		size_t Consumed = 0;
+		int Value = std::stoi(S, &Consumed, 10);
+		if (Consumed != S.size())
+			throw std::invalid_argument(std::string(Key) + " must be an integer");
+		Dst = Value;
+		};
+	auto getU = [&](const char* Key, unsigned& Dst) {
+		const std::string& S = pc.params.at(Key);
+		if (S.empty() || S[0] == '-')
+			throw std::invalid_argument(std::string(Key) + " must be an unsigned integer");
+		size_t Consumed = 0;
+		unsigned long Value = std::stoul(S, &Consumed, 10);
+		if (Consumed != S.size())
+			throw std::invalid_argument(std::string(Key) + " must be an unsigned integer");
+		Dst = (unsigned)Value;
+		};
+
 	try {
 		if (pc.params.count("prob")) {
-			cfg.prob = std::stoi(pc.params.at("prob"));
+			getI("prob", cfg.prob);
 		}
 		if (pc.params.count("maxSites")) {
-			cfg.maxSites = (unsigned)std::stoul(pc.params.at("maxSites"));
+			getU("maxSites", cfg.maxSites);
 		}
 		if (pc.params.count("minAbs")) {
-			cfg.minAbs = (unsigned)std::stoul(pc.params.at("minAbs"));
+			getU("minAbs", cfg.minAbs);
 		}
 		auto getBool = [&](const char *Key, bool &Dst) {
 			auto It = pc.params.find(Key);
@@ -1925,17 +1944,25 @@ bool MBAConfig::validate() const {
 SemanticDiffusionConfig SemanticDiffusionConfig::fromPassConfig(const PassConfig& pc) {
 	SemanticDiffusionConfig cfg;
 	cfg.enable = pc.enabled;
+	auto parseI = [](const std::string& S) {
+		size_t Consumed = 0;
+		int Value = std::stoi(S, &Consumed, 10);
+		if (Consumed != S.size())
+			throw std::invalid_argument("expected an integer, got '" + S + "'");
+		return Value;
+		};
+
 	try {
 		auto it = pc.params.find("prob");
-		if (it != pc.params.end()) cfg.prob = std::stoi(it->second);
+		if (it != pc.params.end()) cfg.prob = parseI(it->second);
 		it = pc.params.find("slots");
-		if (it != pc.params.end()) cfg.slots = std::stoi(it->second);
+		if (it != pc.params.end()) cfg.slots = parseI(it->second);
 		it = pc.params.find("maxSites");
-		if (it != pc.params.end()) cfg.maxSites = std::stoi(it->second);
+		if (it != pc.params.end()) cfg.maxSites = parseI(it->second);
 		else if ((it = pc.params.find("max")) != pc.params.end())
-			cfg.maxSites = std::stoi(it->second);
+			cfg.maxSites = parseI(it->second);
 		else if ((it = pc.params.find("sites")) != pc.params.end())
-			cfg.maxSites = std::stoi(it->second);
+			cfg.maxSites = parseI(it->second);
 	}
 	catch (const std::exception& e) {
 		errs() << "Error parsing SemanticDiffusion parameters: " << e.what() << "\n";
@@ -2391,13 +2418,32 @@ AntiDecompilerConfig AntiDecompilerConfig::fromPassConfig(const PassConfig& pc) 
 	AntiDecompilerConfig cfg;
 	cfg.enable = pc.enabled;
 
+	auto getI = [&](const char* Key, int& Dst) {
+		const std::string& S = pc.params.at(Key);
+		size_t Consumed = 0;
+		int Value = std::stoi(S, &Consumed, 10);
+		if (Consumed != S.size())
+			throw std::invalid_argument(std::string(Key) + " must be an integer");
+		Dst = Value;
+		};
+	auto getU = [&](const char* Key, unsigned& Dst) {
+		const std::string& S = pc.params.at(Key);
+		if (S.empty() || S[0] == '-')
+			throw std::invalid_argument(std::string(Key) + " must be an unsigned integer");
+		size_t Consumed = 0;
+		unsigned long Value = std::stoul(S, &Consumed, 10);
+		if (Consumed != S.size())
+			throw std::invalid_argument(std::string(Key) + " must be an unsigned integer");
+		Dst = (unsigned)Value;
+		};
+
 	try {
 		if (pc.params.count("prob"))
-			cfg.prob = std::stoi(pc.params.at("prob"));
+			getI("prob", cfg.prob);
 		if (pc.params.count("maxSites"))
-			cfg.maxSites = (unsigned)std::stoul(pc.params.at("maxSites"));
+			getU("maxSites", cfg.maxSites);
 		if (pc.params.count("strength"))
-			cfg.strength = (unsigned)std::stoul(pc.params.at("strength"));
+			getU("strength", cfg.strength);
 
 		// Individual toggles (0/1 or true/false)
 		auto boolParam = [&](const char* key) -> std::optional<bool> {
@@ -2429,21 +2475,21 @@ AntiDecompilerConfig AntiDecompilerConfig::fromPassConfig(const PassConfig& pc) 
 		if (auto v = boolParam("clndr"))  cfg.enableConstLaunder = *v;
 
 		// Per-technique probability overrides.
-		if (pc.params.count("asmProb"))      cfg.asmProb      = std::stoi(pc.params.at("asmProb"));
-		if (pc.params.count("ibrProb"))      cfg.ibrProb      = std::stoi(pc.params.at("ibrProb"));
-		if (pc.params.count("decoyProb"))    cfg.decoyProb    = std::stoi(pc.params.at("decoyProb"));
-		if (pc.params.count("callProb"))     cfg.callProb     = std::stoi(pc.params.at("callProb"));
-		if (pc.params.count("aliasProb"))    cfg.aliasProb    = std::stoi(pc.params.at("aliasProb"));
-		if (pc.params.count("fakeLoopProb")) cfg.fakeLoopProb = std::stoi(pc.params.at("fakeLoopProb"));
-		if (pc.params.count("rdtscProb"))    cfg.rdtscProb    = std::stoi(pc.params.at("rdtscProb"));
+		if (pc.params.count("asmProb"))      getI("asmProb", cfg.asmProb);
+		if (pc.params.count("ibrProb"))      getI("ibrProb", cfg.ibrProb);
+		if (pc.params.count("decoyProb"))    getI("decoyProb", cfg.decoyProb);
+		if (pc.params.count("callProb"))     getI("callProb", cfg.callProb);
+		if (pc.params.count("aliasProb"))    getI("aliasProb", cfg.aliasProb);
+		if (pc.params.count("fakeLoopProb")) getI("fakeLoopProb", cfg.fakeLoopProb);
+		if (pc.params.count("rdtscProb"))    getI("rdtscProb", cfg.rdtscProb);
 		if (pc.params.count("constLaunderProb"))
-			cfg.constLaunderProb = std::stoi(pc.params.at("constLaunderProb"));
+			getI("constLaunderProb", cfg.constLaunderProb);
 
 		// Per-technique strength overrides.
 		if (pc.params.count("decoyStrength"))
-			cfg.decoyStrength = std::stoi(pc.params.at("decoyStrength"));
+			getI("decoyStrength", cfg.decoyStrength);
 		if (pc.params.count("stackStrength"))
-			cfg.stackStrength = std::stoi(pc.params.at("stackStrength"));
+			getI("stackStrength", cfg.stackStrength);
 
 		// External gadget JSON path.
 		if (pc.params.count("gadgets"))
