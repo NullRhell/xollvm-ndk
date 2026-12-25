@@ -247,7 +247,6 @@ namespace {
 			int last = 0;
 			for (int i = 0; i < splitN; ++i) {
 				int delta = test[i] - last;
-				last = test[i];
 				if (delta <= 0)
 					continue;
 
@@ -264,6 +263,13 @@ namespace {
 					continue;
 
 				toSplit = toSplit->splitBasicBlock(it, toSplit->getName() + ".split");
+				// Only advance the absolute-index tracker on a split that
+				// actually happened: it's relative to toSplit's current
+				// position/size, and any of the four guards above can skip a
+				// split while leaving toSplit unchanged, at which point the
+				// next iteration's delta must still be measured from here,
+				// not from the skipped candidate's index.
+				last = test[i];
 
 				++TotalSplits;
 				++Split; // count actual splits, not candidate blocks visited

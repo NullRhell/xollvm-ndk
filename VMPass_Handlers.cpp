@@ -1238,6 +1238,20 @@ void VMImpl::buildCall2(VMOp Opc, const Twine& Name, llvm::VMEngine::RetKind2 RK
 	Value* NArgs = B.CreateZExt(loadBC(B, CurIP, Base + 1, "vm.cl.na"), I32Ty, "vm.cl.nx");
 	// fn(Base+0), nargs(Base+1) -- flags/types removed, now in GVFTyIndices.
 
+	// FnIdx is a raw byte decoded straight from the bytecode stream, unlike
+	// every other index this engine decodes (register indices always go
+	// through deobf()'s AND-mask, the opcode/dmap indices always go through
+	// an explicit URem OP_COUNT). Under correct, non-corrupted bytecode it's
+	// always < EffCalleeCount by construction, but with no runtime clamp a
+	// corrupted byte (bit flip, or a bug in the in-place bytecode-decrypt
+	// path used when hardened+antiDebug make GVBytecode writable) would GEP
+	// past the end of GVCallees/GVFTyIndices and, for GVCallees, indirectly
+	// call through whatever garbage pointer that out-of-bounds read returned.
+	// EffCalleeCount is always non-null exactly when EffCallees/EffFTyIndices
+	// are (both tables are only ever built, same size, when E.CalleeTab is
+	// non-empty), so clamp it the same way every other decoded index here is.
+	if (EffCalleeCount)
+		FnIdx = B.CreateURem(FnIdx, EffCalleeCount, "vm.cl.fxm");
 
 	Value* Callee = ConstantPointerNull::get(cast<PointerType>(PtrTy));
 	if (EffCallees) {
