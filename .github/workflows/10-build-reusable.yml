@@ -19,6 +19,15 @@ on:
         required: true
         type: string
 
+# Caps every job below to a read-only GITHUB_TOKEN regardless of what the
+# calling workflow grants: GitHub intersects a reusable workflow's own
+# `permissions:` with the caller's, using whichever is more restrictive. Only
+# the versioned workflows' `publish` job needs `contents: write`, and it
+# already declares that for itself; these build/package jobs (which run
+# third-party actions and fetched toolchains) never need write access.
+permissions:
+  contents: read
+
 jobs:
   # ==========================================================================
   # Full toolchain: stock LLVM + obfuscator as a static in-tree extension.
@@ -129,7 +138,7 @@ jobs:
 
       - name: Setup sccache (Windows)
         if: runner.os == 'Windows'
-        uses: mozilla-actions/sccache-action@v0.0.6
+        uses: mozilla-actions/sccache-action@9e326ebed976843c9932b3aa0e021c6f50310eb4 # v0.0.6
 
       - name: Install Ninja + external clang (Windows)
         if: runner.os == 'Windows'

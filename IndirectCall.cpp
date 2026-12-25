@@ -1013,11 +1013,18 @@ static Value *emitDecodeAtSite(IRBuilder<> &B, Function &F, TableState &TS,
   Value *K2s = volatileLoadI64(
       B, B.CreateInBoundsGEP(AuxTy, TS.AuxTab, {ConstantInt::get(I64, 0), Idx}),
       "icall.k2s");
-  Value *K1 = B.CreateXor(K1s, splitConst(B, S.KeySplit, SiteRng, "icall.ks1"),
-                          "icall.k1");
-  Value *K2 =
-      B.CreateXor(K2s, splitConst(B, rotl64(S.KeySplit, 7), SiteRng, "icall.ks2"),
-                  "icall.k2");
+  // buildTable() only XOR-splits K1/K2 with KeySplit for Level < 3 (Level >= 3
+  // normally decodes through TS.Dispatch instead of this function, and stores
+  // the raw, unsplit keys). emitDecodeAtSite() is also reached as the Level
+  // >= 3 fallback when TS.Dispatch is null (see lowerCallSite()), so it must
+  // mirror that same condition here -- unconditionally un-splitting would
+  // corrupt an already-raw key and decode the wrong call target.
+  Value *K1 = TS.Level < 3
+      ? B.CreateXor(K1s, splitConst(B, S.KeySplit, SiteRng, "icall.ks1"), "icall.k1")
+      : K1s;
+  Value *K2 = TS.Level < 3
+      ? B.CreateXor(K2s, splitConst(B, rotl64(S.KeySplit, 7), SiteRng, "icall.ks2"), "icall.k2")
+      : K2s;
 
   Value *P = decodeWordIR(B, Enc, S, K1, K2, SiteRng, TS.Level);
   if (TS.Relative) {

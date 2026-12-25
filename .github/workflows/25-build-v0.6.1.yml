@@ -142,12 +142,12 @@ jobs:
           }
           Write-Host "Android runtime libs after overlay: $($runtimeAfter.Count)"
 
-          $builtMd5 = (Get-FileHash (Join-Path $srcBin 'clang++.exe') -Algorithm MD5).Hash
-          $assembledMd5 = (Get-FileHash (Join-Path $ndkBin 'clang++.exe') -Algorithm MD5).Hash
-          Write-Host "built clang++.exe MD5: $builtMd5"
-          Write-Host "assembled clang++.exe MD5: $assembledMd5"
-          if ($builtMd5 -ne $assembledMd5) {
-            throw "Assembled NDK clang++.exe MD5 does not match the xOLLVM build"
+          $builtHash = (Get-FileHash (Join-Path $srcBin 'clang++.exe') -Algorithm SHA256).Hash
+          $assembledHash = (Get-FileHash (Join-Path $ndkBin 'clang++.exe') -Algorithm SHA256).Hash
+          Write-Host "built clang++.exe SHA256: $builtHash"
+          Write-Host "assembled clang++.exe SHA256: $assembledHash"
+          if ($builtHash -ne $assembledHash) {
+            throw "Assembled NDK clang++.exe SHA256 does not match the xOLLVM build"
           }
 
           $props = Get-Content (Join-Path $ndkRoot 'source.properties') -Raw

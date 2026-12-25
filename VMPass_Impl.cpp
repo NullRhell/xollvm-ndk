@@ -290,7 +290,13 @@ bool VMImpl::run() {
 
 			for (Use& U : AI->uses()) {
 				auto* User = cast<Instruction>(U.getUser());
-				if (auto* SI = dyn_cast<StoreInst>(User)) {
+				if (auto* SI = dyn_cast<StoreInst>(User);
+					SI && SI->getPointerOperand() == AI) {
+					// Only a store *into* AI is a float value being written to
+					// the slot; storing AI itself as a value (its address
+					// escaping, e.g. `float *p = &x;`) must fall through to the
+					// generic replace-the-pointer-use path below, since the
+					// stored operand there is not a float to FPExt.
 					IRBuilder<> B(SI);
 					B.CreateStore(B.CreateFPExt(SI->getValueOperand(), DoubleTy, "f2d.ext"), NewAI);
 					ToErase.push_back(SI);

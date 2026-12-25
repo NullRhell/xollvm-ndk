@@ -1287,11 +1287,16 @@ namespace {
         explicit GlobalStrings(Module& Mod) : M(Mod) {
             auto& C = M.getContext();
             auto* P = PointerType::getUnqual(C);
-            RowTy = StructType::get(C, {P, Type::getInt32Ty(C), P, Type::getInt8Ty(C)});
+            // Field 4 (Mul) is only meaningful for the plain-XOR cipher: it is
+            // the odd multiplier under which field 3 holds Key*Mul (mod 256)
+            // rather than the raw key byte, so the key cannot be read directly
+            // out of the table. AES/ChaCha rows pass Mul=0 (unused).
+            RowTy = StructType::get(C, {P, Type::getInt32Ty(C), P,
+                Type::getInt8Ty(C), Type::getInt8Ty(C)});
         }
         bool add(GlobalVariable* GV, GlobalVariable* Cipher,
                  GlobalVariable* Nonce = nullptr, uint8_t Key = 0,
-                 bool Force = false) {
+                 bool Force = false, uint8_t Mul = 0) {
             if (!Force && !hasPersistentStringUsers(GV)) return false;
             auto& C = M.getContext();
             GV->setConstant(false);
@@ -1302,7 +1307,8 @@ namespace {
                 : ConstantPointerNull::get(PointerType::getUnqual(C));
             Rows.push_back(ConstantStruct::get(RowTy, {
                 GV, ConstantInt::get(Type::getInt32Ty(C), Len), Nc,
-                ConstantInt::get(Type::getInt8Ty(C), Key)}));
+                ConstantInt::get(Type::getInt8Ty(C), Key),
+                ConstantInt::get(Type::getInt8Ty(C), Mul)}));
             Cipher->eraseFromParent();
             ++EncryptedStrings;
             return true;
@@ -1370,11 +1376,21 @@ namespace {
             else if (Ctx.Cfg.useAES)
                 B.CreateCall(Decrypt, {Dst, Len, Load(2)});
             else {
-                // Persistent XOR path: recover the key from an affine encoding
-                // rather than consuming the raw table byte as an immediate.
-                Value *RawK = Load(3);
-                Value *Mix = B.CreateXor(RawK, B.getInt8(0x5A), "strenc.gk.x");
-                Value *KeyB = B.CreateXor(Mix, B.getInt8(0x5A), "strenc.gk.k");
+                // Persistent XOR path: field 3 holds Key*Mul (mod 256), field 4
+                // holds the odd multiplier Mul. Recover Key as EncK * Inv(Mul),
+                // computing Inv via Newton's method mod 2^8 (same technique as
+                // the ChaCha mask decode above), rather than consuming a raw
+                // key byte stored next to the ciphertext.
+                Value *EncK = Load(3);
+                Value *MulB = Load(4);
+                Value *InvB = B.getInt8(1);
+                for (int t = 0; t < 4; ++t) {
+                    // InvB *= 2 - Mul*InvB  (mod 256)
+                    Value *Prod = B.CreateMul(MulB, InvB);
+                    Value *Two = B.CreateSub(B.getInt8(2), Prod);
+                    InvB = B.CreateMul(InvB, Two);
+                }
+                Value *KeyB = B.CreateMul(EncK, InvB, "strenc.gk.k");
                 B.CreateCall(Decrypt, {Dst, KeyB, Len});
             }
             ++DecryptCallsInserted;
@@ -2174,7 +2190,14 @@ namespace {
                 ".enc_str");
             EncGV->setAlignment(Align(1));
 
-            if (Globals.add(GV, EncGV, nullptr, Key, stringPointerEscapes(GV))) continue;
+            // Persistent-table row: don't store the raw XOR key byte next to
+            // the ciphertext (field 3 would then be read-and-decrypt in one
+            // step, with no real encoding). Store Key*Mul (mod 256) under a
+            // random odd Mul instead; emit()'s ctor recovers Key via Mul's
+            // modular inverse, mirroring the ChaCha mask-decode below.
+            uint8_t RowMul = (uint8_t)(Ctx.KeyRng.u32() | 1u);
+            uint8_t RowEncK = (uint8_t)(Key * RowMul);
+            if (Globals.add(GV, EncGV, nullptr, RowEncK, stringPointerEscapes(GV), RowMul)) continue;
 
             llvm::SmallPtrSet<Function*, 16> Seen;
             llvm::SmallVector<Function*, 16> Users;
