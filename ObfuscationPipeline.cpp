@@ -658,7 +658,10 @@ void ObfuscationPipeline::buildPipeline(FunctionPassManager& FPM,
 			add(AntiOptimizationShieldPass(), passName, false);	
 		}
 		else if (passName == "vm") {
-			add(VMPass(), passName, false);
+			// vm restructures the CFG aggressively (rewrites the function
+			// body into a bytecode interpreter loop); matches NeedsSSARepair
+			// = true for "vm" in getPassEntries() below.
+			add(VMPass(), passName, true);
 		}
 		else if (passName == "watermark") {
 			add(FunctionWatermarkPass(), passName, false);

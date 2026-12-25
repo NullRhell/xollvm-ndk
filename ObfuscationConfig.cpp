@@ -845,17 +845,27 @@ BCFConfig BCFConfig::fromPassConfig(const PassConfig& pc) {
 	BCFConfig cfg;
 	cfg.enable = pc.enabled;
 
+	auto getI = [&](const char* Key, int& Dst) {
+		if (!pc.params.count(Key)) return;
+		const std::string& S = pc.params.at(Key);
+		size_t Consumed = 0;
+		int Value = std::stoi(S, &Consumed, 10);
+		if (Consumed != S.size())
+			throw std::invalid_argument(std::string(Key) + " must be an integer");
+		Dst = Value;
+		};
+
 	try {
 		if (pc.params.count("prob")) {
-			cfg.prob = std::stoi(pc.params.at("prob"));
+			getI("prob", cfg.prob);
 		}
 		if (pc.params.count("loop")) {
-			cfg.loop = std::stoi(pc.params.at("loop"));
+			getI("loop", cfg.loop);
 		}
 		if (pc.params.count("maxBlocks")) {
-			cfg.maxBlocks = std::stoi(pc.params.at("maxBlocks"));
+			getI("maxBlocks", cfg.maxBlocks);
 		} else if (pc.params.count("max")) {
-			cfg.maxBlocks = std::stoi(pc.params.at("max"));
+			getI("max", cfg.maxBlocks);
 		}
 		auto parseBool = [&](const char* Key, bool& Out) {
 			if (!pc.params.count(Key))
@@ -926,7 +936,14 @@ FlatteningConfig FlatteningConfig::fromPassConfig(const PassConfig& pc) {
 	auto getU = [&](const char* Key, unsigned& Dst) {
 		auto it = P.find(Key);
 		if (it == P.end()) return;
-		Dst = (unsigned)std::stoul(it->second);
+		const std::string& S = it->second;
+		if (S.empty() || S[0] == '-')
+			throw std::invalid_argument(std::string(Key) + " must be an unsigned integer");
+		size_t Consumed = 0;
+		unsigned long Value = std::stoul(S, &Consumed, 10);
+		if (Consumed != S.size())
+			throw std::invalid_argument(std::string(Key) + " must be an unsigned integer");
+		Dst = (unsigned)Value;
 		};
 
 	auto getB = [&](const char* Key, bool& Dst) {
@@ -1060,11 +1077,20 @@ SplitConfig SplitConfig::fromPassConfig(const PassConfig& pc) {
 	SplitConfig cfg;
 	cfg.enable = pc.enabled;
 
+	auto getI = [&](const char* Key, int& Dst) {
+		const std::string& S = pc.params.at(Key);
+		size_t Consumed = 0;
+		int Value = std::stoi(S, &Consumed, 10);
+		if (Consumed != S.size())
+			throw std::invalid_argument(std::string(Key) + " must be an integer");
+		Dst = Value;
+		};
+
 	try {
 		if (pc.params.count("num")) {
-			cfg.num = std::stoi(pc.params.at("num"));
+			getI("num", cfg.num);
 		} else if (pc.params.count("n")) {
-			cfg.num = std::stoi(pc.params.at("n"));
+			getI("n", cfg.num);
 		}
 	}
 	catch (const std::exception& e) {
@@ -1390,16 +1416,35 @@ SubstitutionConfig SubstitutionConfig::fromPassConfig(const PassConfig& pc) {
 	SubstitutionConfig cfg;
 	cfg.enable = pc.enabled;
 
+	auto getI = [&](const char* Key, int& Dst) {
+		const std::string& S = pc.params.at(Key);
+		size_t Consumed = 0;
+		int Value = std::stoi(S, &Consumed, 10);
+		if (Consumed != S.size())
+			throw std::invalid_argument(std::string(Key) + " must be an integer");
+		Dst = Value;
+		};
+	auto getU = [&](const char* Key, unsigned& Dst) {
+		const std::string& S = pc.params.at(Key);
+		if (S.empty() || S[0] == '-')
+			throw std::invalid_argument(std::string(Key) + " must be an unsigned integer");
+		size_t Consumed = 0;
+		unsigned long Value = std::stoul(S, &Consumed, 10);
+		if (Consumed != S.size())
+			throw std::invalid_argument(std::string(Key) + " must be an unsigned integer");
+		Dst = (unsigned)Value;
+		};
+
 	try {
 		if (pc.params.count("loop")) {
-			cfg.loop = std::stoi(pc.params.at("loop"));
+			getI("loop", cfg.loop);
 		}
 		if (pc.params.count("maxSites")) {
-			cfg.maxSites = (unsigned)std::stoul(pc.params.at("maxSites"));
+			getU("maxSites", cfg.maxSites);
 		} else if (pc.params.count("max")) {
-			cfg.maxSites = (unsigned)std::stoul(pc.params.at("max"));
+			getU("max", cfg.maxSites);
 		} else if (pc.params.count("sites")) {
-			cfg.maxSites = (unsigned)std::stoul(pc.params.at("sites"));
+			getU("sites", cfg.maxSites);
 		}
 	}
 	catch (const std::exception& e) {
@@ -2228,7 +2273,14 @@ FunctionMergingConfig FunctionMergingConfig::fromPassConfig(const PassConfig& pc
 	auto getU = [&](const char* Key, unsigned& Dst) {
 		auto it = P.find(Key);
 		if (it == P.end()) return;
-		Dst = (unsigned)std::stoul(it->second);
+		const std::string& S = it->second;
+		if (S.empty() || S[0] == '-')
+			throw std::invalid_argument(std::string(Key) + " must be an unsigned integer");
+		size_t Consumed = 0;
+		unsigned long Value = std::stoul(S, &Consumed, 10);
+		if (Consumed != S.size())
+			throw std::invalid_argument(std::string(Key) + " must be an unsigned integer");
+		Dst = (unsigned)Value;
 		};
 
 	auto getB = [&](const char* Key, bool& Dst) {
@@ -2576,8 +2628,16 @@ ShieldConfig ShieldConfig::fromPassConfig(const PassConfig& pc) {
 	cfg.enable = pc.enabled;
 	auto& P = pc.params;
 	try {
-		if (P.count("maxSites"))
-			cfg.maxSites = std::stoul(P.at("maxSites"));
+		if (P.count("maxSites")) {
+			const std::string& S = P.at("maxSites");
+			size_t Consumed = 0;
+			if (S.empty() || S[0] == '-')
+				throw std::invalid_argument("maxSites must be an unsigned integer");
+			unsigned long Value = std::stoul(S, &Consumed, 10);
+			if (Consumed != S.size())
+				throw std::invalid_argument("maxSites must be an unsigned integer");
+			cfg.maxSites = static_cast<unsigned>(Value);
+		}
 		auto GetBool = [&](const char* Key, bool& Out) {
 			auto It = P.find(Key);
 			if (It == P.end()) return;
