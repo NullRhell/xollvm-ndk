@@ -15,6 +15,25 @@ permissions:
 
 jobs:
 
+  algebraic-identities:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Baixar repositório
+        uses: actions/checkout@v4
+
+      # Pura libstdc++/C++17, sem LLVM — mais rápido e mais barato que os
+      # outros jobs, então roda primeiro: prova mecânica (exaustiva para as
+      # identidades sem constante dependente de largura, amostrada/com casos
+      # de borda para as que dependem, ver comentário no topo do arquivo) de
+      # que toda identidade MBA/substituição usada por MBAUtils.cpp e
+      # Substitution.cpp vale para TODO input, não só os casos que uma
+      # auditoria manual checou à mão.
+      - name: Compilar e rodar identity_check
+        run: |
+          g++ -std=c++17 -Wall -Wextra -O2 \
+            tests/algebraic/identity_check.cpp -o identity_check
+          ./identity_check
+
   build-llvm21:
     runs-on: ubuntu-24.04
     steps:
