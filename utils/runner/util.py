@@ -41,6 +41,19 @@ def run_cmd(
         )
     except subprocess.TimeoutExpired:
         raise RuntimeError(f"TIMEOUT ({timeout}s): {pretty}")
+    # --verbose only ever printed the command line, even though a pass's own
+    # -mllvm -obf-verbose/-obf-debug output (e.g. "[vm] skip 'f': reason") is
+    # written to this subprocess's stderr and is otherwise silently dropped
+    # whenever the command exits 0 -- the only case where it currently
+    # surfaces is a non-zero exit (see the tail= branch below). That made
+    # -v combined with a pass's own verbose flag useless for diagnosing a
+    # *silent* skip (an intentional, successful no-op), which is exactly
+    # the case that needed it.
+    if verbose and capture and cp.returncode == 0:
+        if cp.stdout:
+            print(cp.stdout, end="" if cp.stdout.endswith("\n") else "\n")
+        if cp.stderr:
+            print(cp.stderr, end="" if cp.stderr.endswith("\n") else "\n")
     if cp.returncode != 0:
         tail = ""
         if capture:
