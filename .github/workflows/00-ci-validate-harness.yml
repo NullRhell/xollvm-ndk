@@ -96,6 +96,36 @@ jobs:
             --seeds 1 --quick --no-metrics --o2-gate --jobs 4 \
             --obf-report --obf-report-no-html
 
+      - name: Diagnóstico — IR de testes rt_vm_v7_* que falharam (obf_target/__vm_engine)
+        if: ${{ failure() }}
+        run: |
+          set +e
+          echo "## obf_target de alguns casos rt_vm_v7_* (para investigar o gate vm_wrapper_calls_engine)"
+          for t in rt_vm_v7_multi_function rt_vm_v7_i64_ret_highslot rt_vm_v7_icmp rt_vm_v7_memory; do
+            f="obf_rt_work/$t/obf_s1.ll"
+            echo "### $t ($f)"
+            if [ -f "$f" ]; then
+              awk '/^define[^\n]*@obf_target\(/{p=1} p{print} p&&/^}/{exit}' "$f"
+              echo "--- define internal void @__vm_engine presente? ---"
+              grep -c "define internal void @__vm_engine(" "$f" || true
+            else
+              echo "(arquivo não encontrado: $f)"
+            fi
+            echo
+          done
+          echo "## Upload do diretório obf_rt_work (.ll apenas) como artifact para inspeção"
+          mkdir -p /tmp/ll-artifacts
+          find obf_rt_work -name "*.ll" -exec cp --parents {} /tmp/ll-artifacts/ \; 2>/dev/null || true
+
+      - name: Upload dos .ll gerados (apenas em falha)
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: obf-rt-work-ll-${{ github.run_id }}
+          path: /tmp/ll-artifacts
+          retention-days: 3
+          if-no-files-found: ignore
+
       - name: Smoke test do watermark visível no IR e no binário
         run: |
           printf 'int main(void) { return 0; }\n' > archaic-watermark.c
