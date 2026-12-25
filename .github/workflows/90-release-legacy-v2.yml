@@ -3,8 +3,34 @@ name: Legacy Release — v2.0 / NDK r30 (manual)
 # Uso único: baixa os pacotes da release (enviados ao Drive como staging),
 # confere os SHA-256, adiciona as imagens PNG da documentação ao repositório
 # e publica a release v2.0-ndk-r30-llvm21 com os 3 assets.
+#
+# Modelo de confiança dos binários baixados do Drive:
+#   SHA256SUMS.txt é baixado da MESMA pasta do Drive que os binários que ele
+#   verifica. Isso dá zero garantia real de integridade por si só: quem tiver
+#   acesso de escrita a essa pasta (ou a conseguir de outra forma) pode trocar
+#   o binário e o SHA256SUMS.txt juntos, e esta etapa continuaria "passando".
+#   Por isso, quem dispara este workflow manualmente deve informar o SHA-256
+#   esperado de cada um dos dois binários como input — um valor que precisa
+#   vir de um canal independente do Drive (por exemplo, calculado localmente
+#   com sha256sum antes do upload). O job falha se o hash informado não bater
+#   com o hash real do arquivo baixado, mesmo que SHA256SUMS.txt "confirme".
 on:
   workflow_dispatch:
+    inputs:
+      expected_sha256_full:
+        description: >-
+          SHA-256 esperado de xollvm-ndk-r30-llvm21-windows-full.7z (os 4
+          full.7z.partNN concatenados), calculado fora do Drive (ex.: no seu
+          próprio build), em hex minúsculo. Obrigatório — não é lido do
+          SHA256SUMS.txt baixado, que vem da mesma fonte não confiável.
+        required: true
+        type: string
+      expected_sha256_update:
+        description: >-
+          SHA-256 esperado de xollvm-r30-windows-bin-update.7z, calculado
+          fora do Drive, em hex minúsculo. Obrigatório, pelo mesmo motivo.
+        required: true
+        type: string
 
 permissions:
   contents: write
@@ -32,9 +58,56 @@ jobs:
           cat dl/full.7z.part00 dl/full.7z.part01 dl/full.7z.part02 dl/full.7z.part03 > dl/xollvm-ndk-r30-llvm21-windows-full.7z
           ls -l dl
           echo "d60f8f5e8ffe704989d2302e903432645e4f13b63803bd5a99c9b95a56802951  dl/pngs.tar.gz" | sha256sum -c -
+          # SHA256SUMS.txt vem da mesma pasta do Drive que os binários que ele
+          # verifica, então esta checagem sozinha não prova nada contra uma
+          # pasta comprometida (ver a verificação independente no próximo
+          # passo, que é a que realmente importa). Mantida como checagem de
+          # integridade de transporte (detecta corrupção no download).
           (cd dl && sha256sum -c SHA256SUMS.txt)
           7z t dl/xollvm-ndk-r30-llvm21-windows-full.7z | tail -n 1
           7z t dl/xollvm-r30-windows-bin-update.7z | tail -n 1
+
+      - name: Verificar hashes contra os valores informados no dispatch (fonte independente do Drive)
+        env:
+          # Passado via env, não interpolado direto no script, para não
+          # colocar o conteúdo do input no corpo do shell (boa prática do
+          # GitHub Actions para qualquer workflow_dispatch input).
+          RAW_EXPECTED_FULL: ${{ inputs.expected_sha256_full }}
+          RAW_EXPECTED_UPDATE: ${{ inputs.expected_sha256_update }}
+        run: |
+          set -euo pipefail
+          norm() { tr '[:upper:]' '[:lower:]' <<<"$1" | tr -d ' \t\r\n'; }
+          EXPECTED_FULL="$(norm "$RAW_EXPECTED_FULL")"
+          EXPECTED_UPDATE="$(norm "$RAW_EXPECTED_UPDATE")"
+          for h in "$EXPECTED_FULL" "$EXPECTED_UPDATE"; do
+            if ! [[ "$h" =~ ^[0-9a-f]{64}$ ]]; then
+              echo "::error::input de SHA-256 invalido (esperado 64 hex chars): '$h'"
+              exit 1
+            fi
+          done
+          ACTUAL_FULL="$(sha256sum dl/xollvm-ndk-r30-llvm21-windows-full.7z | cut -d' ' -f1)"
+          ACTUAL_UPDATE="$(sha256sum dl/xollvm-r30-windows-bin-update.7z | cut -d' ' -f1)"
+          echo "xollvm-ndk-r30-llvm21-windows-full.7z: informado=$EXPECTED_FULL real=$ACTUAL_FULL"
+          echo "xollvm-r30-windows-bin-update.7z:      informado=$EXPECTED_UPDATE real=$ACTUAL_UPDATE"
+          FAIL=0
+          if [ "$EXPECTED_FULL" != "$ACTUAL_FULL" ]; then
+            echo "::error::xollvm-ndk-r30-llvm21-windows-full.7z nao bate com o SHA-256 informado no dispatch. Isto NAO confirma que o arquivo esteja corrompido -- confirma apenas que o que esta no Drive agora difere do que foi informado como esperado. Nao publique sem investigar."
+            FAIL=1
+          fi
+          if [ "$EXPECTED_UPDATE" != "$ACTUAL_UPDATE" ]; then
+            echo "::error::xollvm-r30-windows-bin-update.7z nao bate com o SHA-256 informado no dispatch."
+            FAIL=1
+          fi
+          if [ "$FAIL" -ne 0 ]; then
+            exit 1
+          fi
+          {
+            echo "### Verificacao de integridade dos binarios (fonte independente do Drive)"
+            echo "| arquivo | SHA-256 |"
+            echo "|---|---|"
+            echo "| xollvm-ndk-r30-llvm21-windows-full.7z | \`$ACTUAL_FULL\` (confere com o informado no dispatch) |"
+            echo "| xollvm-r30-windows-bin-update.7z | \`$ACTUAL_UPDATE\` (confere com o informado no dispatch) |"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Adicionar imagens PNG da documentação
         run: |
