@@ -84,8 +84,17 @@ jobs:
           # de maior risco estrutural (extensão da ABI da VM compartilhada,
           # ver VMPass_Impl.h kParamCalleeCount). --jobs casa com os 4 vCPUs
           # típicos do runner ubuntu-24.04.
+          # --obf-report (+ --obf-report-no-html, para não gastar tempo
+          # gerando HTML que a CI não olha): os casos de budget.py usam
+          # allowed_skip_reasons, que o runner só consegue checar lendo
+          # obf_report.json em --obf-report-dir -- sem --obf-report aqui,
+          # test_report_root fica None e todo rt_budget_* falha com
+          # "expect_no_skips: report dir missing" mesmo quando o pass em si
+          # está correto (descoberto na primeira vez que esta suíte completa
+          # rodou de verdade em CI).
           python utils/obf_runtime_tests.py --build-dir "$TOOL_DIR" \
-            --seeds 1 --quick --no-metrics --o2-gate --jobs 4
+            --seeds 1 --quick --no-metrics --o2-gate --jobs 4 \
+            --obf-report --obf-report-no-html
 
       - name: Smoke test do watermark visível no IR e no binário
         run: |
