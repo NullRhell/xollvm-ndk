@@ -96,6 +96,16 @@ jobs:
             --seeds 1 --quick --no-metrics --o2-gate --jobs 4 \
             --obf-report --obf-report-no-html
 
+      - name: Diagnóstico — motivo exato do skip/fail da VM para obf_target
+        if: always()
+        run: |
+          set +e
+          echo "## Rerun isolado de rt_vm_v7_multi_function com -obf-verbose/-obf-debug (-mllvm, via extra_opts=_DBG)"
+          echo "## e -v no harness (agora imprime stdout/stderr do opt mesmo quando o comando sai com 0,"
+          echo "## que é o caso de um skip silencioso e bem-sucedido do VMPass::run — ver utils/runner/util.py)"
+          python utils/obf_runtime_tests.py --build-dir "$TOOL_DIR" \
+            --filter rt_vm_v7_multi_function --seeds 1 --quick --no-metrics -v 2>&1 | tail -n 200
+
       - name: Diagnóstico — IR de testes rt_vm_v7_* que falharam (obf_target/__vm_engine)
         if: ${{ failure() }}
         run: |
