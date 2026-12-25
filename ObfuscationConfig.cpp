@@ -4,6 +4,7 @@
 
 #include "llvm/Transforms/Obfuscator/PassIds.h"
 #include "llvm/Transforms/Obfuscator/ObfuscationOptions.h"
+#include "llvm/Transforms/Obfuscator/NumericParse.h"
 
 #include "llvm/IR/Function.h"
 #include "llvm/Support/raw_ostream.h"
@@ -847,13 +848,8 @@ BCFConfig BCFConfig::fromPassConfig(const PassConfig& pc) {
 
 	auto getI = [&](const char* Key, int& Dst) {
 		if (!pc.params.count(Key)) return;
-		const std::string& S = pc.params.at(Key);
-		size_t Consumed = 0;
-		int Value = std::stoi(S, &Consumed, 10);
-		if (Consumed != S.size())
-			throw std::invalid_argument(std::string(Key) + " must be an integer");
-		Dst = Value;
-		};
+		Dst = llvm::obf::parseSigned(Key, pc.params.at(Key));
+	};
 
 	try {
 		if (pc.params.count("prob")) {
@@ -936,15 +932,8 @@ FlatteningConfig FlatteningConfig::fromPassConfig(const PassConfig& pc) {
 	auto getU = [&](const char* Key, unsigned& Dst) {
 		auto it = P.find(Key);
 		if (it == P.end()) return;
-		const std::string& S = it->second;
-		if (S.empty() || S[0] == '-')
-			throw std::invalid_argument(std::string(Key) + " must be an unsigned integer");
-		size_t Consumed = 0;
-		unsigned long Value = std::stoul(S, &Consumed, 10);
-		if (Consumed != S.size())
-			throw std::invalid_argument(std::string(Key) + " must be an unsigned integer");
-		Dst = (unsigned)Value;
-		};
+		Dst = llvm::obf::parseUnsigned(Key, it->second);
+	};
 
 	auto getB = [&](const char* Key, bool& Dst) {
 		auto it = P.find(Key);
@@ -1078,13 +1067,8 @@ SplitConfig SplitConfig::fromPassConfig(const PassConfig& pc) {
 	cfg.enable = pc.enabled;
 
 	auto getI = [&](const char* Key, int& Dst) {
-		const std::string& S = pc.params.at(Key);
-		size_t Consumed = 0;
-		int Value = std::stoi(S, &Consumed, 10);
-		if (Consumed != S.size())
-			throw std::invalid_argument(std::string(Key) + " must be an integer");
-		Dst = Value;
-		};
+		Dst = llvm::obf::parseSigned(Key, pc.params.at(Key));
+	};
 
 	try {
 		if (pc.params.count("num")) {
@@ -1132,11 +1116,7 @@ FunctionPartitioningConfig::fromPassConfig(const PassConfig& pc) {
 		auto It = P.find(Key);
 		if (It == P.end())
 			return;
-		size_t Consumed = 0;
-		unsigned long Value = std::stoul(It->second, &Consumed, 10);
-		if (Consumed != It->second.size() || Value > 100000UL)
-			throw std::out_of_range(std::string(Key) + " is not a valid bounded integer");
-		Dst = static_cast<unsigned>(Value);
+		Dst = llvm::obf::parseUnsigned(Key, It->second, 100000u);
 	};
 
 	try {
@@ -1191,11 +1171,7 @@ FunctionOutlineConfig::fromPassConfig(const PassConfig& pc) {
 			auto It = P.find(Key);
 			if (It == P.end())
 				return;
-			size_t Consumed = 0;
-			unsigned long Value = std::stoul(It->second, &Consumed, 10);
-			if (Consumed != It->second.size() || Value > Limit)
-				throw std::out_of_range(std::string(Key) + " is not a bounded integer");
-			Dst = static_cast<unsigned>(Value);
+			Dst = llvm::obf::parseUnsigned(Key, It->second, Limit);
 		};
 		getU("maxsites", cfg.maxSites, 128);
 		getU("mininsts", cfg.minInsts, 4096);
@@ -1243,20 +1219,16 @@ FuncOutlineConfig::fromPassConfig(const PassConfig& pc) {
 			if (Consumed != P.at("prob").size())
 				throw std::invalid_argument("prob must be an integer");
 		}
-		auto getU = [&](std::initializer_list<const char*> Keys, unsigned& Dst,
-		                unsigned Limit) {
-			for (const char* Key : Keys) {
-				auto It = P.find(Key);
-				if (It == P.end())
-					continue;
-				size_t Consumed = 0;
-				unsigned long Value = std::stoul(It->second, &Consumed, 10);
-				if (Consumed != It->second.size() || Value > Limit)
-					throw std::out_of_range(std::string(Key) + " is not a bounded integer");
-				Dst = static_cast<unsigned>(Value);
-				return;
-			}
-		};
+			auto getU = [&](std::initializer_list<const char*> Keys, unsigned& Dst,
+			                unsigned Limit) {
+				for (const char* Key : Keys) {
+					auto It = P.find(Key);
+					if (It == P.end())
+						continue;
+					Dst = llvm::obf::parseUnsigned(Key, It->second, Limit);
+					return;
+				}
+			};
 		getU({"mininsts", "min_insts"}, cfg.minInsts, 4096);
 		getU({"maxoutlines", "max_outlines"}, cfg.maxOutlines, 64);
 	} catch (const std::exception& E) {
@@ -1354,12 +1326,7 @@ FunctionWrapperConfig::fromPassConfig(const PassConfig &pc) {
       auto It = P.find(Key);
       if (It == P.end())
         return;
-      size_t Consumed = 0;
-      unsigned long Value = std::stoul(It->second, &Consumed, 10);
-      if (Consumed != It->second.size() || Value > Limit)
-        throw std::out_of_range(std::string(Key) +
-                                " is outside its supported range");
-      Dst = static_cast<unsigned>(Value);
+      Dst = llvm::obf::parseUnsigned(Key, It->second, Limit);
     };
 
     getUnsigned("maxsites", cfg.maxSites, 100000);
@@ -1417,23 +1384,11 @@ SubstitutionConfig SubstitutionConfig::fromPassConfig(const PassConfig& pc) {
 	cfg.enable = pc.enabled;
 
 	auto getI = [&](const char* Key, int& Dst) {
-		const std::string& S = pc.params.at(Key);
-		size_t Consumed = 0;
-		int Value = std::stoi(S, &Consumed, 10);
-		if (Consumed != S.size())
-			throw std::invalid_argument(std::string(Key) + " must be an integer");
-		Dst = Value;
-		};
+		Dst = llvm::obf::parseSigned(Key, pc.params.at(Key));
+	};
 	auto getU = [&](const char* Key, unsigned& Dst) {
-		const std::string& S = pc.params.at(Key);
-		if (S.empty() || S[0] == '-')
-			throw std::invalid_argument(std::string(Key) + " must be an unsigned integer");
-		size_t Consumed = 0;
-		unsigned long Value = std::stoul(S, &Consumed, 10);
-		if (Consumed != S.size())
-			throw std::invalid_argument(std::string(Key) + " must be an unsigned integer");
-		Dst = (unsigned)Value;
-		};
+		Dst = llvm::obf::parseUnsigned(Key, pc.params.at(Key));
+	};
 
 	try {
 		if (pc.params.count("loop")) {
@@ -1652,23 +1607,11 @@ ConstEncConfig ConstEncConfig::fromPassConfig(const PassConfig& pc) {
 	cfg.enable = pc.enabled;
 
 	auto getI = [&](const char* Key, int& Dst) {
-		const std::string& S = pc.params.at(Key);
-		size_t Consumed = 0;
-		int Value = std::stoi(S, &Consumed, 10);
-		if (Consumed != S.size())
-			throw std::invalid_argument(std::string(Key) + " must be an integer");
-		Dst = Value;
-		};
+		Dst = llvm::obf::parseSigned(Key, pc.params.at(Key));
+	};
 	auto getU = [&](const char* Key, unsigned& Dst) {
-		const std::string& S = pc.params.at(Key);
-		if (S.empty() || S[0] == '-')
-			throw std::invalid_argument(std::string(Key) + " must be an unsigned integer");
-		size_t Consumed = 0;
-		unsigned long Value = std::stoul(S, &Consumed, 10);
-		if (Consumed != S.size())
-			throw std::invalid_argument(std::string(Key) + " must be an unsigned integer");
-		Dst = (unsigned)Value;
-		};
+		Dst = llvm::obf::parseUnsigned(Key, pc.params.at(Key));
+	};
 
 	try {
 		if (pc.params.count("prob")) {
@@ -1771,25 +1714,12 @@ MBAConfig MBAConfig::fromPassConfig(const PassConfig& pc) {
 		auto GetUInt = [&](const char* Key, unsigned& Dst) {
 			auto It = P.find(Key);
 			if (It == P.end()) return;
-			if (It->second.empty() || It->second[0] == '-')
-				throw std::invalid_argument(std::string(Key) + " must be an unsigned integer");
-			size_t Used = 0;
-			unsigned long long V = std::stoull(It->second, &Used, 10);
-			if (Used != It->second.size() ||
-			    V > std::numeric_limits<unsigned>::max())
-				throw std::out_of_range(std::string(Key) + " is not a valid unsigned integer");
-			Dst = static_cast<unsigned>(V);
+			Dst = llvm::obf::parseUnsigned(Key, It->second);
 		};
 		auto GetInt = [&](const char* Key, int& Dst) {
 			auto It = P.find(Key);
 			if (It == P.end()) return;
-			size_t Used = 0;
-			long long V = std::stoll(It->second, &Used, 10);
-			if (Used != It->second.size() ||
-			    V < std::numeric_limits<int>::min() ||
-			    V > std::numeric_limits<int>::max())
-				throw std::out_of_range(std::string(Key) + " is not a valid integer");
-			Dst = static_cast<int>(V);
+			Dst = llvm::obf::parseSigned(Key, It->second);
 		};
 		auto GetBool = [&](const char* Key, bool& Dst) {
 			auto It = P.find(Key);
@@ -1945,12 +1875,12 @@ SemanticDiffusionConfig SemanticDiffusionConfig::fromPassConfig(const PassConfig
 	SemanticDiffusionConfig cfg;
 	cfg.enable = pc.enabled;
 	auto parseI = [](const std::string& S) {
-		size_t Consumed = 0;
-		int Value = std::stoi(S, &Consumed, 10);
-		if (Consumed != S.size())
+		try {
+			return llvm::obf::parseSigned("value", S);
+		} catch (const std::exception&) {
 			throw std::invalid_argument("expected an integer, got '" + S + "'");
-		return Value;
-		};
+		}
+	};
 
 	try {
 		auto it = pc.params.find("prob");
@@ -1995,7 +1925,7 @@ StringEncryptionConfig::fromPassConfig(const PassConfig& pc) {
 		// minlen / minLength / min  � minimum string length
 		for (StringRef key : {"minlen", "minlength", "min"}) {
 			if (pc.params.count(key.str())) {
-				cfg.minLength = std::stoi(pc.params.at(key.str()));
+				cfg.minLength = llvm::obf::parseSigned(key.str(), pc.params.at(key.str()));
 				break;
 			}
 		}
@@ -2090,11 +2020,7 @@ CmpObfConfig CmpObfConfig::fromPassConfig(const PassConfig& pc) {
 				throw std::invalid_argument("prob must be an integer");
 		}
 		if (pc.params.count("level")) {
-			size_t Consumed = 0;
-			unsigned long Value = std::stoul(pc.params.at("level"), &Consumed, 10);
-			if (Consumed != pc.params.at("level").size())
-				throw std::invalid_argument("level must be an integer");
-			cfg.level = static_cast<unsigned>(Value);
+			cfg.level = llvm::obf::parseUnsigned("level", pc.params.at("level"));
 		}
 	} catch (const std::exception& E) {
 		errs() << "cmpobf: invalid parameter: " << E.what()
@@ -2128,11 +2054,7 @@ RodataSplitConfig RodataSplitConfig::fromPassConfig(const PassConfig& pc) {
 				throw std::invalid_argument("prob must be an integer");
 		}
 		if (pc.params.count("chunks")) {
-			size_t Consumed = 0;
-			unsigned long Value = std::stoul(pc.params.at("chunks"), &Consumed, 10);
-			if (Consumed != pc.params.at("chunks").size())
-				throw std::invalid_argument("chunks must be an integer");
-			cfg.chunks = static_cast<unsigned>(Value);
+			cfg.chunks = llvm::obf::parseUnsigned("chunks", pc.params.at("chunks"));
 		}
 	} catch (const std::exception& E) {
 		errs() << "rodatasplit: invalid parameter: " << E.what()
@@ -2166,11 +2088,7 @@ VarSplitConfig VarSplitConfig::fromPassConfig(const PassConfig& pc) {
 				throw std::invalid_argument("prob must be an integer");
 		}
 		if (pc.params.count("level")) {
-			size_t Consumed = 0;
-			unsigned long Value = std::stoul(pc.params.at("level"), &Consumed, 10);
-			if (Consumed != pc.params.at("level").size())
-				throw std::invalid_argument("level must be an integer");
-			cfg.level = static_cast<unsigned>(Value);
+			cfg.level = llvm::obf::parseUnsigned("level", pc.params.at("level"));
 		}
 	} catch (const std::exception& E) {
 		errs() << "varsplit: invalid parameter: " << E.what()
@@ -2220,21 +2138,14 @@ StackObfConfig StackObfConfig::fromPassConfig(const PassConfig& pc) {
 			auto It = P.find(Key);
 			if (It == P.end())
 				return;
-			size_t Consumed = 0;
-			Dst = std::stoi(It->second, &Consumed, 10);
-			if (Consumed != It->second.size())
-				throw std::invalid_argument(std::string(Key) + " must be an integer");
+			Dst = llvm::obf::parseSigned(Key, It->second);
 		};
 		auto parseU = [&](std::initializer_list<const char*> Keys, unsigned& Dst) {
 			for (const char* Key : Keys) {
 				auto It = P.find(Key);
 				if (It == P.end())
 					continue;
-				size_t Consumed = 0;
-				unsigned long Value = std::stoul(It->second, &Consumed, 10);
-				if (Consumed != It->second.size())
-					throw std::invalid_argument(std::string(Key) + " must be an integer");
-				Dst = static_cast<unsigned>(Value);
+				Dst = llvm::obf::parseUnsigned(Key, It->second);
 			}
 		};
 		auto parseB = [&](std::initializer_list<const char*> Keys, bool& Dst) {
@@ -2300,15 +2211,8 @@ FunctionMergingConfig FunctionMergingConfig::fromPassConfig(const PassConfig& pc
 	auto getU = [&](const char* Key, unsigned& Dst) {
 		auto it = P.find(Key);
 		if (it == P.end()) return;
-		const std::string& S = it->second;
-		if (S.empty() || S[0] == '-')
-			throw std::invalid_argument(std::string(Key) + " must be an unsigned integer");
-		size_t Consumed = 0;
-		unsigned long Value = std::stoul(S, &Consumed, 10);
-		if (Consumed != S.size())
-			throw std::invalid_argument(std::string(Key) + " must be an unsigned integer");
-		Dst = (unsigned)Value;
-		};
+		Dst = llvm::obf::parseUnsigned(Key, it->second);
+	};
 
 	auto getB = [&](const char* Key, bool& Dst) {
 		auto it = P.find(Key);
@@ -2419,23 +2323,11 @@ AntiDecompilerConfig AntiDecompilerConfig::fromPassConfig(const PassConfig& pc) 
 	cfg.enable = pc.enabled;
 
 	auto getI = [&](const char* Key, int& Dst) {
-		const std::string& S = pc.params.at(Key);
-		size_t Consumed = 0;
-		int Value = std::stoi(S, &Consumed, 10);
-		if (Consumed != S.size())
-			throw std::invalid_argument(std::string(Key) + " must be an integer");
-		Dst = Value;
-		};
+		Dst = llvm::obf::parseSigned(Key, pc.params.at(Key));
+	};
 	auto getU = [&](const char* Key, unsigned& Dst) {
-		const std::string& S = pc.params.at(Key);
-		if (S.empty() || S[0] == '-')
-			throw std::invalid_argument(std::string(Key) + " must be an unsigned integer");
-		size_t Consumed = 0;
-		unsigned long Value = std::stoul(S, &Consumed, 10);
-		if (Consumed != S.size())
-			throw std::invalid_argument(std::string(Key) + " must be an unsigned integer");
-		Dst = (unsigned)Value;
-		};
+		Dst = llvm::obf::parseUnsigned(Key, pc.params.at(Key));
+	};
 
 	try {
 		if (pc.params.count("prob"))
@@ -2586,11 +2478,7 @@ VirtualCallConfig VirtualCallConfig::fromPassConfig(const PassConfig& pc) {
 		auto It = P.find(Key);
 		if (It == P.end())
 			return;
-		size_t Consumed = 0;
-		unsigned long Value = std::stoul(It->second, &Consumed, 10);
-		if (Consumed != It->second.size() || Value > Limit)
-			throw std::out_of_range(std::string(Key) + " is outside its supported range");
-		Dst = static_cast<unsigned>(Value);
+		Dst = llvm::obf::parseUnsigned(Key, It->second, Limit);
 	};
 
 	auto getBool = [&](const char *Key, bool &Dst) {
@@ -2675,14 +2563,7 @@ ShieldConfig ShieldConfig::fromPassConfig(const PassConfig& pc) {
 	auto& P = pc.params;
 	try {
 		if (P.count("maxSites")) {
-			const std::string& S = P.at("maxSites");
-			size_t Consumed = 0;
-			if (S.empty() || S[0] == '-')
-				throw std::invalid_argument("maxSites must be an unsigned integer");
-			unsigned long Value = std::stoul(S, &Consumed, 10);
-			if (Consumed != S.size())
-				throw std::invalid_argument("maxSites must be an unsigned integer");
-			cfg.maxSites = static_cast<unsigned>(Value);
+			cfg.maxSites = llvm::obf::parseUnsigned("maxSites", P.at("maxSites"));
 		}
 		auto GetBool = [&](const char* Key, bool& Out) {
 			auto It = P.find(Key);
@@ -2750,25 +2631,12 @@ IndirectSiteConfig IndirectSiteConfig::fromPassConfig(const PassConfig& pc,
 		auto GetInt = [&](const char* Key, int& Out) {
 			auto It = pc.params.find(Key);
 			if (It == pc.params.end()) return;
-			size_t Used = 0;
-			long long Value = std::stoll(It->second, &Used, 10);
-			if (Used != It->second.size() ||
-			    Value < std::numeric_limits<int>::min() ||
-			    Value > std::numeric_limits<int>::max())
-				throw std::invalid_argument(std::string(Key) + " must be an integer");
-			Out = static_cast<int>(Value);
+			Out = llvm::obf::parseSigned(Key, It->second);
 		};
 		auto GetUInt = [&](const char* Key, unsigned& Out) {
 			auto It = pc.params.find(Key);
 			if (It == pc.params.end()) return;
-			if (It->second.empty() || It->second[0] == '-')
-				throw std::invalid_argument(std::string(Key) + " must be unsigned");
-			size_t Used = 0;
-			unsigned long long Value = std::stoull(It->second, &Used, 10);
-			if (Used != It->second.size() ||
-			    Value > std::numeric_limits<unsigned>::max())
-				throw std::invalid_argument(std::string(Key) + " must be a bounded unsigned integer");
-			Out = static_cast<unsigned>(Value);
+			Out = llvm::obf::parseUnsigned(Key, It->second);
 		};
 
 		GetInt("prob", cfg.prob);

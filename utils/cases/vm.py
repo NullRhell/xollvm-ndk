@@ -249,6 +249,7 @@ def register(reg: Registry, **_opts) -> None:
             gates=VM_SHARED_GATES + ["vm_enc_ctor", "vm_callees_global",
                                      "vm_multi_fn_shared", "vm_handlers_permuted"],
             category="vm",
+            extra_opts=_DBG,  # TEMP: diagnosing vm_wrapper_calls_engine failure
             src_override=render_vm_v7_multi_function_program(vm_v7))
     reg.add(name="rt_vm_v7_shared_engine_basic", passes=["vm"],
             ann_override=vm_v7,

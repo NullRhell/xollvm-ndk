@@ -15,6 +15,25 @@ permissions:
 
 jobs:
 
+  algebraic-identities:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Baixar repositório
+        uses: actions/checkout@v4
+
+      # Pura libstdc++/C++17, sem LLVM — mais rápido e mais barato que os
+      # outros jobs, então roda primeiro: prova mecânica (exaustiva para as
+      # identidades sem constante dependente de largura, amostrada/com casos
+      # de borda para as que dependem, ver comentário no topo do arquivo) de
+      # que toda identidade MBA/substituição usada por MBAUtils.cpp e
+      # Substitution.cpp vale para TODO input, não só os casos que uma
+      # auditoria manual checou à mão.
+      - name: Compilar e rodar identity_check
+        run: |
+          g++ -std=c++17 -Wall -Wextra -O2 \
+            tests/algebraic/identity_check.cpp -o identity_check
+          ./identity_check
+
   build-llvm21:
     runs-on: ubuntu-24.04
     steps:
@@ -39,7 +58,7 @@ jobs:
             -DCMAKE_BUILD_TYPE=Release
           cmake --build build --target Obfuscator -- -j2
 
-      - name: Regressão runtime dos passes indbr, icall e indgv
+      - name: Regressão runtime — suíte completa (292 casos, incl. todos os 142 da VM)
         run: |
           TOOL_DIR="$RUNNER_TEMP/llvm21-obf-tools"
           mkdir -p "$TOOL_DIR/bin"
@@ -57,14 +76,69 @@ jobs:
           EOF
           chmod +x "$TOOL_DIR/bin/opt" "$TOOL_DIR/bin/clang" "$TOOL_DIR/bin/clang++"
 
+          # Sem --filter/--category: roda o catálogo inteiro (~292 casos, ver
+          # `python utils/obf_runtime_tests.py --list`). Antes só 4 filtros
+          # (rt_indbr/rt_icall/rt_indgv/rt_indirect_combo) rodavam aqui — isso
+          # deixava de fora os 142 testes rt_vm_v7_* (quase metade do catálogo
+          # nomeado) bem na área onde a auditoria de segurança fez a mudança
+          # de maior risco estrutural (extensão da ABI da VM compartilhada,
+          # ver VMPass_Impl.h kParamCalleeCount). --jobs casa com os 4 vCPUs
+          # típicos do runner ubuntu-24.04.
+          # --obf-report (+ --obf-report-no-html, para não gastar tempo
+          # gerando HTML que a CI não olha): os casos de budget.py usam
+          # allowed_skip_reasons, que o runner só consegue checar lendo
+          # obf_report.json em --obf-report-dir -- sem --obf-report aqui,
+          # test_report_root fica None e todo rt_budget_* falha com
+          # "expect_no_skips: report dir missing" mesmo quando o pass em si
+          # está correto (descoberto na primeira vez que esta suíte completa
+          # rodou de verdade em CI).
           python utils/obf_runtime_tests.py --build-dir "$TOOL_DIR" \
-            --filter rt_indbr --seeds 1 --quick --no-metrics --o2-gate
+            --seeds 1 --quick --no-metrics --o2-gate --jobs 4 \
+            --obf-report --obf-report-no-html
+
+      - name: Diagnóstico — motivo exato do skip/fail da VM para obf_target
+        if: always()
+        run: |
+          set +e
+          echo "## Rerun isolado de rt_vm_v7_multi_function com -obf-verbose/-obf-debug (-mllvm, via extra_opts=_DBG)"
+          echo "## e -v no harness (agora imprime stdout/stderr do opt mesmo quando o comando sai com 0,"
+          echo "## que é o caso de um skip silencioso e bem-sucedido do VMPass::run — ver utils/runner/util.py)"
+          # TOOL_DIR é uma variável local ao shell do step anterior (não foi
+          # exportada via $GITHUB_ENV), então precisa ser recalculada aqui
+          # com a mesma fórmula usada lá.
+          TOOL_DIR="$RUNNER_TEMP/llvm21-obf-tools"
           python utils/obf_runtime_tests.py --build-dir "$TOOL_DIR" \
-            --filter rt_icall --seeds 1 --quick --no-metrics --o2-gate
-          python utils/obf_runtime_tests.py --build-dir "$TOOL_DIR" \
-            --filter rt_indgv --seeds 1 --quick --no-metrics --o2-gate
-          python utils/obf_runtime_tests.py --build-dir "$TOOL_DIR" \
-            --filter rt_indirect_combo --seeds 1 --quick --no-metrics --o2-gate
+            --filter rt_vm_v7_multi_function --seeds 1 --quick --no-metrics -v 2>&1 | tail -n 200
+
+      - name: Diagnóstico — IR de testes rt_vm_v7_* que falharam (obf_target/__vm_engine)
+        if: ${{ failure() }}
+        run: |
+          set +e
+          echo "## obf_target de alguns casos rt_vm_v7_* (para investigar o gate vm_wrapper_calls_engine)"
+          for t in rt_vm_v7_multi_function rt_vm_v7_i64_ret_highslot rt_vm_v7_icmp rt_vm_v7_memory; do
+            f="obf_rt_work/$t/obf_s1.ll"
+            echo "### $t ($f)"
+            if [ -f "$f" ]; then
+              awk '/^define[^\n]*@obf_target\(/{p=1} p{print} p&&/^}/{exit}' "$f"
+              echo "--- define internal void @__vm_engine presente? ---"
+              grep -c "define internal void @__vm_engine(" "$f" || true
+            else
+              echo "(arquivo não encontrado: $f)"
+            fi
+            echo
+          done
+          echo "## Upload do diretório obf_rt_work (.ll apenas) como artifact para inspeção"
+          mkdir -p /tmp/ll-artifacts
+          find obf_rt_work -name "*.ll" -exec cp --parents {} /tmp/ll-artifacts/ \; 2>/dev/null || true
+
+      - name: Upload dos .ll gerados (apenas em falha)
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: obf-rt-work-ll-${{ github.run_id }}
+          path: /tmp/ll-artifacts
+          retention-days: 3
+          if-no-files-found: ignore
 
       - name: Smoke test do watermark visível no IR e no binário
         run: |
@@ -198,6 +272,58 @@ jobs:
           ./fpart-obfuscated > obfuscated.result
           diff -u original.result obfuscated.result
           echo "OK: resultado em runtime idêntico antes/depois de fpart."
+
+  fuzz-vmverifier:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Baixar repositório
+        uses: actions/checkout@v4
+
+      - name: Instalar LLVM 21
+        run: |
+          wget -qO llvm.sh https://apt.llvm.org/llvm.sh
+          chmod +x llvm.sh
+          sudo ./llvm.sh 21
+          sudo apt-get update
+          sudo apt-get install -y llvm-21-dev clang-21
+          test "$(llvm-config-21 --version)" = "21.1.8"
+
+      # verifyBytecode() (VMPass_Verifier.cpp) é o último checkpoint antes do
+      # interpretador fazer leituras sem checagem num stream de bytecode; dois
+      # bugs reais da auditoria de segurança (OOB no handler de CALL e no
+      # buffer de bytecode) eram exatamente gaps nessa classe de checagem.
+      # fuzz/vmverifier_fuzzer.cpp exercita só essa função pura (sem Module/
+      # Function reais — ver comentário no topo do arquivo), então liga
+      # direto contra libFuzzer+ASan sem precisar do CMake completo do plugin.
+      - name: Compilar harness de fuzzing do verifier
+        run: |
+          clang++-21 -std=c++17 -fsanitize=address,fuzzer -g -O1 \
+            $(llvm-config-21 --cxxflags) \
+            -I include \
+            fuzz/vmverifier_fuzzer.cpp VMPass_Verifier.cpp \
+            $(llvm-config-21 --ldflags) \
+            -Wl,--start-group $(llvm-config-21 --libs support) -Wl,--end-group \
+            $(llvm-config-21 --system-libs) \
+            -o vmverifier_fuzzer
+
+      # Smoke-fuzz limitado por tempo (não exaustivo): roda em todo push/PR
+      # para pegar regressão da classe "índice/offset sem limite lendo além
+      # do buffer de bytecode" automaticamente. Para uma campanha mais longa,
+      # rode `./vmverifier_fuzzer -max_total_time=3600` localmente ou via
+      # workflow_dispatch com um input de duração.
+      - name: Fuzzing (60s, smoke)
+        run: |
+          mkdir -p fuzz-corpus
+          ./vmverifier_fuzzer -max_total_time=60 -max_len=4096 fuzz-corpus
+
+      - name: Guardar caso de falha, se houver
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: vmverifier-fuzz-crash
+          path: crash-*
+          if-no-files-found: ignore
+
   validar-harness:
     runs-on: ubuntu-latest
     steps:
