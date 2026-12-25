@@ -39,7 +39,7 @@ jobs:
             -DCMAKE_BUILD_TYPE=Release
           cmake --build build --target Obfuscator -- -j2
 
-      - name: Regressão runtime dos passes indbr, icall e indgv
+      - name: Regressão runtime — suíte completa (292 casos, incl. todos os 142 da VM)
         run: |
           TOOL_DIR="$RUNNER_TEMP/llvm21-obf-tools"
           mkdir -p "$TOOL_DIR/bin"
@@ -57,14 +57,16 @@ jobs:
           EOF
           chmod +x "$TOOL_DIR/bin/opt" "$TOOL_DIR/bin/clang" "$TOOL_DIR/bin/clang++"
 
+          # Sem --filter/--category: roda o catálogo inteiro (~292 casos, ver
+          # `python utils/obf_runtime_tests.py --list`). Antes só 4 filtros
+          # (rt_indbr/rt_icall/rt_indgv/rt_indirect_combo) rodavam aqui — isso
+          # deixava de fora os 142 testes rt_vm_v7_* (quase metade do catálogo
+          # nomeado) bem na área onde a auditoria de segurança fez a mudança
+          # de maior risco estrutural (extensão da ABI da VM compartilhada,
+          # ver VMPass_Impl.h kParamCalleeCount). --jobs casa com os 4 vCPUs
+          # típicos do runner ubuntu-24.04.
           python utils/obf_runtime_tests.py --build-dir "$TOOL_DIR" \
-            --filter rt_indbr --seeds 1 --quick --no-metrics --o2-gate
-          python utils/obf_runtime_tests.py --build-dir "$TOOL_DIR" \
-            --filter rt_icall --seeds 1 --quick --no-metrics --o2-gate
-          python utils/obf_runtime_tests.py --build-dir "$TOOL_DIR" \
-            --filter rt_indgv --seeds 1 --quick --no-metrics --o2-gate
-          python utils/obf_runtime_tests.py --build-dir "$TOOL_DIR" \
-            --filter rt_indirect_combo --seeds 1 --quick --no-metrics --o2-gate
+            --seeds 1 --quick --no-metrics --o2-gate --jobs 4
 
       - name: Smoke test do watermark visível no IR e no binário
         run: |
@@ -198,6 +200,58 @@ jobs:
           ./fpart-obfuscated > obfuscated.result
           diff -u original.result obfuscated.result
           echo "OK: resultado em runtime idêntico antes/depois de fpart."
+
+  fuzz-vmverifier:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Baixar repositório
+        uses: actions/checkout@v4
+
+      - name: Instalar LLVM 21
+        run: |
+          wget -qO llvm.sh https://apt.llvm.org/llvm.sh
+          chmod +x llvm.sh
+          sudo ./llvm.sh 21
+          sudo apt-get update
+          sudo apt-get install -y llvm-21-dev clang-21
+          test "$(llvm-config-21 --version)" = "21.1.8"
+
+      # verifyBytecode() (VMPass_Verifier.cpp) é o último checkpoint antes do
+      # interpretador fazer leituras sem checagem num stream de bytecode; dois
+      # bugs reais da auditoria de segurança (OOB no handler de CALL e no
+      # buffer de bytecode) eram exatamente gaps nessa classe de checagem.
+      # fuzz/vmverifier_fuzzer.cpp exercita só essa função pura (sem Module/
+      # Function reais — ver comentário no topo do arquivo), então liga
+      # direto contra libFuzzer+ASan sem precisar do CMake completo do plugin.
+      - name: Compilar harness de fuzzing do verifier
+        run: |
+          clang++-21 -std=c++17 -fsanitize=address,fuzzer -g -O1 \
+            $(llvm-config-21 --cxxflags) \
+            -I include \
+            fuzz/vmverifier_fuzzer.cpp VMPass_Verifier.cpp \
+            $(llvm-config-21 --ldflags) \
+            -Wl,--start-group $(llvm-config-21 --libs support) -Wl,--end-group \
+            $(llvm-config-21 --system-libs) \
+            -o vmverifier_fuzzer
+
+      # Smoke-fuzz limitado por tempo (não exaustivo): roda em todo push/PR
+      # para pegar regressão da classe "índice/offset sem limite lendo além
+      # do buffer de bytecode" automaticamente. Para uma campanha mais longa,
+      # rode `./vmverifier_fuzzer -max_total_time=3600` localmente ou via
+      # workflow_dispatch com um input de duração.
+      - name: Fuzzing (60s, smoke)
+        run: |
+          mkdir -p fuzz-corpus
+          ./vmverifier_fuzzer -max_total_time=60 -max_len=4096 fuzz-corpus
+
+      - name: Guardar caso de falha, se houver
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: vmverifier-fuzz-crash
+          path: crash-*
+          if-no-files-found: ignore
+
   validar-harness:
     runs-on: ubuntu-latest
     steps:
