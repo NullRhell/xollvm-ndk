@@ -61,8 +61,14 @@ namespace {
 		const auto& Cfg = Cache.getConfig(F);
 
 		auto shieldPC = Cfg.getPassConfig("shield");
-		if (shieldPC.has_value())
-			return llvm::ShieldConfig::fromPassConfig(*shieldPC);
+		if (shieldPC.has_value()) {
+			llvm::ShieldConfig SC = llvm::ShieldConfig::fromPassConfig(*shieldPC);
+			if (!SC.validate()) {
+				errs() << "shield: invalid configuration (maxSites out of range); disabling\n";
+				SC.enable = false;
+			}
+			return SC;
+		}
 
 		// Auto-enable: opt-in via -obf-shield-auto. Default off — silently
 		// adding shield + budget on every annotated function was surprising.
@@ -191,8 +197,12 @@ namespace {
 			// For i1 values, widen to i8 for the volatile store/load
 			Type* StoreTy = Ty->isIntegerTy(1) ? Type::getInt8Ty(F.getContext()) : Ty;
 
+			// A stack slot belongs in the target's alloca address space, not
+			// the function's program address space; on targets where they
+			// differ (e.g. AMDGPU) using F's AS here produces IR the verifier
+			// rejects.
 			AllocaInst* Slot = new AllocaInst(
-				StoreTy, F.getAddressSpace(),
+				StoreTy, F.getParent()->getDataLayout().getAllocaAddrSpace(),
 				nullptr, Align(4), "shield.barrier",
 				F.getEntryBlock().getFirstNonPHIOrDbg());
 

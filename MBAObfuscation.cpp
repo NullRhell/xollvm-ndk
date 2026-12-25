@@ -252,9 +252,12 @@ namespace {
 		if (!Ctx.EntropySources.empty())
 			P += 10;
 
-		// Penalize very large functions
+		// Penalize very large functions. P is unsigned: when it's already below
+		// 10 (e.g. after Flattening's own penalty elsewhere), "P -= 10" wraps to
+		// ~4.29e9, which the clamp below then saturates to 100 -- the opposite
+		// of the intended throttle on large functions.
 		if (Ctx.NumInsts > 500)
-			P -= 10;
+			P = (P >= 10) ? (P - 10) : 0;
 
 		return std::clamp(P, 0u, 100u);
 	}
@@ -488,7 +491,7 @@ PreservedAnalyses MBAPass::run(Function& F, FunctionAnalysisManager& AM) {
 		depth++;
 
 	if (Ctx.FOC.HasIndirectCalls)
-		prob += 10;
+		prob = std::min(prob + 10, 100);
 
 	bool Changed = runMBA(Ctx, prob, depth, Ctx.Cfg.maxSites);
 

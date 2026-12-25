@@ -16,6 +16,8 @@
 #include "llvm/IR/Constants.h"
 #include "llvm/IR/DerivedTypes.h"
 #include "llvm/IR/Function.h"
+#include "llvm/IR/GlobalAlias.h"
+#include "llvm/IR/GlobalIFunc.h"
 #include "llvm/IR/GlobalVariable.h"
 #include "llvm/IR/IRBuilder.h"
 #include "llvm/IR/InstrTypes.h"
@@ -88,7 +90,9 @@ namespace {
 	// Every annotated function necessarily carries such a reference — it is not
 	// a real address-taken.
 	bool usedOnlyBySpecialGlobals(const Constant* C) {
+		bool SawAny = false;
 		for (const User* U : C->users()) {
+			SawAny = true;
 			if (auto* GV = dyn_cast<GlobalVariable>(U)) {
 				StringRef N = GV->getName();
 				if (N == "llvm.global.annotations" || N == "llvm.used" ||
@@ -97,13 +101,24 @@ namespace {
 				return false;
 			}
 			if (auto* CC = dyn_cast<Constant>(U)) {
+				// A GlobalAlias/GlobalIFunc is itself an independent,
+				// linker-visible symbol for the aliasee -- never ignorable,
+				// regardless of how many further users it has (including
+				// zero: an unused-so-far alias can still be referenced from
+				// outside this module at link time).
+				if (isa<GlobalAlias>(CC) || isa<GlobalIFunc>(CC))
+					return false;
 				if (usedOnlyBySpecialGlobals(CC))
 					continue;
 				return false;
 			}
 			return false;
 		}
-		return true;
+		// No users at all is NOT "provably only special globals" -- it must
+		// not vacuously return true here, or a Constant this function is
+		// called on directly (as opposed to reached via recursion from a
+		// real user) would look "safe to ignore" by default.
+		return SawAny;
 	}
 
 	// ── Eligibility (skip-list) ──────────────────────────────────────────────

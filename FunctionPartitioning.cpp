@@ -16,6 +16,7 @@
 #include "llvm/Transforms/Utils/CodeExtractor.h"
 
 #include <algorithm>
+#include <unordered_map>
 
 using namespace llvm;
 
@@ -104,13 +105,26 @@ FunctionPartitioningPass::run(Function &F, FunctionAnalysisManager &AM) {
   for (Loop *TopLevel : LI)
     collectLoopsInnermostFirst(*TopLevel, Candidates);
 
+  // Raw pointer comparison as a tie-break depends on allocator/layout, not
+  // program semantics: identical source with the same obfuscation seed could
+  // then select a different loop to extract between two otherwise-identical
+  // compiler invocations, undermining deterministic/reproducible builds.
+  // Break ties with each header's position in the function instead, which is
+  // stable for a given IR.
+  std::unordered_map<const BasicBlock *, unsigned> BlockOrder;
+  {
+    unsigned Idx = 0;
+    for (const BasicBlock &BB : F)
+      BlockOrder[&BB] = Idx++;
+  }
+
   std::sort(Candidates.begin(), Candidates.end(),
-            [](const Loop *A, const Loop *B) {
+            [&BlockOrder](const Loop *A, const Loop *B) {
     if (A->getLoopDepth() != B->getLoopDepth())
       return A->getLoopDepth() > B->getLoopDepth();
     if (A->getNumBlocks() != B->getNumBlocks())
       return A->getNumBlocks() < B->getNumBlocks();
-    return A->getHeader() < B->getHeader();
+    return BlockOrder.at(A->getHeader()) < BlockOrder.at(B->getHeader());
   });
 
   for (Loop *L : Candidates) {

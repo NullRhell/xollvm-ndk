@@ -886,7 +886,12 @@ void BytecodeEmitter::emit(Instruction* I) {
 		// Use result element type (works for both ptr-to-T and ptr-to-[N x T] with leading 0 index).
 		Type* ElemTy = GEP->getResultElementType();
 		uint64_t ESz = DL->getTypeStoreSize(ElemTy);
-		uint16_t ElemSz = (ESz > 0xFFFFu) ? 0xFFFFu : (uint16_t)ESz;
+		// The stride is encoded as u16le; silently clamping an oversized
+		// element to 0xFFFF would emit a byte offset computed from the wrong
+		// stride (idx * elemsz), a silent miscompile that the verifier can't
+		// catch. De-virtualize instead of emitting a wrong GEP.
+		if (ESz > 0xFFFFu) { markUnsupported(I, "GEP element size exceeds 16-bit stride"); return; }
+		uint16_t ElemSz = (uint16_t)ESz;
 		bop(IdxIs64 ? OP_GEP64 : OP_GEP);
 		b8(xorSalt(newPR(I)));
 		b8(xorSalt(pr(GEP->getPointerOperand())));
@@ -926,6 +931,15 @@ void BytecodeEmitter::emit(Instruction* I) {
 
 		if (auto* F = CI->getCalledFunction())
 			if (F->isIntrinsic()) { markUnsupported(I); return; }
+
+		// An indirect call (no direct callee, or a called operand that is not
+		// itself a Constant, e.g. `call %fp()`) cannot be placed in CalleeTab:
+		// buildCalleeGlobal() does `cast<Constant>(V)` over every entry and
+		// aborts on a non-constant SSA value. Reject here rather than crash
+		// downstream.
+		if (!CI->getCalledFunction() && !isa<Constant>(CI->getCalledOperand())) {
+			markUnsupported(I, "indirect call (non-constant callee)"); return;
+		}
 
 		for (unsigned A = 0; A < CI->arg_size(); ++A) {
 			Type* AT = CI->getArgOperand(A)->getType();

@@ -401,7 +401,7 @@ namespace llvm {
 			"callees", "salt", "regMask", "reg64Mask", "fregMask", "pregMask",
 			"handlers", "fty_indices",
 			"regkeys", "reg64keys", "fregkeys",
-			"callee_mask",
+			"callee_mask", "callee_count",
 
 		};
 		static constexpr const char* kPopulatedMDKey = "obf.vm.engine.populated";
@@ -470,6 +470,13 @@ void VMImpl::setupEffLocal() {
 	EffCallees = GVCallees;
 	EffFTyIndices = GVFTyIndices;
 	EffHandlers = GVHandlers;
+	// Bounds FnIdx against the real callee-table size in buildCall2() so a
+	// corrupted/out-of-range bytecode byte can never index past GVCallees /
+	// GVFTyIndices. Both tables are only ever created (same size) when
+	// E.CalleeTab is non-empty, i.e. exactly when GVCallees != nullptr.
+	EffCalleeCount = GVCallees
+		? (Value*)ConstantInt::get(I32Ty, (uint32_t)E.CalleeTab.size())
+		: nullptr;
 	MaskVR = ConstantInt::get(I32Ty, NVRAlloc > 0 ? NVRAlloc - 1 : 0);
 	MaskVR64 = ConstantInt::get(I32Ty, NVR64Alloc > 0 ? NVR64Alloc - 1 : 0);
 	MaskFR = ConstantInt::get(I32Ty, NFRAlloc > 0 ? NFRAlloc - 1 : 0);
@@ -514,6 +521,7 @@ void VMImpl::populateVMEngine() {
 			"handlers", "fty_indices",
 			"regkeys", "reg64keys", "fregkeys",
 			"callee_mask",
+			"callee_count",
 			"lazyctx",
 		};
 		for (Argument& A : EF->args()) A.setName(PNames[PIdx++]);
@@ -549,6 +557,7 @@ void VMImpl::populateVMEngine() {
 	EffReg64Keys = EF->getArg(VMEngine::kParamReg64Keys);
 	EffFRegKeys = EF->getArg(VMEngine::kParamFRegKeys);
 	EffCalleeMask = EF->getArg(VMEngine::kParamCalleeMask);
+	EffCalleeCount = EF->getArg(VMEngine::kParamCalleeCount);
 	EffLazyCtx = LazyDecrypt ? EF->getArg(VMEngine::kParamLazyCtx) : nullptr;
 
 	// lazyDecrypt: forward-declare the runtime keystream helper so the fetch

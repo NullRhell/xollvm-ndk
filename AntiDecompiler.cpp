@@ -162,6 +162,19 @@ static BudgetTable parseBudgetSplit(llvm::StringRef Raw) {
 			llvm::report_fatal_error(
 			    llvm::Twine("-adec-budget-split: '") + V +
 			    "' is not an integer", /*gen_crash_diag=*/false);
+		// budgetFor() computes Total * Pct in 32-bit unsigned (Total is
+		// bounded to 1..500 by AntiDecompilerConfig::validate(), but Pct
+		// comes from this global cl::opt string, parsed independently of
+		// that per-function config). An unreasonably large Pct (anything
+		// StringRef::getAsInteger accepts, i.e. up to ~4.29e9) would
+		// overflow that multiplication and wrap to an arbitrary budget.
+		// 1000 (10x oversubscription) is far more headroom than any real
+		// tuning value needs while keeping Total*Pct (<= 500*1000) nowhere
+		// near the 32-bit wraparound point.
+		if (N > 1000)
+			llvm::report_fatal_error(
+			    llvm::Twine("-adec-budget-split: '") + K + ":" + V +
+			    "' exceeds the maximum of 1000", /*gen_crash_diag=*/false);
 		if (K == "asm")        T.asmPct   = N;
 		else if (K == "ibr")   T.ibrPct   = N;
 		else if (K == "decoy") T.decoyPct = N;

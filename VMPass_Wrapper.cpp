@@ -47,102 +47,12 @@ void VMImpl::stripBody() {
 }
 
 
-//  buildVMEntry 
-
-void VMImpl::buildVMEntry()
-{
-	Entry = BasicBlock::Create(Ctx, "vm.entry", &F);
-	IRBuilder<> B(Entry);
-
-
-
-	// IMPORTANT: Re-create the original entry-block allocas *first*.
-	//
-	// The i64-ops runtime test observes a stack address via ptrtoint64.
-	// If we allocate VM state before the original locals, we shift those
-	// locals in the frame and change the ptrtoint value (breaking
-	// correctness vs the base binary).
-	SmallVector<AllocaInst*, 8> Reallocas;
-	Reallocas.reserve(E.PHIAllocas.size());
-	for (const auto& PA : E.PHIAllocas) {
-		auto* NA = B.CreateAlloca(PA.AllocTy, nullptr, Twine(PA.Name) + ".v7");
-		if (PA.A) NA->setAlignment(*PA.A);
-		Reallocas.push_back(NA);
-	}
-
-
-	VMIP = B.CreateAlloca(I32Ty, nullptr, "vm.ip");
-	VMSalt = B.CreateAlloca(I32Ty, nullptr, "vm.salt");
-	VMRegs = B.CreateAlloca(I32Ty, B.getInt64(NVRAlloc), "vm.regs");
-	VMRegs64 = B.CreateAlloca(I64Ty, B.getInt64(NVR64Alloc), "vm.regs64");
-	VMPRegs = B.CreateAlloca(PtrTy, B.getInt64(NPRAlloc), "vm.pregs");
-	VMFregs = B.CreateAlloca(DoubleTy, B.getInt64(NFRAlloc), "vm.fregs");
-
-	// Write compile-time salt (volatile so optimizer cannot track its value)
-	B.CreateStore(B.getInt32(SaltConst), VMSalt)->setVolatile(true);
-
-	// Integer args -> vregs / vregs64
-	for (Argument& A : F.args()) {
-		Type* AT = A.getType();
-		if (!AT->isIntegerTy()) continue;
-
-		if (AT->isIntegerTy(64)) {
-			stVR64(B, B.getInt32(E.VR64.lookup(&A)), &A);
-			continue;
-		}
-		Value* V = (AT == I32Ty) ? (Value*)&A : B.CreateZExt(&A, I32Ty, "vm.ax");
-		stVR(B, B.getInt32(E.VR.lookup(&A)), V);
-	}
-	// Pointer args -> pregs
-	for (Argument& A : F.args()) {
-		if (A.getType()->isPointerTy()) stPR(B, B.getInt32(E.PR.lookup(&A)), &A);
-	}
-
-	// Entry-block allocas -> pregs
-	for (unsigned I = 0, N = (unsigned)E.PHIAllocas.size(); I != N; ++I)
-		stPR(B, B.getInt32(E.PHIAllocas[I].Slot), Reallocas[I]);
-
-	// Integer constants -> vregs
-	for (auto& [S, CI] : E.ImmLoads) {
-		Value* V = (CI->getType() == I32Ty)
-			? (Value*)CI
-			: B.CreateZExt(CI, I32Ty, "vm.cx");
-		stVR(B, B.getInt32(S), V);
-	}
-	// i64 constants -> vregs64
-	for (auto& [S, CI] : E.ImmLoads64) {
-		Value* V = (CI->getType() == I64Ty) ? (Value*)CI : B.CreateZExtOrTrunc(CI, I64Ty, "vm.c64x");
-		stVR64(B, B.getInt32(S), V);
-	}
-	// Pointer constants / globals -> pregs
-	for (auto& [S, PV] : E.PtrLoads)
-		stPR(B, B.getInt32(S), cast<Constant>(PV));
-
-
-	// Float args -> fregs  
-	for (Argument& A : F.args()) {
-		Type* AT = A.getType();
-		if (!AT->isFloatTy() && !AT->isDoubleTy()) continue;
-		Value* V = AT->isDoubleTy() ? (Value*)&A
-			: B.CreateFPExt(&A, DoubleTy, "vm.fa.ext");
-		stFR(B, B.getInt32(E.FR.lookup(&A)), V);
-	}
-	// Float constants -> fregs  
-	for (auto& [Slot, CF] : E.ImmLoadsF) {
-		double DV = CF->getType()->isDoubleTy()
-			? CF->getValueAPF().convertToDouble()
-			: (double)CF->getValueAPF().convertToFloat();
-		stFR(B, B.getInt32(Slot), ConstantFP::get(DoubleTy, DV));
-	}
-
-
-	// IP = 0  (entry block is always first, starts at offset 0)
-	B.CreateStore(B.getInt32(0), VMIP)->setVolatile(true);
-	// Point Eff* at per-function state for handler building
-	setupEffLocal();
-}
-
-
+// buildVMEntry() was removed: it was dead code (never called — only
+// buildWrapper() is invoked from VMImpl::virtualizeFunction) and had
+// materially diverged from buildWrapper() (no register-file shuffling, no
+// per-slot XOR key allocation, no lazy-AES setup, no constant blinding),
+// making it a latent-bug trap if ever mistakenly reinstated. Removed rather
+// than patched; see git history for the prior implementation if needed.
 
 
 
@@ -424,8 +334,16 @@ void VMImpl::buildWrapper() {
 
 		};
 	auto emitPtrConsts = [&]() {
-		for (auto& [S, PV] : E.PtrLoads)
-			B.CreateStore(cast<Constant>(PV), B.CreateGEP(PtrTy, WPregs, B.getInt32(S)));
+		for (auto& [S, PV] : E.PtrLoads) {
+			// Emitter::pr() only enforces constant-ness via an assert, which is
+			// compiled out under NDEBUG; dyn_cast + skip keeps a future
+			// violation of that invariant from reinterpreting an arbitrary
+			// Value* as a Constant* in a release build.
+			auto* C = dyn_cast<Constant>(PV);
+			assert(C && "PtrLoads must only ever contain constant pointers");
+			if (!C) continue;
+			B.CreateStore(C, B.CreateGEP(PtrTy, WPregs, B.getInt32(S)));
+		}
 		};
 	auto emitFloatArgs = [&]() {
 		for (Argument& A : F.args()) {
@@ -603,6 +521,10 @@ void VMImpl::buildWrapper() {
 			: ConstantPointerNull::get(cast<PointerType>(PtrTy)),
 		// per-function callee XOR mask (0 when unhardened)
 		Cfg.hardened ? blindI64(CalleeMask) : B.getInt64(0),       // callee_mask
+		// per-function callee/FTy-index table size, so the shared engine body
+		// can bound the bytecode-decoded FnIdx before using it to index
+		// GVCallees/GVFTyIndices (see buildCall2() in VMPass_Handlers.cpp).
+		blindI32((uint32_t)E.CalleeTab.size()),                    // callee_count
 	};
 	if (LazyActive) Args.push_back(LazyCtxArg);              // lazyctx
 

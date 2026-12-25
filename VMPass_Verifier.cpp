@@ -113,6 +113,20 @@ namespace llvm {
 			uint32_t Total = Hdr + (uint32_t)NArgs;
 			if (IP + Total > BC.size())
 				return fail(IP, "OP_CALL args truncated");
+			// The runtime CALL handler (VMImpl::buildCall2 in
+			// VMPass_Handlers.cpp) always preloads a fixed VMEngine::MaxArgs
+			// (16) argument slots via loadBC(), regardless of this call's own
+			// NArgs -- so the buffer must actually hold Hdr+16 bytes here, not
+			// just Hdr+NArgs, or a CALL with a small NArgs placed near the
+			// true end of the bytecode would pass this check yet still read
+			// past the buffer at runtime. (buildBytecodeGlobal() in
+			// VMPass_Crypto.cpp pads the emitted global by exactly this many
+			// trailing zero bytes to make that preload always in-bounds; this
+			// check exists so a regression there is caught here too, instead
+			// of only by the harder-to-trigger runtime OOB read itself.)
+			constexpr uint32_t kMaxArgsPreload = 16; // mirrors VMEngine::MaxArgs
+			if (IP + Hdr + kMaxArgsPreload > BC.size())
+				return fail(IP, "OP_CALL argument preload window exceeds bytecode buffer");
 			uint32_t ArgBase = IP + Hdr;
 			for (unsigned i = 0; i < NArgs; ++i) {
 				unsigned Idx = decIdx(BC[ArgBase + i]);

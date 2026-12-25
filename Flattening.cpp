@@ -903,6 +903,10 @@ namespace {
 
 			Instruction* TI = BB->getTerminator();
 			OS << "  Successors: ";
+			if (!TI) {
+				OS << "(no terminator)\n";
+				continue;
+			}
 			for (unsigned i = 0; i < TI->getNumSuccessors(); ++i) {
 				BasicBlock* Succ = TI->getSuccessor(i);
 				OS << Succ->getName();

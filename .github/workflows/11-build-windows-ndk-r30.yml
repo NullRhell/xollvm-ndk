@@ -16,6 +16,14 @@ concurrency:
   group: build-windows-ndk-r30-${{ github.run_id }}
   cancel-in-progress: true
 
+# Caps every job below to a read-only GITHUB_TOKEN regardless of what the
+# calling workflow grants (GitHub intersects a reusable workflow's own
+# `permissions:` with the caller's, using whichever is more restrictive).
+# Only the versioned workflows' `publish` job needs `contents: write`, and it
+# already declares that for itself.
+permissions:
+  contents: read
+
 jobs:
   toolchain-windows:
     name: toolchain / llvm21 / windows (gnu default triple)
@@ -45,7 +53,7 @@ jobs:
           arch: x64
 
       - name: Setup sccache (Windows)
-        uses: mozilla-actions/sccache-action@v0.0.6
+        uses: mozilla-actions/sccache-action@9e326ebed976843c9932b3aa0e021c6f50310eb4 # v0.0.6
 
       - name: Install Ninja + LLVM 21 external clang (Windows)
         shell: pwsh
@@ -133,8 +141,8 @@ jobs:
           Select-String -Path build\CMakeCache.txt -Pattern 'LLVM_(HOST|DEFAULT_TARGET)_TRIPLE' | ForEach-Object { Write-Host $_.Line }
           Write-Host "=== clang++.exe --target=aarch64-none-linux-android24 -dM -E -x c++ NUL ==="
           & "$bin\clang++.exe" --target=aarch64-none-linux-android24 -dM -E -x c++ NUL | Select-String '_MSC_VER|__ANDROID__|__aarch64__'
-          $md5 = (Get-FileHash "$bin\clang.exe" -Algorithm MD5).Hash
-          Write-Host "clang.exe MD5: $md5"
+          $hash = (Get-FileHash "$bin\clang.exe" -Algorithm SHA256).Hash
+          Write-Host "clang.exe SHA256: $hash"
 
       - name: Save sccache (Windows)
         if: always()

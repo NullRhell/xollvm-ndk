@@ -128,6 +128,18 @@ static bool pointerEscapes(GlobalVariable *GV) {
     if (auto *CB = dyn_cast<CallBase>(I)) {
       if (CB->getCalledOperand() == GV)
         return true;
+      // GV passed as a plain call argument (the overwhelmingly common way a
+      // data array reaches another function) must count as escaping too: if
+      // the non-escaping path below is taken instead, the global's plaintext
+      // gets reconstructed into a per-function entry-block alloca and
+      // in-function uses are rewritten to that alloca's address. If the
+      // callee here retains that address (stores it, caches it, returns it
+      // transitively) beyond this call, it now points at F's stack frame,
+      // which is gone once F returns -- a stack-use-after-return for
+      // whoever later dereferences it.
+      for (const Use &ArgU : CB->args())
+        if (ArgU.get() == GV)
+          return true;
     }
   }
   return false;
@@ -218,8 +230,12 @@ PreservedAnalyses RodataSplitPass::run(Module &M, ModuleAnalysisManager &MAM) {
     for (unsigned C = 0; C < ChunksN; ++C) {
       unsigned Sz = Base + (C < Rem ? 1u : 0u);
       uint8_t Key = (uint8_t)(KeyRng.u32() & 0xFF);
-      if (Key == 0)
-        Key = (uint8_t)(0x5A + C);
+      // The fallback for a zero key can itself wrap back to 0 (e.g. C=0xA6),
+      // which would store that chunk as plaintext. Keep bumping until
+      // non-zero, using a counter of its own so the chunk loop's own index
+      // C is never mutated.
+      for (unsigned Bump = 1; Key == 0; ++Bump)
+        Key = (uint8_t)(0x5A + C + Bump);
       SmallVector<uint8_t, 32> Enc;
       for (unsigned I = 0; I < Sz; ++I)
         Enc.push_back(Bytes[Cursor + I] ^ Key);

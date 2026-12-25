@@ -299,7 +299,11 @@ namespace llvm {
 			// Seed manifest (existing behavior).
 			if (llvm::ObfSeedManifest || llvm::ObfSeedManifestMD) {
 				auto Enabled = Cfg.getEnabledPasses();
-				auto Ordered = ObfuscationPipeline::getRecommendedOrder(Enabled);
+				// Use the same order-resolution function the real execution
+				// path uses (honors -obf-pipeline-ordering / -ann and checks
+				// pass conflicts), so the seed manifest actually reflects the
+				// order passes run in, instead of a plain topological sort.
+				auto Ordered = ObfuscationPipeline::getPassOrder(Enabled);
 
 				uint64_t FnSeed = Cache.getFunctionSeed(F);
 				for (const auto& PassName : Ordered) {
@@ -395,11 +399,14 @@ namespace llvm {
 				bool Changed = !PA.areAllPreserved();
 
 				if (Changed) {
-					AnyChanged = true;
 					FAM.invalidate(F, PA);
 				}
 
 				// --- Transactional rollback: pass blew past the hard cap ---
+				// AnyChanged is latched further below, only once we know the
+				// pass's changes were actually kept (not rolled back): a
+				// function whose only change got fully reverted here should
+				// not force the driver to report it as changed.
 				if (Snap) {
 					unsigned PostRunInsts = llvm::obf::countInstructions(F);
 					if (PostRunInsts > Cfg.budgetHardCap) {
@@ -428,6 +435,9 @@ namespace llvm {
 					Snap->eraseFromParent();
 					Snap = nullptr;
 				}
+
+				if (Changed)
+					AnyChanged = true;
 
 				// --- Pass-published skip channel ---
 				// Refresh FOC handle (analyses may have been invalidated above).

@@ -708,7 +708,15 @@ namespace llvm::obf {
 			EB.SetCurrentDebugLocation(DebugLoc());
 			AllocaInst* Pin = EB.CreateAlloca(Ty, nullptr, SlotTag);
 			tagObfInst(*Pin, SlotTag);
-			Pin->setAlignment(Align(std::max(1u, BW / 8)));
+			// BW/8 is not a power of two for legal-but-odd-width integer types
+			// (i24, i40, i48, i56 -> 3/5/6/7 bytes); Align() asserts on a
+			// non-power-of-two value, crashing the compiler on otherwise valid
+			// IR. Round the byte count up to the next power of two instead
+			// (self-contained: avoids depending on a specific LLVM MathExtras
+			// helper name across LLVM versions).
+			uint64_t AlignBytes = 1;
+			while (AlignBytes < std::max<uint64_t>(1, (BW + 7) / 8)) AlignBytes <<= 1;
+			Pin->setAlignment(Align(AlignBytes));
 			Pin->setDebugLoc(DebugLoc());
 			PinSlots[Suf] = Pin;
 			return Pin;

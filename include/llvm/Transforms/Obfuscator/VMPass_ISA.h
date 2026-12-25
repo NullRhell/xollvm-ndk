@@ -312,7 +312,10 @@ namespace llvm {
 			for (unsigned L = 0; L < OP_COUNT; ++L) P2L[L2P[L]] = (uint8_t)L;
 		}
 
-		uint8_t encode(VMOp Logical)     const { return L2P[(uint8_t)Logical]; }
+		// decode() defensively masks its index; encode() must too, so that a
+		// sentinel/out-of-range VMOp (e.g. OP_COUNT itself, or a decoy-range
+		// pseudo-opcode cast to VMOp) can't read past L2P's OP_COUNT entries.
+		uint8_t encode(VMOp Logical)     const { return L2P[(uint8_t)Logical % OP_COUNT]; }
 		VMOp    decode(uint8_t Physical) const { return (VMOp)P2L[(unsigned)Physical % OP_COUNT]; }
 	};
 
@@ -387,6 +390,10 @@ namespace llvm {
 		template <typename TRand>
 		static void shuffleInto(TRand& R, uint8_t* Out, unsigned N, uint8_t Base) {
 			for (unsigned i = 0; i < N; ++i) Out[i] = (uint8_t)(Base + i);
+			// N==0 isn't reachable from any current caller (all pass fixed
+			// nonzero kNum* constants), but N-1 would otherwise underflow to
+			// UINT_MAX and turn this into an out-of-bounds write.
+			if (N == 0) return;
 			for (unsigned i = N - 1; i > 0; --i) {
 				unsigned j = (unsigned)(R.u32() % (i + 1));
 				uint8_t tmp = Out[i]; Out[i] = Out[j]; Out[j] = tmp;

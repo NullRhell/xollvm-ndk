@@ -555,11 +555,22 @@ static Value *resolveGlobal(IRBuilder<> &B, IndGvTable &Tab, unsigned Slot,
   // Keep the mixed index live across a volatile load so IRBuilder/constant
   // folding cannot collapse the MBA back to the raw slot number.
   if (Tab.MaskGV) {
-    LoadInst *MixL = B.CreateLoad(Type::getInt64Ty(B.getContext()), Tab.MaskGV,
-                                  (Tag + ".idxmix").str());
-    MixL->setVolatile(true);
-    Value *Z = B.CreateTrunc(MixL, I32, (Tag + ".idxz").str());
-    Value *Z2 = B.CreateTrunc(MixL, I32, (Tag + ".idxz2").str());
+    // Two INDEPENDENT volatile loads, not one load truncated twice: XOR-ing
+    // a value against itself (Z ^ Z2 where both come from the same SSA
+    // value) is a constant 0 that InstCombine folds away regardless of the
+    // load's volatility -- `volatile` only stops the load itself from being
+    // elided/reordered/duplicated, it does nothing to stop the optimizer
+    // from simplifying an expression that uses one resulting value twice.
+    // Two distinct volatile loads are what actually keeps this live, same
+    // as the equivalent idiom in VirtualCall.cpp's makeRuntimeZeroDelta.
+    LoadInst *L1 = B.CreateLoad(Type::getInt64Ty(B.getContext()), Tab.MaskGV,
+                                (Tag + ".idxmix1").str());
+    L1->setVolatile(true);
+    LoadInst *L2 = B.CreateLoad(Type::getInt64Ty(B.getContext()), Tab.MaskGV,
+                                (Tag + ".idxmix2").str());
+    L2->setVolatile(true);
+    Value *Z = B.CreateTrunc(L1, I32, (Tag + ".idxz").str());
+    Value *Z2 = B.CreateTrunc(L2, I32, (Tag + ".idxz2").str());
     Idx = B.CreateAdd(Idx, B.CreateXor(Z, Z2, (Tag + ".idxdelta").str()),
                       (Tag + ".idxlive").str());
   }

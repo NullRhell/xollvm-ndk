@@ -168,7 +168,14 @@ namespace llvm {
 		static constexpr unsigned kParamReg64Keys = 15;
 		static constexpr unsigned kParamFRegKeys = 16;
 		static constexpr unsigned kParamCalleeMask = 17;
-		static constexpr unsigned kNumParams = 18;
+		// Count of entries in the per-function callee/FTy-index tables (i32).
+		// Bounds the bytecode-decoded FnIdx in buildCall2() before it is used
+		// to index GVCallees/GVFTyIndices, so a corrupted or out-of-range
+		// FnIdx byte can never produce an out-of-bounds global-array read (and
+		// in the EffCallees case, an indirect call through whatever garbage
+		// pointer that read happened to return).
+		static constexpr unsigned kParamCalleeCount = 18;
+		static constexpr unsigned kNumParams = 19;
 		// Present only when the engine was built with lazyDecrypt=1 (one extra
 		// trailing ptr param). kNumParams above is unchanged so the non-lazy
 		// signature — and therefore all output when the feature is off — is
@@ -234,6 +241,7 @@ namespace llvm {
 				PtrTy, PtrTy,
 				PtrTy, PtrTy, PtrTy,   // regkeys, reg64keys, fregkeys
 				I64Ty,                 // callee_mask
+				I32Ty,                 // callee_count (bounds FnIdx in buildCall2)
 				PtrTy,                 // lazyctx (only present when lazy)
 			};
 			unsigned N = lazy ? (kNumParams + 1) : kNumParams;
@@ -467,6 +475,7 @@ namespace llvm {
 		Value* EffFTyIndices = nullptr;// FTy index table base
 		Value* EffHandlers = nullptr;  // handler table base
 		Value* EffCalleeMask = nullptr;// callee XOR mask (i64, null when off)
+		Value* EffCalleeCount = nullptr; // i32 count of E.CalleeTab, bounds FnIdx in buildCall2()
 		Value* EffLazyCtx = nullptr;   // lazy-decrypt context block ptr (null unless LazyDecrypt)
 		Value* MaskVR = nullptr;       // i32 mask values
 		Value* MaskVR64 = nullptr;
@@ -923,7 +932,6 @@ namespace llvm {
 		void stripBody();
 		void buildBytecodeGlobal();
 		void buildCalleeGlobal();
-		void buildVMEntry();
 
 		// buildOpcodeHandlers sequences the six groups below.
 		// Each group is independently testable and recompilable.
