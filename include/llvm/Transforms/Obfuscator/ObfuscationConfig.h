@@ -403,7 +403,7 @@ namespace llvm {
 		bool stripDbg = true;
 		bool thunkAddrTaken = false;  // merge address-taken/external funcs via a thunk
 		bool dissimilar = true;       // _auto pool groups maximally-different shapes
-		bool launderSel = false;      // load call-site selectors from a global (defeats devirt)
+		bool launderSel = true;       // load call-site selectors from a global (defeats devirt); verified semantics-preserving at -O0/-O3
 
 		static FunctionMergingConfig fromPassConfig(const PassConfig& pc);
 		bool validate() const;
