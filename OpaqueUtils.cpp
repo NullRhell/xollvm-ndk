@@ -932,21 +932,30 @@ namespace llvm::obf {
 		if (!Opts.EnableOpaqueConsts || !Opts.EnableHardPreds)
 			return ConstantInt::get(I32, Cst);
 
-		// Two volatile loads from same slot; runtime equal, optimizer cannot assume.
+		// Two volatile loads from the same slot: equal at runtime, but volatile
+		// forbids the optimizer from assuming so. Z = (A - D) * Modd is therefore
+		// a runtime zero the optimizer cannot fold away.
+		//
+		// The old construction (A^K) ^ (D^(K^C)) exposed C: the key subexpression
+		// K^(K^C) folds to C at compile time regardless of A/D, so -O3 (and the
+		// backend) re-materialized the literal as `xor $C`. Instead, split C
+		// additively into two random halves and combine them with XOR-over-ADD
+		// through the opaque zero:
+		//     (C1 ^ Z) + (C2 ^ Z)  ==  C1 + C2  ==  C      (only when Z == 0)
+		// XOR does not distribute over ADD, so the optimizer cannot reassociate
+		// C1 and C2 into the single immediate C; and because Z is not provably
+		// zero, the sum never folds back to C. No immediate equals C.
 		Value* A = loadVolatileI32(B);
 		Value* D = loadVolatileI32(B);
+		uint32_t Modd = (R.u32() | 1u);
+		Value* Z = B.CreateMul(B.CreateSub(A, D, "obf.oc.d"),
+			ConstantInt::get(I32, Modd), "obf.oc.z");
 
-		// (A^K)^(D^(K^C)) == C when A==D at runtime
-		uint32_t K = R.u32();
-		Value* X1 = B.CreateXor(A, ConstantInt::get(I32, K), "obf.oc.x1");
-		Value* X2 = B.CreateXor(D, ConstantInt::get(I32, (K ^ Cst)), "obf.oc.x2");
-		Value* Res = B.CreateXor(X1, X2, "obf.oc");
-
-		// Cancelling noise based on (A^D) which is 0 at runtime.
-		Value* Delta = B.CreateXor(A, D, "obf.oc.delta");
-		uint32_t Mul = (R.u32() | 1u);
-		Delta = B.CreateMul(Delta, ConstantInt::get(I32, Mul), "obf.oc.dmul");
-		Res = B.CreateAdd(Res, Delta, "obf.oc.add");
+		uint32_t C1 = R.u32();
+		uint32_t C2 = Cst - C1; // wraps mod 2^32; C1 + C2 == Cst
+		Value* P1 = B.CreateXor(ConstantInt::get(I32, C1), Z, "obf.oc.p1");
+		Value* P2 = B.CreateXor(ConstantInt::get(I32, C2), Z, "obf.oc.p2");
+		Value* Res = B.CreateAdd(P1, P2, "obf.oc");
 
 		return B.CreateFreeze(Res, "obf.oc.fr");
 	}
