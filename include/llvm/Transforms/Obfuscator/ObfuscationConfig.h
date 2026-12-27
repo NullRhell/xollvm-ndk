@@ -87,7 +87,10 @@ namespace llvm {
 		// instead of plain constants.
 		bool OpaqueState = true;
 		// If true: inject hard-false selects on state updates + optional fake switch cases.
-		bool FakeTransitions = false;
+		// On by default: the mechanism is semantics-preserving (the selects are
+		// opaque-false, the fake cases unreachable) and measurably degrades
+		// decompiler/deflattening output (~+35% pseudo-C) at modest cost.
+		bool FakeTransitions = true;
 		// Extra fake cases per dispatcher (only used when FakeTransitions=true).
 		// 0 = none. If FakeTransitions=true and this stays 0, default will be applied.
 		unsigned FakeCases = 0;
