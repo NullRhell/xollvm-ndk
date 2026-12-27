@@ -33,6 +33,7 @@ A linha de desenvolvimento documentada nesta página está na branch **[Archaic]
 | Build 0.3 | [Release `v0.3.0`](https://github.com/YanRhell/xollvm-ndk/releases/tag/v0.3.0) |
 | Build 0.4 | [Release `v0.4.0`](https://github.com/YanRhell/xollvm-ndk/releases/tag/v0.4.0) |
 | Build 0.5 | [Workflow de compilação](https://github.com/YanRhell/xollvm-ndk/actions/workflows/23-build-v0.5.yml) |
+| Build 0.7 (atual) | [Release `v0.7.0`](https://github.com/NullRhell/xollvm-ndk/releases/tag/v0.7.0) |
 
 O projeto distribui toolchains integradas e plugins carregáveis. A disponibilidade de cada pacote, plataforma e arquitetura deve ser conferida nos artefatos da execução correspondente.
 
@@ -139,6 +140,27 @@ e [docs/CALLS.md](https://github.com/YanRhell/xollvm-ndk/blob/Archaic/docs/CALLS
 para os detalhes de elegibilidade, limitações, compatibilidade e custos.
 
 ## Builds e releases
+
+### Build 0.7 — LLVM 21 / Android NDK r30
+
+A Build 0.7, compilada a partir da branch `Archaic`, liga **por padrão** um conjunto de reforços que antes eram opt-in. Todos preservam a semântica e foram verificados por equivalência de runtime (saída obfuscada idêntica ao baseline) em `-O0` e `-O3` no LLVM 21.1.8, incluindo a largura de recursos da VM (casts, varargs, `float`, `i64`, GEP, `switch`, memória, multi-função).
+
+| Pass | O que passou a ser padrão |
+|---|---|
+| `substitution` | Identidade runtime-opaca tecida nos dois operandos das identidades aritméticas, para o otimizador não reverter a substituição. |
+| `constenc` (e famílias que reconstroem constantes) | Reconstrução **não linear** que sobrevive a `-O3` — a constante deixa de aparecer no binário otimizado. |
+| `flattening` | `FakeTransitions` ligado: transições falsas entre casos do dispatcher. |
+| `vm` | `keyedDispatch` (cada byte de opcode é XOR com chave por-IP → o mapa estático opcode→handler não vale) + `superOps` (superoperadores `mul`+`add` fundidos). |
+| `mba` | Zeros de runtime **não lineares** `input-derived` + pool `SLE` (resistentes a SMT e a bancos de padrões). |
+| `fmerge` | `launderSel`: seletores de call-site carregados de um global → derrota a devirtualização do merge. |
+
+Para restaurar a saída byte-idêntica anterior, desligue por anotação: `mba(inputZero=0,sle=0)`, `vm(keyedDispatch=0,superOps=0)`, `fmerge(launder=0)`.
+
+- [Release `v0.7.0`](https://github.com/NullRhell/xollvm-ndk/releases/tag/v0.7.0)
+- [Notas da versão](https://github.com/NullRhell/xollvm-ndk/blob/Archaic/.github/RELEASE_NOTES_v0.7.md)
+- [Execuções do GitHub Actions](https://github.com/NullRhell/xollvm-ndk/actions?query=branch%3AArchaic)
+
+As toolchains completas (Windows/Linux/macOS) e o NDK empacotado são geradas pelo workflow de build na `Archaic`, como nas builds anteriores.
 
 ### Build 0.5 — LLVM 21 / Android NDK r30
 
