@@ -278,9 +278,12 @@ namespace llvm {
 		// Input-derived zeros (V1): memory-free runtime-zero addends built from the
 		// site's operands via nonlinear-lifted MBA identities. Unlike the memory-slot
 		// zeros, these have no alloca a value-set analysis can fold to 0; the solver
-		// must bit-blast the nonlinear lift (SMT-timeout-strong). Default OFF so
-		// existing output is byte-identical.
-		bool enableInputZero = false;
+		// must bit-blast the nonlinear lift (SMT-timeout-strong). ON by default:
+		// memory-free and semantics-preserving (verified across the MBA op tests
+		// at -O0/-O3), and it raises opt -O3 survival measurably over the
+		// slot-based zeros alone. (Set inputZero=0 to restore byte-identical
+		// legacy output.)
+		bool enableInputZero = true;
 		unsigned inputZeroWeight = 40; // % chance per transformed site (0-100)
 		// inputZeroReplace: when enableInputZero, suppress the slot-based inflation
 		// (inflateLinear + nonlinear/high-degree/mixed-mode addends) and rely solely
@@ -290,7 +293,10 @@ namespace llvm {
 		// SLE pool (V2): diverse nonlinear-lifted runtime zeros drawn from a
 		// swappable pool ($XOLLVM_SLE_POOL, else compiled-in fallback). Same role as
 		// input-derived zeros but with pool diversity (defeats pattern-DB tools).
-		bool enableSle = false;
+		// ON by default: the pool falls back to the compiled-in MBASlePool.inc so
+		// no external file is needed; semantics-preserving (verified at -O0/-O3).
+		// (Set sle=0 to restore byte-identical legacy output.)
+		bool enableSle = true;
 		unsigned sleWeight = 40;   // % chance per transformed site (0-100)
 		unsigned sleCount = 1;     // distinct pool forms per fired site (1-8)
 		bool sleReplace = false;   // suppress slot-based inflation (like inputZeroReplace)
