@@ -528,13 +528,18 @@ namespace llvm {
 		// keyedDispatch: XOR each written opcode byte with a per-IP compile-time
 		// key at emit time; un-XOR at fetch time. The same physical byte read
 		// from two different IPs decodes to different logical opcodes, so a
-		// static byte->handler map no longer holds. Off = byte-identical.
-		bool     keyedDispatch = false;
+		// static byte->handler map no longer holds. On by default: it defeats a
+		// static opcode->handler mapping (a Loki-style key-dependent dispatch) at
+		// negligible cost and is semantics-preserving (verified across all VM
+		// feature tests at -O0 and -O3).
+		bool     keyedDispatch = true;
 
 		// superOps: fuse eligible i32 `mul`+`add` chains (mul result single-use,
 		// consumed directly by the add) into one OP_MULADD opcode instead of two
-		// OP_BINOP opcodes. Off = correctness-identical (OP_COUNT grows by one).
-		bool     superOps = false;
+		// OP_BINOP opcodes. On by default: Loki-style superoperator that raises
+		// per-handler semantic complexity; correctness-identical (OP_COUNT grows
+		// by one), verified across the VM feature tests.
+		bool     superOps = true;
 
 		// randISA: per-build randomization of semantic operand-field encodings.
 		// W6: permutes the sub-opcode byte values (BinSubop for OP_BINOP/BINOP64)
