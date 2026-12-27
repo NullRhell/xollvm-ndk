@@ -152,8 +152,12 @@ namespace {
 
 	Value* SubstImpl::maybeNoise(IRBuilder<>& B, Value* V, SubstCtx& Ctx, StringRef Tag)
 	{
-		// 50% default; tweak later if perf/size is to heavy
-		return llvm::obf::xorWithRuntimeZero(B, V, Ctx.NoiseSlot, Ctx.NoiseRng, Tag, /*Prob=*/50);
+		// Always anchor through a runtime-opaque zero. This is a semantic
+		// identity (V ^ 0 == V) but the optimizer cannot prove the zero, so it
+		// can no longer canonicalize the substituted chain — or an opaqued
+		// operand — back to the original single operator. Used both on each
+		// transform's result and (below) on its operands.
+		return llvm::obf::xorWithRuntimeZero(B, V, Ctx.NoiseSlot, Ctx.NoiseRng, Tag, /*Prob=*/100);
 	}
 
 	Value* SubstImpl::getNonConstantRand(IRBuilder<>& B, Type* Ty, llvm::obf::Rng& Rng) {
@@ -194,8 +198,10 @@ namespace {
 	// Transform: a = b + c  =>  a = b - (-c)
 	void SubstImpl::addNeg(BinaryOperator* BO, SubstCtx& Ctx) {
 		IRBuilder<> builder(BO);
-		Value* negC = builder.CreateNeg(BO->getOperand(1), "sub.neg");
-		Value* result = builder.CreateSub(BO->getOperand(0), negC, "sub.result");
+		Value* A = maybeNoise(builder, BO->getOperand(0), Ctx, "sub.addNeg.a");
+		Value* Cv = maybeNoise(builder, BO->getOperand(1), Ctx, "sub.addNeg.c");
+		Value* negC = builder.CreateNeg(Cv, "sub.neg");
+		Value* result = builder.CreateSub(A, negC, "sub.result");
 
 		result = maybeNoise(builder, result, Ctx, "sub.addNeg");
 
@@ -205,8 +211,10 @@ namespace {
 	// Transform: a = b + c  =>  a = -(-b + (-c))
 	void SubstImpl::addDoubleNeg(BinaryOperator* BO, SubstCtx& Ctx) {
 		IRBuilder<> builder(BO);
-		Value* negB = builder.CreateNeg(BO->getOperand(0), "sub.negb");
-		Value* negC = builder.CreateNeg(BO->getOperand(1), "sub.negc");
+		Value* A = maybeNoise(builder, BO->getOperand(0), Ctx, "sub.addDN.a");
+		Value* Cv = maybeNoise(builder, BO->getOperand(1), Ctx, "sub.addDN.c");
+		Value* negB = builder.CreateNeg(A, "sub.negb");
+		Value* negC = builder.CreateNeg(Cv, "sub.negc");
 		Value* add = builder.CreateAdd(negB, negC, "sub.add");
 		Value* result = builder.CreateNeg(add, "sub.doubleneg");
 
@@ -257,8 +265,10 @@ namespace {
 	// Transform: a = b - c  =>  a = b + (-c)
 	void SubstImpl::subNeg(BinaryOperator* BO, SubstCtx& Ctx) {
 		IRBuilder<> builder(BO);
-		Value* negC = builder.CreateNeg(BO->getOperand(1), "sub.neg");
-		Value* result = builder.CreateAdd(BO->getOperand(0), negC, "sub.add");
+		Value* A = maybeNoise(builder, BO->getOperand(0), Ctx, "sub.subNeg.a");
+		Value* Cv = maybeNoise(builder, BO->getOperand(1), Ctx, "sub.subNeg.c");
+		Value* negC = builder.CreateNeg(Cv, "sub.neg");
+		Value* result = builder.CreateAdd(A, negC, "sub.add");
 
 		result = maybeNoise(builder, result, Ctx, "sub.subNeg");
 
@@ -308,9 +318,11 @@ namespace {
 	// Transform: a = b & c  =>  a = (b ^ ~c) & b
 	void SubstImpl::andSubstitution(BinaryOperator* BO, SubstCtx& Ctx) {
 		IRBuilder<> builder(BO);
-		Value* notC = builder.CreateNot(BO->getOperand(1), "sub.not");
-		Value* xorOp = builder.CreateXor(BO->getOperand(0), notC, "sub.xor");
-		Value* result = builder.CreateAnd(xorOp, BO->getOperand(0), "sub.and");
+		Value* A = maybeNoise(builder, BO->getOperand(0), Ctx, "sub.and.a");
+		Value* Cv = maybeNoise(builder, BO->getOperand(1), Ctx, "sub.and.c");
+		Value* notC = builder.CreateNot(Cv, "sub.not");
+		Value* xorOp = builder.CreateXor(A, notC, "sub.xor");
+		Value* result = builder.CreateAnd(xorOp, A, "sub.and");
 
 		result = maybeNoise(builder, result, Ctx, "sub.and");
 
@@ -349,10 +361,10 @@ namespace {
 	// Transform: a = b | c  =>  a = (b & c) | (b ^ c)
 	void SubstImpl::orSubstitution(BinaryOperator* BO, SubstCtx& Ctx) {
 		IRBuilder<> builder(BO);
-		Value* andOp =
-			builder.CreateAnd(BO->getOperand(0), BO->getOperand(1), "sub.and");
-		Value* xorOp =
-			builder.CreateXor(BO->getOperand(0), BO->getOperand(1), "sub.xor");
+		Value* A = maybeNoise(builder, BO->getOperand(0), Ctx, "sub.or.a");
+		Value* Cv = maybeNoise(builder, BO->getOperand(1), Ctx, "sub.or.c");
+		Value* andOp = builder.CreateAnd(A, Cv, "sub.and");
+		Value* xorOp = builder.CreateXor(A, Cv, "sub.xor");
 		Value* result = builder.CreateOr(andOp, xorOp, "sub.or");
 
 		result = maybeNoise(builder, result, Ctx, "sub.or");
@@ -407,11 +419,13 @@ namespace {
 	// Transform: a = b ^ c  =>  a = (!b & c) | (b & !c)
 	void SubstImpl::xorSubstitution(BinaryOperator* BO, SubstCtx& Ctx) {
 		IRBuilder<> builder(BO);
-		Value* notB = builder.CreateNot(BO->getOperand(0), "sub.notb");
-		Value* notC = builder.CreateNot(BO->getOperand(1), "sub.notc");
+		Value* A = maybeNoise(builder, BO->getOperand(0), Ctx, "sub.xor.a");
+		Value* Cv = maybeNoise(builder, BO->getOperand(1), Ctx, "sub.xor.c");
+		Value* notB = builder.CreateNot(A, "sub.notb");
+		Value* notC = builder.CreateNot(Cv, "sub.notc");
 
-		Value* and1 = builder.CreateAnd(notB, BO->getOperand(1), "sub.and1");
-		Value* and2 = builder.CreateAnd(BO->getOperand(0), notC, "sub.and2");
+		Value* and1 = builder.CreateAnd(notB, Cv, "sub.and1");
+		Value* and2 = builder.CreateAnd(A, notC, "sub.and2");
 		Value* result = builder.CreateOr(and1, and2, "sub.xor");
 
 		result = maybeNoise(builder, result, Ctx, "sub.xor");
