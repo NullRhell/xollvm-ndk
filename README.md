@@ -42,6 +42,7 @@ O projeto distribui toolchains integradas e plugins carregáveis. A disponibilid
 | Objetivo | Guia |
 |---|---|
 | Compilar e integrar ao Android Studio | [Build e instalação](https://github.com/YanRhell/xollvm-ndk/blob/Archaic/docs/BUILD.md) |
+| Termux / Android ARM64 (`linux-aarch64`) | [NDK no Termux](https://github.com/YanRhell/xollvm-ndk/blob/Archaic/docs/TERMUX.md) |
 | Anotações, parâmetros e opções de linha de comando | [Guia do usuário](https://github.com/YanRhell/xollvm-ndk/blob/Archaic/docs/USER.md) |
 | Perfis de compilação | [Perfis](https://github.com/YanRhell/xollvm-ndk/blob/Archaic/docs/PERFIS.md) |
 | Arquitetura dos passes de chamadas | [Calls](https://github.com/YanRhell/xollvm-ndk/blob/Archaic/docs/CALLS.md) |
@@ -160,6 +161,28 @@ Para restaurar a saída byte-idêntica anterior, desligue por anotação: `mba(i
 - [Execuções do GitHub Actions](https://github.com/NullRhell/xollvm-ndk/actions?query=branch%3AArchaic)
 
 As toolchains completas (Windows/Linux/macOS) e o NDK empacotado são geradas pelo workflow de build na `Archaic`, como nas builds anteriores.
+
+### Termux — NDK r30 para Android ARM64
+
+O workflow [Build • Termux NDK • aarch64](https://github.com/NullRhell/xollvm-ndk/actions/workflows/build-termux.yml) cruza o mesmo LLVM 21.1.8 e os mesmos passes da `Archaic` para o host `aarch64-linux-android24` e empacota o NDK r30 em `toolchains/llvm/prebuilt/linux-aarch64/`. Dispare-o com **Run workflow**; `publish_release` anexa `xollvm-ndk-termux-aarch64.tar.xz` a uma GitHub Release.
+
+No Termux:
+
+```bash
+pkg update
+pkg install tar xz-utils coreutils make python
+sha256sum -c xollvm-ndk-termux-aarch64.tar.xz.sha256
+tar -xf xollvm-ndk-termux-aarch64.tar.xz
+export ANDROID_NDK_HOME="$PWD/android-ndk-r30"
+export PATH="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-aarch64/bin:$PATH"
+
+clang++ --target=aarch64-linux-android24 -O2 \
+  -mllvm -enable-obfuscation \
+  -mllvm -obf-default=mba,bcf,indbr,stackobf \
+  hello.cpp -o hello
+```
+
+O smoke test completo (`clang++`, wrappers `*-android24-clang++` e `ndk-build`) está em [docs/TERMUX.md](https://github.com/YanRhell/xollvm-ndk/blob/Archaic/docs/TERMUX.md).
 
 ### Build 0.5 — LLVM 21 / Android NDK r30
 

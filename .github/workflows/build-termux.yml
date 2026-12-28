@@ -1,0 +1,188 @@
+name: "Build • Termux NDK • aarch64"
+
+# Cross-compile xOLLVM (LLVM 21.1.8 + Archaic obfuscation passes linked into
+# clang/opt) as an Android ARM64 host toolchain and package it as a
+# Termux-ready NDK r30 tree: toolchains/llvm/prebuilt/linux-aarch64.
+#
+# Manual only: this job builds LLVM twice (native tablegen, then the Android
+# host) and must not start from documentation-only changes.
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Optional GitHub Release tag (required when publish_release is true)"
+        required: false
+        default: ""
+      publish_release:
+        description: "Attach the Termux NDK archive to a GitHub Release"
+        type: boolean
+        required: false
+        default: false
+
+concurrency:
+  group: build-termux-ndk-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  LLVM_REF: llvmorg-21.1.8
+  LLVM_MAJOR: "21"
+  ANDROID_API: "24"
+  ANDROID_NDK_R30_LINUX_URL: https://dl.google.com/android/repository/android-ndk-r30-linux.zip
+  ANDROID_NDK_R30_REVISION: "30.0.16248370"
+  ANDROID_NDK_R30_LINUX_SHA1: 5107f898313790e449e87eee2183d9a20602dee9
+  ARCHIVE_NAME: xollvm-ndk-termux-aarch64.tar.xz
+
+jobs:
+  build-termux-ndk:
+    name: toolchain / llvm21 / termux-aarch64
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    env:
+      LLVM_PARALLEL_LINK_JOBS: "2"
+    steps:
+      - name: Checkout xollvm
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+                      /opt/hostedtoolcache/CodeQL "$AGENT_TOOLSDIRECTORY" \
+                      /usr/share/swift /usr/local/share/boost \
+                      /usr/local/lib/node_modules
+          sudo apt-get clean
+          df -h
+
+      - name: Install deps
+        run: |
+          sudo apt-get update
+          wget -qO llvm.sh https://apt.llvm.org/llvm.sh
+          chmod +x llvm.sh
+          sudo ./llvm.sh "${LLVM_MAJOR}"
+          sudo apt-get install -y ninja-build ccache python3 xz-utils file \
+            binutils unzip clang-${LLVM_MAJOR}
+          AES_CLANG="$(command -v clang-${LLVM_MAJOR})"
+          "$AES_CLANG" --version
+          "$AES_CLANG" --version | grep -q "clang version ${LLVM_MAJOR}\\." || {
+            echo "ERROR: AES stub compiler is not clang ${LLVM_MAJOR}"; exit 1; }
+          echo "AES_STUB_CLANG=$AES_CLANG" >> "$GITHUB_ENV"
+
+      - name: Cache ccache
+        uses: hendrikmuhs/ccache-action@d13549f86cd58e3d99fb3f66158fef93990948af # v1.2
+        with:
+          key: termux-aarch64-release-llvm${{ env.LLVM_MAJOR }}
+          max-size: 2G
+          variant: ccache
+
+      - name: Download official Android NDK r30 for Linux
+        run: |
+          set -euo pipefail
+          curl -fL --retry 4 --retry-delay 4 -o android-ndk-r30-linux.zip \
+            "$ANDROID_NDK_R30_LINUX_URL"
+          echo "${ANDROID_NDK_R30_LINUX_SHA1}  android-ndk-r30-linux.zip" | sha1sum -c -
+          unzip -q android-ndk-r30-linux.zip
+          test -f android-ndk-r30/source.properties
+          grep -q 'Pkg.ReleaseName *= *r30' android-ndk-r30/source.properties
+          grep -q "$ANDROID_NDK_R30_REVISION" android-ndk-r30/source.properties
+          echo "NDK_ROOT=$GITHUB_WORKSPACE/android-ndk-r30" >> "$GITHUB_ENV"
+          df -h
+
+      - name: Fetch stock LLVM (llvmorg-21.1.8)
+        run: git clone --depth 1 --branch "$LLVM_REF" https://github.com/llvm/llvm-project llvm-src
+
+      - name: Cross-compile xOLLVM for aarch64-linux-android24
+        run: |
+          set -euo pipefail
+          export NDK_ROOT
+          export LLVM_SRC="$GITHUB_WORKSPACE/llvm-src"
+          export XOLLVM_SRC="$GITHUB_WORKSPACE"
+          export WORK_DIR="$GITHUB_WORKSPACE/out/termux-ndk"
+          export INSTALL_DIR="$GITHUB_WORKSPACE/out/termux-ndk/install-android-aarch64"
+          export AES_STUB_CLANG
+          export LLVM_REF LLVM_MAJOR ANDROID_API LLVM_PARALLEL_LINK_JOBS
+          bash scripts/build-termux-ndk.sh
+          echo "INSTALL_DIR=$INSTALL_DIR" >> "$GITHUB_ENV"
+
+      - name: Verify Android Bionic AArch64 binaries
+        run: |
+          set -euo pipefail
+          bash scripts/verify-termux-ndk.sh "$INSTALL_DIR/bin"
+          echo "=== clang --version (host runner cannot execute Android binaries) ==="
+          file "$INSTALL_DIR/bin/clang" "$INSTALL_DIR/bin/lld"
+          readelf -d "$INSTALL_DIR/bin/clang"
+          readelf -d "$INSTALL_DIR/bin/lld"
+
+      - name: Package Termux NDK
+        run: |
+          set -euo pipefail
+          export NDK_ROOT INSTALL_DIR
+          export OUT_DIR="$GITHUB_WORKSPACE/dist"
+          export ARCHIVE_NAME
+          bash scripts/package-termux-ndk.sh
+          bash scripts/verify-termux-ndk.sh \
+            "$GITHUB_WORKSPACE/out/termux-ndk/stage/android-ndk-r30/toolchains/llvm/prebuilt/linux-aarch64/bin"
+          test -f "dist/$ARCHIVE_NAME"
+          test -f "dist/$ARCHIVE_NAME.sha256"
+          ls -lh dist/
+
+      - name: Upload Termux NDK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: xollvm-ndk-termux-aarch64
+          path: |
+            dist/xollvm-ndk-termux-aarch64.tar.xz
+            dist/xollvm-ndk-termux-aarch64.tar.xz.sha256
+          retention-days: 14
+          if-no-files-found: error
+
+  publish:
+    name: Publish Termux NDK release
+    if: ${{ github.event.inputs.publish_release == 'true' }}
+    needs: build-termux-ndk
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Require a release tag
+        run: |
+          set -euo pipefail
+          tag='${{ github.event.inputs.release_tag }}'
+          if [ -z "$tag" ]; then
+            echo "ERROR: publish_release is true but release_tag is empty"
+            exit 1
+          fi
+          echo "RELEASE_TAG=$tag" >> "$GITHUB_ENV"
+
+      - name: Download Termux NDK artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: xollvm-ndk-termux-aarch64
+          path: dist
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
+        with:
+          tag_name: ${{ env.RELEASE_TAG }}
+          target_commitish: ${{ github.sha }}
+          name: "xOLLVM Termux NDK — linux-aarch64"
+          body: |
+            Termux / Android ARM64 host package of xOLLVM.
+
+            - LLVM `${{ env.LLVM_REF }}` with the Archaic obfuscation passes linked into clang/opt
+            - Android NDK r30 (`${{ env.ANDROID_NDK_R30_REVISION }}`) sysroot and runtime libraries
+            - Host tag `linux-aarch64` (`aarch64-linux-android24`)
+            - Archive: `xollvm-ndk-termux-aarch64.tar.xz`
+
+            Install notes: `docs/TERMUX.md`.
+          draft: false
+          prerelease: false
+          files: |
+            dist/xollvm-ndk-termux-aarch64.tar.xz
+            dist/xollvm-ndk-termux-aarch64.tar.xz.sha256
+          fail_on_unmatched_files: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
