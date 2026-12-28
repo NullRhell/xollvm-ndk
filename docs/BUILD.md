@@ -31,7 +31,8 @@ No Android Studio, extraia o `.7z` e aponte `android { ndkPath = "..." }` ou `nd
 | Linux ARM64 | [Build 0.2](../.github/workflows/20-build-v0.2.yml) | Clang + opt + llvm-objcopy com xOLLVM integrado |
 | macOS ARM64 | [Build 0.2](../.github/workflows/20-build-v0.2.yml) | Clang + opt + llvm-objcopy com xOLLVM integrado |
 | Windows / Android NDK r30 | [Build 0.2 — Windows NDK](../.github/workflows/11-build-windows-ndk-r30.yml) | Toolchain Windows com triple padrão GNU |
-| Termux / Android ARM64 | [Script local](../scripts/build-termux.sh) | Build para o LLVM instalado no Termux; não é um NDK completo |
+| Termux / Android ARM64 | [Build Termux NDK](../.github/workflows/build-termux.yml) | NDK r30 host `linux-aarch64` (`xollvm-ndk-termux-aarch64.tar.xz`) |
+| Termux / plugin local | [Script local](../scripts/build-termux.sh) | Build para o LLVM instalado no Termux; não é um NDK completo |
 
 O workflow Build 0.2 aceita pull request para `Archaic` e execução manual. O job reutilizável do Windows NDK r30 é chamado pelo workflow principal, portanto seus artefatos entram na mesma execução e na release. Ele também pode ser executado isoladamente.
 
@@ -110,6 +111,11 @@ No Windows, informe o caminho do executável `llvm-objcopy.exe` com `--objcopy`.
 
 O Termux usa Android/Bionic. Um plugin Linux/glibc não substitui um plugin nativo para Termux.
 
+Há dois fluxos:
+
+1. **NDK completo para o host Termux** — workflow [Build • Termux NDK • aarch64](../.github/workflows/build-termux.yml). Ele cruza LLVM 21.1.8 + xOLLVM para `aarch64-linux-android24` e publica `xollvm-ndk-termux-aarch64.tar.xz` com `toolchains/llvm/prebuilt/linux-aarch64/`. Instalação, `PATH` e smoke tests (`clang++` e `ndk-build`) estão em [TERMUX.md](TERMUX.md).
+2. **Plugin local** contra o LLVM já instalado no aparelho:
+
 ```bash
 pkg update
 pkg install clang llvm cmake ninja python git
@@ -118,7 +124,7 @@ cd xollvm-ndk
 bash scripts/build-termux.sh
 ```
 
-O resultado fica em `dist/termux-aarch64/`. Esse fluxo serve para testar IR no LLVM do Termux; não gera um NDK completo para Android Studio.
+O plugin fica em `dist/termux-aarch64/`. Esse segundo fluxo serve para testar IR no LLVM do Termux; o NDK cruzado do item 1 é o pacote para `ndk-build`/CMake no aparelho.
 
 ## 7. Problemas comuns
 
