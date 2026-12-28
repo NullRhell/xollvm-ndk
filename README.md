@@ -150,11 +150,10 @@ A Build 0.7, compilada a partir da branch `Archaic`, liga **por padrão** um con
 | `substitution` | Identidade runtime-opaca tecida nos dois operandos das identidades aritméticas, para o otimizador não reverter a substituição. |
 | `constenc` (e famílias que reconstroem constantes) | Reconstrução **não linear** que sobrevive a `-O3` — a constante deixa de aparecer no binário otimizado. |
 | `flattening` | `FakeTransitions` ligado: transições falsas entre casos do dispatcher. |
-| `vm` | `keyedDispatch` (cada byte de opcode é XOR com chave por-IP → o mapa estático opcode→handler não vale) + `superOps` (superoperadores `mul`+`add` fundidos). |
 | `mba` | Zeros de runtime **não lineares** `input-derived` + pool `SLE` (resistentes a SMT e a bancos de padrões). |
 | `fmerge` | `launderSel`: seletores de call-site carregados de um global → derrota a devirtualização do merge. |
 
-Para restaurar a saída byte-idêntica anterior, desligue por anotação: `mba(inputZero=0,sle=0)`, `vm(keyedDispatch=0,superOps=0)`, `fmerge(launder=0)`.
+Para restaurar a saída byte-idêntica anterior, desligue por anotação: `mba(inputZero=0,sle=0)`, `fmerge(launder=0)`. O endurecimento da VM (`keyedDispatch`/`superOps`) permanece opt-in — ative com `vm(keyedDispatch=1,superOps=1)`.
 
 - [Release `v0.7.0`](https://github.com/NullRhell/xollvm-ndk/releases/tag/v0.7.0)
 - [Notas da versão](https://github.com/NullRhell/xollvm-ndk/blob/Archaic/.github/RELEASE_NOTES_v0.7.md)

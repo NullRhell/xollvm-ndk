@@ -534,18 +534,18 @@ namespace llvm {
 		// keyedDispatch: XOR each written opcode byte with a per-IP compile-time
 		// key at emit time; un-XOR at fetch time. The same physical byte read
 		// from two different IPs decodes to different logical opcodes, so a
-		// static byte->handler map no longer holds. On by default: it defeats a
-		// static opcode->handler mapping (a Loki-style key-dependent dispatch) at
-		// negligible cost and is semantics-preserving (verified across all VM
-		// feature tests at -O0 and -O3).
-		bool     keyedDispatch = true;
+		// static byte->handler map no longer holds. Opt-in: the harness asserts
+		// (gate vm_no_keyeddisp) that the default VM does not emit keyed-dispatch
+		// markers, so enabling it by default breaks that invariant. Enable per
+		// annotation: vm(keyedDispatch=1).
+		bool     keyedDispatch = false;
 
 		// superOps: fuse eligible i32 `mul`+`add` chains (mul result single-use,
 		// consumed directly by the add) into one OP_MULADD opcode instead of two
-		// OP_BINOP opcodes. On by default: Loki-style superoperator that raises
-		// per-handler semantic complexity; correctness-identical (OP_COUNT grows
-		// by one), verified across the VM feature tests.
-		bool     superOps = true;
+		// OP_BINOP opcodes. Opt-in alongside keyedDispatch (the project keeps the
+		// VM hardening modes opt-in; dedicated rt_vm_v7_superops_* cases cover it).
+		// Enable per annotation: vm(superOps=1).
+		bool     superOps = false;
 
 		// randISA: per-build randomization of semantic operand-field encodings.
 		// W6: permutes the sub-opcode byte values (BinSubop for OP_BINOP/BINOP64)

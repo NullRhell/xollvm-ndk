@@ -18,12 +18,6 @@ LLVM 21.1.8.
 - **`flattening`** — `FakeTransitions` ligado: o dispatcher ganha transições
   falsas entre casos, aumentando o pseudocódigo e quebrando a reconstrução
   linear do grafo.
-- **`vm`** — `keyedDispatch` (cada byte de opcode é XOR com uma chave por-IP em
-  tempo de emissão; o mesmo byte físico em IPs distintos decodifica para opcodes
-  lógicos diferentes, anulando um mapa estático opcode→handler) e `superOps`
-  (superoperador que funde cadeias `mul`+`add` num único `OP_MULADD`). O modo
-  experimental `randISA` permanece **desligado** por conter um defeito de
-  correção conhecido.
 - **`mba`** — zeros de runtime **não lineares** `input-derived` (sem `alloca`
   que uma análise de value-set possa dobrar a 0) e o pool `SLE` (diversidade que
   derrota bancos de padrões; usa o fallback compilado `MBASlePool.inc`).
@@ -32,15 +26,18 @@ LLVM 21.1.8.
   derrota a devirtualização estática do merge.
 
 Para restaurar a saída byte-idêntica anterior: `mba(inputZero=0,sle=0)`,
-`vm(keyedDispatch=0,superOps=0)`, `fmerge(launder=0)`.
+`fmerge(launder=0)`.
+
+> **Nota:** o endurecimento da VM (`keyedDispatch`/`superOps`) foi avaliado para
+> 0.7 mas **mantido opt-in** — o conjunto de regressão do projeto assevera
+> (gate `vm_no_keyeddisp`) que o VM default não usa esses modos. Ative por
+> anotação: `vm(keyedDispatch=1,superOps=1)`.
 
 ## Verificação
 
 Plugin construído a partir da `Archaic` com LLVM 21.1.8. Equivalência de runtime
 (obfuscado == baseline) em `-O0` e `-O3`, com múltiplas entradas:
 
-- **VM**: 25/25 programas de teste da largura de recursos (casts, varargs,
-  `float`, `i64`, GEP, `switch`, memória, multi-função, engine pool) — idênticos.
 - **`mba`**: `add`/`sub`/`and`/`or`/`xor`/`poison_operand` + `complex_logic` — idênticos.
 - **`fmerge`**: grupos `alpha`/`beta` — idênticos; super-função emitida e seletor
   carregado de global confirmados.
